@@ -21,7 +21,7 @@ from core.config import (
     LLAMA_SERVER_URL,
 )
 from core.pipeline_runtime import purge_expired_local_images_sync
-from routers import captures, catalog, dataset, gdrive, glossaries, pipeline_jobs
+from routers import captures, catalog, dataset, gdrive, glossaries, pipeline_jobs, settings
 from sites.utils import close_browser, is_browser_warm
 
 
@@ -111,6 +111,7 @@ app.include_router(pipeline_jobs.router)
 app.include_router(catalog.router)
 app.include_router(dataset.router)
 app.include_router(glossaries.router)
+app.include_router(settings.router)
 
 app.mount("/dataset", StaticFiles(directory=str(DATASET_DIR)), name="dataset")
 if (FRONTEND_DIST_DIR / "assets").exists():
@@ -132,6 +133,7 @@ elif FRONTEND_DIR.exists():
 @app.get("/discover")
 @app.get("/glossaries")
 @app.get("/dataset-space")
+@app.get("/settings")
 @app.get("/studio")
 @app.get("/studio/{folder:path}")
 async def serve_frontend(folder: str = "", series_id: str = ""):

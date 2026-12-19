@@ -6,6 +6,7 @@ import {
   Database,
   Moon,
   Search,
+  Settings,
   Sparkles,
   Sun,
   X,
@@ -86,6 +87,14 @@ export function CommandPalette({
         hint: 'Space 5',
         icon: Database,
         run: () => onNavigateSpace('dataset'),
+      },
+      {
+        id: 'nav-settings',
+        group: 'Navigation',
+        label: 'Open Settings (LLM / Purge / Drive)',
+        hint: 'Settings',
+        icon: Settings,
+        run: () => onNavigateSpace('settings'),
       },
       {
         id: 'act-theme',

@@ -14,6 +14,7 @@ import {
   Menu,
   Moon,
   Search,
+  Settings,
   Sun,
   Terminal,
   X,
@@ -48,6 +49,7 @@ import { DiscoverSpace } from './components/DiscoverSpace';
 import { StudioSpace } from './components/StudioSpace';
 import { GlossariesSpace } from './components/GlossariesSpace';
 import { DatasetSpace } from './components/DatasetSpace';
+import { SettingsSpace } from './components/SettingsSpace';
 import { CommandPalette } from './components/CommandPalette';
 
 const NAV_ITEMS: Array<{ id: SpaceId; label: string; icon: typeof BookOpen }> = [
@@ -59,6 +61,7 @@ const NAV_ITEMS: Array<{ id: SpaceId; label: string; icon: typeof BookOpen }> = 
   { id: 'studio', label: 'Studio Reader', icon: Layers },
   { id: 'glossaries', label: 'Glossaries', icon: BookMarked },
   { id: 'dataset', label: 'OCR Dataset', icon: Database },
+  { id: 'settings', label: 'Paramètres', icon: Settings },
 ];
 
 class SpaceErrorBoundary extends Component<
@@ -115,6 +118,7 @@ function parseRouteFromLocation(): { space: SpaceId; folder: string | null; seri
   if (path === '/discover') return { space: 'discover', folder: null, seriesId: null };
   if (path === '/glossaries') return { space: 'glossaries', folder: null, seriesId: null };
   if (path === '/dataset-space') return { space: 'dataset', folder: null, seriesId: null };
+  if (path === '/settings') return { space: 'settings', folder: null, seriesId: null };
   if (path === '/studio') return { space: 'studio', folder: null, seriesId: null };
   if (path.startsWith('/studio/')) {
     return { space: 'studio', folder: decodeURIComponent(path.slice('/studio/'.length)), seriesId: null };
@@ -132,6 +136,7 @@ function spaceToPath(space: SpaceId, folder?: string | null, seriesId?: string |
   if (space === 'discover') return '/discover';
   if (space === 'glossaries') return '/glossaries';
   if (space === 'dataset') return '/dataset-space';
+  if (space === 'settings') return '/settings';
   if (space === 'studio') return folder ? `/studio/${encodeURIComponent(folder)}` : '/studio';
   if (space === 'library' && seriesId) return `/library/${encodeURIComponent(seriesId)}`;
   return '/library';
@@ -808,6 +813,7 @@ export default function App() {
                 }
               }}
               onGoToDiscover={() => setActiveSpace('discover')}
+              onOpenSettings={() => setActiveSpace('settings')}
             />
           )}
 
@@ -886,6 +892,14 @@ export default function App() {
           )}
 
           {activeSpace === 'dataset' && <DatasetSpace onNotify={notify} onLog={addLog} />}
+
+          {activeSpace === 'settings' && (
+            <SettingsSpace
+              onNotify={notify}
+              onLog={addLog}
+              onRefreshCaptures={refreshCaptures}
+            />
+          )}
           </SpaceErrorBoundary>
         </main>
       </div>

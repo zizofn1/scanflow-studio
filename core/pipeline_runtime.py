@@ -34,6 +34,7 @@ from core.models import (
     to_ocr_lang,
     to_translator_lang,
 )
+from core.settings import load_settings
 from core.storage import atomic_write_json, read_capture_json
 from routers.glossaries import resolve_series_glossary
 
@@ -433,12 +434,220 @@ def sync_chapter_to_drive_sync(
     }
 
 
-def purge_expired_local_images_sync() -> Dict[str, Any]:
-    """Rule 1 background job: purge local images for chapters confirmed read >= 3 days ago (keeping JSONs)."""
+def _measure_chapter_storage(target_dir: Path) -> Dict[str, int]:
+    """Measure disk usage breakdown for a single capture directory."""
+    total_bytes = 0
+    vault_bytes = 0
+    json_bytes = 0
+    images_bytes = 0
+
+    for root, _dirs, files in os.walk(target_dir):
+        root_path = Path(root)
+        in_sub_purge = root_path != target_dir and root_path.relative_to(target_dir).parts[0] in (
+            "prepared",
+            "translated",
+            "debug_ocr",
+        )
+        for fname in files:
+            fpath = root_path / fname
+            try:
+                sz = fpath.stat().st_size
+            except OSError:
+                continue
+            total_bytes += sz
+            if root_path == target_dir:
+                if fname == vault.VAULT_FILENAME:
+                    vault_bytes += sz
+                elif fpath.suffix.lower() == ".json":
+                    json_bytes += sz
+                elif fpath.suffix.lower() in VALID_IMG_EXTS and fpath.stem != "cover":
+                    images_bytes += sz
+            elif in_sub_purge:
+                images_bytes += sz
+
+    reclaimable_bytes = vault_bytes + images_bytes
+    kept_bytes = max(0, total_bytes - reclaimable_bytes)
+    return {
+        "total_bytes": total_bytes,
+        "vault_bytes": vault_bytes,
+        "json_bytes": json_bytes,
+        "images_bytes": images_bytes,
+        "reclaimable_bytes": reclaimable_bytes,
+        "kept_bytes": kept_bytes,
+    }
+
+
+def get_captures_disk_usage_sync(purge_after_days: Optional[int] = None) -> Dict[str, Any]:
+    """Return disk usage stats for data/captures/ and eligible purge totals."""
+    settings = load_settings()
+    days = max(1, int(purge_after_days if purge_after_days is not None else settings.get("purge_after_days", 3)))
+    threshold_sec = days * 86400
+    now = time.time()
+
+    total_bytes = 0
+    vault_bytes = 0
+    images_bytes = 0
+    json_bytes = 0
+    total_chapters = 0
+    purged_chapters = 0
+    active_chapters = 0
+    eligible_count = 0
+    eligible_reclaimable = 0
+
+    if CAPTURES_DIR.exists():
+        for d in CAPTURES_DIR.iterdir():
+            if not d.is_dir():
+                continue
+            total_chapters += 1
+            stats = _measure_chapter_storage(d)
+            total_bytes += stats["total_bytes"]
+            vault_bytes += stats["vault_bytes"]
+            images_bytes += stats["images_bytes"]
+            json_bytes += stats["json_bytes"]
+
+            meta = read_capture_json(d / "chapter_info.json", {}) or {}
+            if meta.get("local_images_purged"):
+                purged_chapters += 1
+                continue
+            active_chapters += 1
+            confirmed_ts = meta.get("read_confirmed_at")
+            if isinstance(confirmed_ts, (int, float)) and confirmed_ts > 0 and (now - float(confirmed_ts)) >= threshold_sec:
+                eligible_count += 1
+                eligible_reclaimable += stats["reclaimable_bytes"]
+
+    return {
+        "captures_dir": str(CAPTURES_DIR),
+        "purge_after_days": days,
+        "auto_purge_enabled": bool(settings.get("auto_purge_enabled", False)),
+        "total_bytes": total_bytes,
+        "vault_bytes": vault_bytes,
+        "images_bytes": images_bytes,
+        "json_bytes": json_bytes,
+        "total_chapters": total_chapters,
+        "purged_chapters": purged_chapters,
+        "active_chapters": active_chapters,
+        "eligible_for_purge_count": eligible_count,
+        "eligible_reclaimable_bytes": eligible_reclaimable,
+    }
+
+
+def preview_purge_local_images_sync(purge_after_days: Optional[int] = None) -> Dict[str, Any]:
+    """Dry-run preview classifying chapters into to_purge vs to_keep before deleting local images."""
+    settings = load_settings()
+    days = max(1, int(purge_after_days if purge_after_days is not None else settings.get("purge_after_days", 3)))
+    threshold_sec = days * 86400
+    now = time.time()
+
+    to_purge: List[Dict[str, Any]] = []
+    to_keep: List[Dict[str, Any]] = []
+    reclaimable_total = 0
+    kept_total = 0
+    total_bytes = 0
+
+    if CAPTURES_DIR.exists():
+        for d in CAPTURES_DIR.iterdir():
+            if not d.is_dir():
+                continue
+            stats = _measure_chapter_storage(d)
+            total_bytes += stats["total_bytes"]
+            meta = read_capture_json(d / "chapter_info.json", {}) or {}
+            title = str(meta.get("title") or d.name)
+            series = str(meta.get("series") or "")
+            chapter = str(meta.get("chapter") or "")
+
+            if meta.get("local_images_purged"):
+                kept_total += stats["total_bytes"]
+                to_keep.append({
+                    "folder": d.name,
+                    "title": title,
+                    "series": series,
+                    "chapter": chapter,
+                    "total_bytes": stats["total_bytes"],
+                    "reason": "already_purged",
+                    "days_remaining": None,
+                })
+                continue
+
+            confirmed_ts = meta.get("read_confirmed_at")
+            if not isinstance(confirmed_ts, (int, float)) or confirmed_ts <= 0:
+                kept_total += stats["total_bytes"]
+                to_keep.append({
+                    "folder": d.name,
+                    "title": title,
+                    "series": series,
+                    "chapter": chapter,
+                    "total_bytes": stats["total_bytes"],
+                    "reason": "not_confirmed_read",
+                    "days_remaining": None,
+                })
+                continue
+
+            elapsed_sec = now - float(confirmed_ts)
+            if elapsed_sec >= threshold_sec:
+                reclaimable_total += stats["reclaimable_bytes"]
+                kept_total += stats["kept_bytes"]
+                to_purge.append({
+                    "folder": d.name,
+                    "title": title,
+                    "series": series,
+                    "chapter": chapter,
+                    "read_confirmed_at": float(confirmed_ts),
+                    "age_days": round(elapsed_sec / 86400.0, 1),
+                    "reclaimable_bytes": stats["reclaimable_bytes"],
+                    "kept_bytes": stats["kept_bytes"],
+                    "drive_synced": bool(meta.get("drive_file_id")),
+                })
+            else:
+                kept_total += stats["total_bytes"]
+                remaining_days = max(0.0, (threshold_sec - elapsed_sec) / 86400.0)
+                to_keep.append({
+                    "folder": d.name,
+                    "title": title,
+                    "series": series,
+                    "chapter": chapter,
+                    "total_bytes": stats["total_bytes"],
+                    "reason": "within_retention_window",
+                    "days_remaining": round(remaining_days, 1),
+                })
+
+    to_purge.sort(key=lambda x: x["reclaimable_bytes"], reverse=True)
+    to_keep.sort(key=lambda x: x["total_bytes"], reverse=True)
+
+    return {
+        "purge_after_days": days,
+        "auto_purge_enabled": bool(settings.get("auto_purge_enabled", False)),
+        "to_purge_count": len(to_purge),
+        "to_keep_count": len(to_keep),
+        "reclaimable_bytes": reclaimable_total,
+        "kept_bytes": kept_total,
+        "total_bytes": total_bytes,
+        "to_purge": to_purge,
+        "to_keep": to_keep,
+    }
+
+
+def purge_expired_local_images_sync(
+    force: bool = False,
+    purge_after_days: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Purge local images for chapters confirmed read >= configured days ago (keeping JSONs & covers)."""
+    settings = load_settings()
+    if not force and not settings.get("auto_purge_enabled", False):
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": "auto_purge_disabled",
+            "purged": [],
+            "count": 0,
+            "freed_bytes": 0,
+        }
+    days = max(1, int(purge_after_days if purge_after_days is not None else settings.get("purge_after_days", 3)))
+    threshold_sec = days * 86400
     if not CAPTURES_DIR.exists():
-        return {"ok": True, "purged": []}
+        return {"ok": True, "skipped": False, "purged": [], "count": 0, "freed_bytes": 0, "purge_after_days": days}
     now = time.time()
     purged: List[str] = []
+    freed_bytes = 0
     for d in CAPTURES_DIR.iterdir():
         if not d.is_dir():
             continue
@@ -448,16 +657,25 @@ def purge_expired_local_images_sync() -> Dict[str, Any]:
         confirmed_ts = meta.get("read_confirmed_at")
         if not isinstance(confirmed_ts, (int, float)) or confirmed_ts <= 0:
             continue
-        if (now - float(confirmed_ts)) < PURGE_AFTER_SECONDS:
+        if (now - float(confirmed_ts)) < threshold_sec:
             continue
+        stats = _measure_chapter_storage(d)
         if gdrive_sync.is_authorized() and not meta.get("drive_file_id"):
             try:
                 sync_chapter_to_drive_sync(d, expect_translated=False, force=True)
             except Exception:
                 pass
         archive_jsons_and_purge_images(d, remove_from_library=False)
+        freed_bytes += stats["reclaimable_bytes"]
         purged.append(d.name)
-    return {"ok": True, "purged": purged, "count": len(purged)}
+    return {
+        "ok": True,
+        "skipped": False,
+        "purged": purged,
+        "count": len(purged),
+        "freed_bytes": freed_bytes,
+        "purge_after_days": days,
+    }
 
 
 def run_ocr_sync(target_dir: Path, req: OCRRequest, progress_cb=None, slot_id: int = 0) -> dict:

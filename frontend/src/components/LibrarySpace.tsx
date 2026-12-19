@@ -36,7 +36,6 @@ import {
 import { CoverImage } from './CoverImage';
 import {
   API_BASE,
-  authorizeGDrive,
   checkSeriesUpdates,
   extractChapterUrl,
   fetchGDriveStatus,
@@ -70,6 +69,7 @@ interface LibrarySpaceProps {
   readChapters?: Set<string>;
   onUnmarkChapterRead?: (folder: string) => void;
   onGoToDiscover: () => void;
+  onOpenSettings?: () => void;
   onRefreshCaptures?: () => void | Promise<void>;
 }
 
@@ -95,6 +95,7 @@ export function LibrarySpace({
   readChapters,
   onUnmarkChapterRead,
   onGoToDiscover,
+  onOpenSettings,
   onRefreshCaptures,
 }: LibrarySpaceProps) {
   const [query, setQuery] = useState('');
@@ -176,7 +177,6 @@ export function LibrarySpace({
     has_credentials: false,
     authorized: false,
   });
-  const [driveAuthBusy, setDriveAuthBusy] = useState(false);
   const [driveSyncFolder, setDriveSyncFolder] = useState<string | null>(null);
   const [driveMsg, setDriveMsg] = useState<Record<string, string>>({});
 
@@ -1092,42 +1092,17 @@ export function LibrarySpace({
             {showAdult ? <Eye className="h-4 w-4" aria-hidden="true" /> : <EyeOff className="h-4 w-4" aria-hidden="true" />}
           </button>
 
-          <button
-            type="button"
-            disabled={driveAuthBusy}
-            onClick={async () => {
-              if (driveStatus.authorized) return;
-              setDriveAuthBusy(true);
-              try {
-                await authorizeGDrive();
-                const st = await fetchGDriveStatus();
-                setDriveStatus(st);
-              } catch (err) {
-                alert(err instanceof Error ? err.message : 'Erreur connexion Google Drive');
-              } finally {
-                setDriveAuthBusy(false);
-              }
-            }}
-            title={
-              driveStatus.authorized
-                ? 'Google Drive (5 To) connecté — upload automatique actif'
-                : 'Connecter votre compte Google Drive (OAuth gratuit)'
-            }
-            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
-              driveStatus.authorized
-                ? 'border-sky-500/40 bg-sky-500/15 text-sky-600 dark:text-sky-300'
-                : 'border-indigo-500/40 bg-indigo-600 hover:bg-indigo-500 text-white'
-            } disabled:opacity-50`}
-          >
-            <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>
-              {driveAuthBusy
-                ? 'Connexion...'
-                : driveStatus.authorized
-                  ? 'Drive 5 To ✓'
-                  : 'Connecter Drive'}
-            </span>
-          </button>
+          {driveStatus.authorized && (
+            <button
+              type="button"
+              onClick={() => onOpenSettings?.()}
+              title="Google Drive connecté — gérer dans Paramètres"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-sky-500/40 bg-sky-500/15 text-sky-600 dark:text-sky-300 hover:bg-sky-500/25 transition-colors whitespace-nowrap"
+            >
+              <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Drive ✓</span>
+            </button>
+          )}
 
           <button
             type="button"

@@ -1,7 +1,9 @@
 import type {
+  AppSettings,
   CaptureDetail,
   CapturePageData,
   CaptureSummary,
+  CapturesDiskUsage,
   CatalogTagEntry,
   DatasetStats,
   GlossaryData,
@@ -12,7 +14,10 @@ import type {
   MangaSearchResult,
   PipelineJobEvent,
   PipelineRequest,
+  PurgeExecuteResponse,
+  PurgePreviewResponse,
   SearchSource,
+  SettingsResponse,
   SitesHealthResponse,
 } from '../types/scanflow';
 import { withCacheBuster } from '../utils/bubbleCanvas';
@@ -692,5 +697,51 @@ export async function triggerSitesHealthCheck(sites?: string[]): Promise<SitesHe
     180000
   );
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+export async function fetchSettings(): Promise<SettingsResponse> {
+  const res = await fetchWithTimeout(`${API_BASE}/api/settings`, { method: 'GET' }, 10000);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+export async function updateSettings(payload: Partial<AppSettings>): Promise<SettingsResponse> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/settings`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    10000
+  );
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(txt || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function fetchStorageStats(): Promise<{ ok: boolean } & CapturesDiskUsage> {
+  const res = await fetchWithTimeout(`${API_BASE}/api/settings/storage`, { method: 'GET' }, 15000);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+export async function fetchPurgePreview(days?: number): Promise<PurgePreviewResponse> {
+  const qs = typeof days === 'number' ? `?days=${encodeURIComponent(String(days))}` : '';
+  const res = await fetchWithTimeout(`${API_BASE}/api/settings/purge-preview${qs}`, { method: 'GET' }, 20000);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+export async function executePurge(days?: number): Promise<PurgeExecuteResponse> {
+  const qs = typeof days === 'number' ? `?days=${encodeURIComponent(String(days))}` : '';
+  const res = await fetchWithTimeout(`${API_BASE}/api/settings/purge-execute${qs}`, { method: 'POST' }, 60000);
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(txt || `HTTP ${res.status}`);
+  }
   return res.json();
 }

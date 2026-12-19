@@ -1,4 +1,4 @@
-export type SpaceId = 'library' | 'browse' | 'tagged' | 'jobs' | 'discover' | 'studio' | 'glossaries' | 'dataset';
+export type SpaceId = 'library' | 'browse' | 'tagged' | 'jobs' | 'discover' | 'studio' | 'glossaries' | 'dataset' | 'settings';
 
 export interface CatalogTagEntry {
   tag: string;
@@ -249,6 +249,106 @@ export interface ActivityLogEntry {
   level: 'info' | 'success' | 'warn' | 'error';
   source: string;
   message: string;
+}
+
+export type LlmProfileId = 'turbo' | 'quality';
+
+export interface LlmProfileInfo {
+  id: LlmProfileId;
+  label: string;
+  model_name: string;
+  model_path: string;
+  fallback_model_path: string;
+  slots: number;
+  ctx_size: number;
+  description: string;
+  available: boolean;
+  resolved_path: string;
+  size_bytes: number;
+}
+
+export interface LlamaLiveInfo {
+  online: boolean;
+  url: string;
+  model_path: string;
+  total_slots: number;
+  detected_profile: LlmProfileId | null;
+}
+
+export interface CapturesDiskUsage {
+  captures_dir: string;
+  purge_after_days: number;
+  auto_purge_enabled: boolean;
+  total_bytes: number;
+  vault_bytes: number;
+  images_bytes: number;
+  json_bytes: number;
+  total_chapters: number;
+  purged_chapters: number;
+  active_chapters: number;
+  eligible_for_purge_count: number;
+  eligible_reclaimable_bytes: number;
+}
+
+export interface AppSettings {
+  llm_profile: LlmProfileId;
+  auto_purge_enabled: boolean;
+  purge_after_days: number;
+}
+
+export interface SettingsResponse {
+  ok: boolean;
+  settings: AppSettings;
+  profiles: Record<LlmProfileId, LlmProfileInfo>;
+  llama_live: LlamaLiveInfo;
+  disk_usage: CapturesDiskUsage;
+  restart_required?: boolean;
+}
+
+export interface PurgePreviewItem {
+  folder: string;
+  title: string;
+  series: string;
+  chapter: string;
+  read_confirmed_at: number;
+  age_days: number;
+  reclaimable_bytes: number;
+  kept_bytes: number;
+  drive_synced: boolean;
+}
+
+export interface PurgeKeepItem {
+  folder: string;
+  title: string;
+  series: string;
+  chapter: string;
+  total_bytes: number;
+  reason: 'already_purged' | 'not_confirmed_read' | 'within_retention_window';
+  days_remaining: number | null;
+}
+
+export interface PurgePreviewResponse {
+  ok: boolean;
+  purge_after_days: number;
+  auto_purge_enabled: boolean;
+  to_purge_count: number;
+  to_keep_count: number;
+  reclaimable_bytes: number;
+  kept_bytes: number;
+  total_bytes: number;
+  to_purge: PurgePreviewItem[];
+  to_keep: PurgeKeepItem[];
+}
+
+export interface PurgeExecuteResponse {
+  ok: boolean;
+  skipped: boolean;
+  reason?: string;
+  purged: string[];
+  count: number;
+  freed_bytes: number;
+  purge_after_days?: number;
+  disk_usage?: CapturesDiskUsage;
 }
 
 export type SiteHealthStatus = 'ok' | 'cf' | 'fail' | 'unknown';

@@ -30,6 +30,7 @@ from core.pipeline_runtime import (
     purge_expired_local_images_sync,
     sync_chapter_to_drive_sync,
 )
+from core.settings import load_settings
 from core.storage import (
     atomic_write_json,
     get_folder_lock,
@@ -372,12 +373,12 @@ async def confirm_chapter_read(folder: str, mark_previous_only: bool = Query(Fal
                 atomic_write_json(m_path, m)
                 confirmed.append(d.name)
 
-    return {"ok": True, "confirmed": confirmed, "purge_after_days": 3}
+    return {"ok": True, "confirmed": confirmed, "purge_after_days": load_settings()["purge_after_days"]}
 
 
 @router.post("/api/captures/purge-expired")
-async def purge_expired_captures():
-    return await asyncio.to_thread(purge_expired_local_images_sync)
+async def purge_expired_captures(force: bool = Query(False)):
+    return await asyncio.to_thread(purge_expired_local_images_sync, force=force)
 
 
 @router.put("/api/captures/{folder}/bubbles")
