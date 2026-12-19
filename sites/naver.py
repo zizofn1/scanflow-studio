@@ -60,7 +60,9 @@ async def browse_naver_kr(client: httpx.AsyncClient, genre: str, sort: str, page
         )
         if r.status_code != 200:
             return out
-        for item in (r.json().get("titleList") or [])[:54]:
+        for item in (r.json().get("titleList") or []):
+            if item.get("adult"):
+                continue
             tid = item.get("titleId")
             title = (item.get("titleName") or "").strip()
             thumb = (item.get("thumbnailUrl") or "").strip()
@@ -74,6 +76,8 @@ async def browse_naver_kr(client: httpx.AsyncClient, genre: str, sort: str, page
                 "lang": "korean",
                 "author": "Naver KR",
             })
+            if len(out) >= 54:
+                break
     except Exception:
         pass
     return out

@@ -64,6 +64,8 @@ async def browse_mangadex(
             "limit": 12,
             "offset": (max(1, page) - 1) * 12,
             "includes[]": "cover_art",
+            "availableTranslatedLanguage[]": "en",
+            "hasAvailableChapters": "true",
             order_key: "desc",
         }
         r = await client.get("https://api.mangadex.org/manga", params=params, headers=_API_HEADERS)
@@ -95,6 +97,37 @@ async def browse_mangadex(
                 "author": "MangaDex",
                 "chapters_count": None,
             })
+        # Ensure the leading browse entry has at least one hosted (non-external, non-empty) EN chapter.
+        # On popular sort, top titles are often fully external (e.g. webnovel links with pages=0).
+        if out:
+            checked = 0
+            while checked < min(5, len(out)):
+                cand_mid = out[checked]["url"].rstrip("/").split("/")[-1]
+                try:
+                    fr = await client.get(
+                        f"https://api.mangadex.org/manga/{cand_mid}/feed",
+                        params={
+                            "limit": 1,
+                            "translatedLanguage[]": "en",
+                            "includeExternalUrl": 0,
+                            "includeEmptyPages": 0,
+                        },
+                        headers=_API_HEADERS,
+                    )
+                    if fr.status_code == 200:
+                        rows = [
+                            x
+                            for x in (fr.json().get("data") or [])
+                            if not (x.get("attributes") or {}).get("externalUrl")
+                            and int((x.get("attributes") or {}).get("pages") or 0) > 0
+                        ]
+                        if rows:
+                            if checked > 0:
+                                out.insert(0, out.pop(checked))
+                            break
+                except Exception:
+                    break
+                checked += 1
     except Exception:
         pass
     return out
@@ -121,7 +154,13 @@ async def list_chapters(url: str) -> Optional[dict]:
         series_desc = await google_translate_text(client, series_desc, "ar")
         fr = await client.get(
             f"https://api.mangadex.org/manga/{mid}/feed",
-            params={"limit": 100, "order[chapter]": "desc", "translatedLanguage[]": "en"},
+            params={
+                "limit": 100,
+                "order[chapter]": "desc",
+                "translatedLanguage[]": "en",
+                "includeExternalUrl": 0,
+                "includeEmptyPages": 0,
+            },
         )
         chapters_out = []
         if fr.status_code == 200:
@@ -129,6 +168,8 @@ async def list_chapters(url: str) -> Optional[dict]:
             for item in fr.json().get("data", []):
                 cid = item.get("id")
                 a = item.get("attributes") or {}
+                if a.get("externalUrl") or int(a.get("pages") or 0) <= 0:
+                    continue
                 ch_num = a.get("chapter") or ""
                 ch_title = (a.get("title") or "").strip()
                 if ch_num and ch_num in seen_ch:

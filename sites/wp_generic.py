@@ -262,6 +262,57 @@ async def list_chapters_httpx(url: str) -> Optional[dict]:
                     "cloudflare_blocked": True,
                 }
             if r.status_code == 200 and r.text:
+                # Roliascan (mangapeak theme) loads full chapter lists via /auth/manga-chapters?manga_id=...
+                if "roliascan." in parsed_init.netloc.lower():
+                    m_mid = (
+                        re.search(r'data-manga-id=["\'](\d+)["\']', r.text, re.I)
+                        or re.search(r'"post_id"\s*:\s*"(\d+)"', r.text, re.I)
+                    )
+                    if m_mid:
+                        origin = f"{parsed_init.scheme}://{parsed_init.netloc}"
+                        rc = await client.get(
+                            f"{origin}/auth/manga-chapters",
+                            params={"manga_id": m_mid.group(1)},
+                            headers={**headers, "Accept": "application/json", "Referer": str(r.url)},
+                        )
+                        if rc.status_code == 200:
+                            payload = rc.json()
+                            chapters_out = []
+                            seen_ch_urls = set()
+                            for it in (payload.get("chapters") or []):
+                                ch_url = str(it.get("url") or "").strip()
+                                if not ch_url or ch_url in seen_ch_urls:
+                                    continue
+                                seen_ch_urls.add(ch_url)
+                                ch_num = str(it.get("chapter") or "").strip()
+                                raw_title = str(it.get("title") or "").strip()
+                                if not raw_title or raw_title.upper() == "N/A":
+                                    raw_title = f"Chapter {ch_num}" if ch_num else ch_url.rstrip("/").split("/")[-1]
+                                chapters_out.append({
+                                    "url": ch_url,
+                                    "title": raw_title[:120],
+                                    "chapter": ch_num,
+                                })
+                            if chapters_out:
+                                m_title = re.search(r"<title[^>]*>(.*?)</title>", r.text, re.S | re.I)
+                                page_title = re.sub(r"\s+", " ", m_title.group(1)).strip() if m_title else url
+                                m_syn = (
+                                    re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']+)["\']', r.text, re.I)
+                                )
+                                synopsis = re.sub(r"\s+", " ", m_syn.group(1)).strip()[:600] if m_syn else ""
+                                if synopsis:
+                                    synopsis = await google_translate_text(client, synopsis, "ar")
+                                return {
+                                    "ok": True,
+                                    "title": page_title,
+                                    "synopsis": synopsis,
+                                    "series_url": str(r.url),
+                                    "pages_scanned": 1,
+                                    "chapters": chapters_out,
+                                    "total": len(chapters_out),
+                                    "cloudflare_blocked": False,
+                                }
+
                 parsed_html = extract_chapters_from_html(r.text, str(r.url))
                 if len(parsed_html.get("chapters", [])) == 1 and "/read/" in parsed_html["chapters"][0].get("url", ""):
                     try:
@@ -320,6 +371,36 @@ async def extract_images_httpx(url: str) -> Optional[dict]:
                 page_title = re.sub(r"\s+", " ", m_title.group(1)).strip() if m_title else url
                 imgs: List[str] = []
                 seen_g = set()
+
+                # Roliascan (mangapeak theme) serves chapter images via /auth/chapter-content?chapter_id=...
+                if "roliascan." in parsed_u.netloc.lower():
+                    m_cid = (
+                        re.search(r"-(\d+)/?$", urlparse(str(r.url)).path)
+                        or re.search(r'data-chapter-id=["\'](\d+)["\']', html, re.I)
+                    )
+                    if m_cid:
+                        origin = f"{parsed_u.scheme}://{parsed_u.netloc}"
+                        ri = await client.get(
+                            f"{origin}/auth/chapter-content",
+                            params={"chapter_id": m_cid.group(1)},
+                            headers={**gen_headers, "Accept": "application/json", "Referer": str(r.url)},
+                        )
+                        if ri.status_code == 200:
+                            payload = ri.json()
+                            for u in (payload.get("images") or []):
+                                u_clean = str(u).replace("\\/", "/").strip()
+                                if u_clean.startswith("http") and u_clean not in seen_g:
+                                    seen_g.add(u_clean)
+                                    imgs.append(u_clean)
+                            if imgs:
+                                return {
+                                    "title": page_title,
+                                    "url": str(r.url),
+                                    "html": "",
+                                    "images": imgs,
+                                    "dom_images": imgs,
+                                    "intercepted_images": imgs,
+                                }
 
                 m_ts = re.search(r"ts_reader\.run\(\s*(\{.*?\})\s*\);", html, re.S)
                 if m_ts:
