@@ -1,0 +1,8 @@
+{
+  "name": "ScanFlow Studio",
+  "description": "Local-first Manhwa, Webtoon & Manga Reader and AI Arabic Scanlation Studio with live OCR, RTL translation, and interactive typesetting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

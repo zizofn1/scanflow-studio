@@ -1,0 +1,13 @@
+data/
+models/
+models_ov/
+ocr-env/
+node_modules/
+frontend/dist/
+output/
+client_secret_*.json
+.vault_key
+*.sflow
+tm_cache.json
+__pycache__/
+*.pyc

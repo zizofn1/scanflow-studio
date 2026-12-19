@@ -1,0 +1,447 @@
+"""Captures, Vault, Import, Read Confirmation, Purge, and Series ZIP Export Router."""
+
+import asyncio
+import base64
+import io
+import json
+import mimetypes
+import os
+import re
+import shutil
+import time
+import zipfile
+from pathlib import Path
+from typing import List
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import Response, StreamingResponse
+
+import dataset_manager as dm
+import gdrive_sync
+import vault
+from core.config import CAPTURES_DIR, DEFAULT_UA, VALID_IMG_EXTS
+from core.http_images import fetch_image_bytes_smart, infer_referer
+from core.models import BubblesUpdateRequest, CapturePayload, ImportChapterRequest, ImportImageItem
+from core.pipeline_runtime import (
+    archive_jsons_and_purge_images,
+    parse_ch_num_simple,
+    purge_expired_local_images_sync,
+    sync_chapter_to_drive_sync,
+)
+from core.storage import (
+    atomic_write_json,
+    get_folder_lock,
+    read_capture_json,
+    record_chapter_link,
+    record_discover_source,
+    resolve_capture_dir,
+    safe_segment,
+)
+
+router = APIRouter()
+
+
+@router.post("/api/capture")
+async def receive_capture(payload: CapturePayload):
+    """Receives images/slices from WebtoonSnap extension safely with per-folder lock."""
+    if payload.source_url:
+        record_discover_source(payload.source_url)
+    data_url = payload.image_data_url
+    if "," not in data_url or not data_url.startswith("data:"):
+        raise HTTPException(status_code=400, detail="Invalid image_data_url")
+    _, b64_part = data_url.split(",", 1)
+    try:
+        img_bytes = base64.b64decode(b64_part)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid base64 image: {e}")
+
+    folder = safe_segment(payload.chapter_folder, "chapter")
+    filename = safe_segment(os.path.basename(payload.filename), f"{payload.slice_index:03d}.png")
+    target_dir = CAPTURES_DIR / folder
+    target_dir.mkdir(parents=True, exist_ok=True)
+    out_path = target_dir / filename
+    out_path.write_bytes(img_bytes)
+
+    lock = await get_folder_lock(folder)
+    async with lock:
+        meta_path = target_dir / "chapter_info.json"
+        meta = {}
+        if meta_path.exists():
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except Exception:
+                meta = {}
+        meta.setdefault("title", payload.title)
+        meta.setdefault("url", payload.url)
+        meta.setdefault("lang", payload.lang)
+        files = meta.setdefault("files", [])
+        if filename not in [f.get("file") if isinstance(f, dict) else f for f in files]:
+            files.append({
+                "file": filename,
+                "slice_index": payload.slice_index,
+                "width": payload.width,
+                "height": payload.height,
+            })
+        atomic_write_json(meta_path, meta)
+
+    return {"ok": True, "saved": str(out_path), "bytes": len(img_bytes)}
+
+
+@router.post("/api/chapters/import")
+async def import_chapter(req: ImportChapterRequest):
+    """Imports images from URL/HTML/Local into data/captures/<folder>/ so any source can run OCR/Translate/Typeset."""
+    if not req.images:
+        raise HTTPException(status_code=400, detail="No images provided")
+
+    ts = time.strftime("%Y-%m-%d_%H-%M")
+    folder = f"{safe_segment(req.title, 'chapter')}_{ts}"
+    if req.url:
+        record_discover_source(req.url)
+        record_chapter_link(req.url, title=req.title, series=req.series, chapter=req.chapter, folder=folder)
+    target_dir = CAPTURES_DIR / folder
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    def _unwrap_proxy_url(raw_u: str) -> tuple[str, str]:
+        if not raw_u:
+            return "", ""
+        if "/proxy-img?" in raw_u:
+            qs = parse_qs(urlparse(raw_u).query)
+            real_u = (qs.get("url") or [""])[0]
+            real_ref = (qs.get("referer") or [""])[0]
+            return real_u, real_ref
+        return raw_u, ""
+
+    first_url, first_ref = _unwrap_proxy_url(req.images[0].url or "")
+    eff_referer = first_ref or (infer_referer(first_url, req.url) if first_url else "")
+    sem = asyncio.Semaphore(10)
+
+    async def _fetch_one(client: httpx.AsyncClient, idx: int, item: ImportImageItem):
+        img_bytes = None
+        ext = ".png"
+        if item.data_url and "," in item.data_url:
+            header_part, b64 = item.data_url.split(",", 1)
+            if "jpeg" in header_part or "jpg" in header_part:
+                ext = ".jpg"
+            elif "webp" in header_part:
+                ext = ".webp"
+            img_bytes = base64.b64decode(b64)
+        elif item.url:
+            target_url, item_ref = _unwrap_proxy_url(item.url)
+            if not target_url:
+                return None
+            ref = item_ref or eff_referer or infer_referer(target_url, req.url)
+            async with sem:
+                fetched = await fetch_image_bytes_smart(client, target_url, referer=ref, min_bytes=200)
+                if fetched:
+                    img_bytes, _ct, ext = fetched
+        if img_bytes:
+            fname = f"{idx:03d}{ext}"
+            (target_dir / fname).write_bytes(img_bytes)
+            return {"file": fname, "slice_index": idx}
+        return None
+
+    async with httpx.AsyncClient(follow_redirects=True, timeout=25.0) as client:
+        results = await asyncio.gather(*(_fetch_one(client, idx, item) for idx, item in enumerate(req.images, 1)))
+        if req.cover_url:
+            try:
+                c_url, c_ref = _unwrap_proxy_url(req.cover_url)
+                if c_url and c_url.startswith("http"):
+                    fetched_cov = await fetch_image_bytes_smart(
+                        client, c_url, referer=c_ref or eff_referer, min_bytes=500
+                    )
+                    if fetched_cov:
+                        c_bytes, _ct, c_ext = fetched_cov
+                        (target_dir / f"cover{c_ext}").write_bytes(c_bytes)
+            except Exception:
+                pass
+    saved_files = [r for r in results if r is not None]
+
+    if not saved_files:
+        shutil.rmtree(target_dir, ignore_errors=True)
+        raise HTTPException(status_code=502, detail="Failed to download/decode any images")
+
+    atomic_write_json(target_dir / "chapter_info.json", {
+        "title": req.title,
+        "url": req.url,
+        "lang": req.lang,
+        "series": req.series,
+        "chapter": req.chapter,
+        "files": saved_files,
+    })
+    vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
+    all_files = vault.list_vault_files(target_dir)
+    custom_cover = next((c for c in ("cover.webp", "cover.jpg", "cover.png") if c in all_files), None)
+    cover_url_out = f"/captures/{folder}/{custom_cover}" if custom_cover else (
+        f"/captures/{folder}/{saved_files[0]['file']}" if saved_files else None
+    )
+
+    if gdrive_sync.is_authorized():
+        asyncio.create_task(asyncio.to_thread(sync_chapter_to_drive_sync, target_dir, False, False))
+
+    capture_summary = {
+        "folder": folder,
+        "path": str(target_dir),
+        "title": req.title or folder,
+        "series": req.series or "",
+        "chapter": req.chapter or "",
+        "url": req.url or "",
+        "lang": req.lang or "korean",
+        "image_count": len(saved_files),
+        "raw_count": len(saved_files),
+        "has_prepared": False,
+        "has_ocr": False,
+        "has_translation": False,
+        "has_typeset": False,
+        "is_locked": (target_dir / vault.VAULT_FILENAME).exists(),
+        "in_dataset": False,
+        "cover_url": cover_url_out,
+        "drive_status": "uploading" if gdrive_sync.is_authorized() else "",
+    }
+    return {"ok": True, "folder": folder, "saved_count": len(saved_files), "capture": capture_summary}
+
+
+@router.get("/api/captures")
+async def list_captures():
+    if not CAPTURES_DIR.exists():
+        return {"chapters": []}
+    chapters = []
+    dataset_folders = dm.get_dataset_folders_set()
+    for d in sorted(CAPTURES_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        if not d.is_dir():
+            continue
+        all_files = vault.list_vault_files(d)
+        imgs = sorted(Path(f).name for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS)
+        prep_imgs = sorted(Path(f).name for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS)
+        has_typeset = any(f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS for f in all_files)
+        meta = read_capture_json(d / "chapter_info.json", {}) or {}
+        custom_cover = next((c for c in ("cover.webp", "cover.jpg", "cover.png") if c in all_files), None)
+        if custom_cover:
+            cover_url = f"/captures/{d.name}/{custom_cover}"
+        elif prep_imgs:
+            pick = prep_imgs[min(3, len(prep_imgs) - 1)] if len(prep_imgs) >= 4 else prep_imgs[len(prep_imgs) // 2]
+            cover_url = f"/captures/{d.name}/prepared/{pick}"
+        elif imgs:
+            pick = imgs[min(3, len(imgs) - 1)] if len(imgs) >= 4 else imgs[len(imgs) // 2]
+            cover_url = f"/captures/{d.name}/{pick}"
+        else:
+            cover_url = None
+        chapters.append({
+            "folder": d.name,
+            "path": str(d),
+            "title": meta.get("title", d.name),
+            "series": meta.get("series", ""),
+            "chapter": meta.get("chapter", ""),
+            "url": meta.get("url", ""),
+            "lang": meta.get("lang", "korean"),
+            "image_count": len(prep_imgs) if prep_imgs else len(imgs),
+            "raw_count": len(imgs),
+            "has_prepared": bool(prep_imgs),
+            "has_ocr": (d / "ocr_bubbles.json").exists(),
+            "has_translation": (d / "translated_bubbles.json").exists(),
+            "has_typeset": has_typeset,
+            "is_locked": (d / vault.VAULT_FILENAME).exists(),
+            "in_dataset": d.name in dataset_folders,
+            "cover_url": cover_url,
+            "drive_status": meta.get("drive_status", ""),
+            "drive_file_id": meta.get("drive_file_id", ""),
+            "drive_verify_reason": meta.get("drive_verify_reason", ""),
+            "local_images_purged": bool(meta.get("local_images_purged")),
+            "read_confirmed_at": meta.get("read_confirmed_at"),
+        })
+    return {"chapters": chapters}
+
+
+@router.post("/api/captures/lock-all")
+async def lock_all_captures():
+    """Encrypt & pack all chapters in data/captures/ into locked vaults + locked JSONs."""
+    if not CAPTURES_DIR.exists():
+        return {"ok": True, "locked_chapters": 0}
+    count = 0
+    for d in CAPTURES_DIR.iterdir():
+        if not d.is_dir():
+            continue
+        for jf in ("chapter_info.json", "ocr_bubbles.json", "translated_bubbles.json"):
+            jp = d / jf
+            if jp.exists():
+                data = read_capture_json(jp, None)
+                if data is not None:
+                    vault.write_json_locked(jp, data)
+        res = vault.pack_chapter_vault(d, VALID_IMG_EXTS)
+        if res.get("packed", 0) > 0:
+            count += 1
+    return {"ok": True, "locked_chapters": count}
+
+
+@router.get("/api/captures/{folder}")
+async def get_capture_detail(folder: str):
+    target_dir = resolve_capture_dir(folder)
+    meta_path = target_dir / "chapter_info.json"
+    meta = read_capture_json(meta_path, {}) or {}
+    all_files = set(vault.list_vault_files(target_dir))
+    raw_imgs = sorted(Path(f).name for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS and Path(f).stem != "cover")
+    prep_imgs = sorted(Path(f).name for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS)
+
+    if not prep_imgs and not raw_imgs and meta.get("drive_file_id") and gdrive_sync.is_authorized():
+        try:
+            await asyncio.to_thread(
+                gdrive_sync.download_vault,
+                str(meta["drive_file_id"]),
+                target_dir / vault.VAULT_FILENAME,
+            )
+            meta["local_images_purged"] = False
+            atomic_write_json(meta_path, meta)
+            all_files = set(vault.list_vault_files(target_dir))
+            raw_imgs = sorted(Path(f).name for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS and Path(f).stem != "cover")
+            prep_imgs = sorted(Path(f).name for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS)
+        except Exception:
+            pass
+
+    use_prep = bool(prep_imgs)
+    active_names = prep_imgs if use_prep else raw_imgs
+    ocr_pages = read_capture_json(target_dir / "ocr_bubbles.json", None)
+    translated_pages = read_capture_json(target_dir / "translated_bubbles.json", None)
+
+    images_out = []
+    for name in active_names:
+        stem = Path(name).stem
+        base_url = f"/captures/{target_dir.name}/prepared/{name}" if use_prep else f"/captures/{target_dir.name}/{name}"
+        dbg_rel = f"debug_ocr/debug_{stem}.jpg"
+        tr_webp_rel = f"translated/{stem}_ar.webp"
+        tr_png_rel = f"translated/{stem}_ar.png"
+        tr_rel = tr_webp_rel if tr_webp_rel in all_files else (tr_png_rel if tr_png_rel in all_files else None)
+        images_out.append({
+            "filename": name,
+            "url": base_url,
+            "debug_url": f"/captures/{target_dir.name}/{dbg_rel}" if dbg_rel in all_files else None,
+            "translated_url": f"/captures/{target_dir.name}/{tr_rel}" if tr_rel else None,
+        })
+
+    return {
+        "ok": True,
+        "folder": target_dir.name,
+        "title": meta.get("title", target_dir.name),
+        "url": meta.get("url", ""),
+        "lang": meta.get("lang", "korean"),
+        "using_prepared": use_prep,
+        "is_locked": (target_dir / vault.VAULT_FILENAME).exists(),
+        "images": images_out,
+        "ocr_pages": ocr_pages,
+        "translated_pages": translated_pages,
+    }
+
+
+@router.delete("/api/captures/{folder}")
+async def delete_capture(folder: str):
+    """Rule 1: Archive all JSONs for model training and delete only the heavy images."""
+    target_dir = resolve_capture_dir(folder)
+    res = await asyncio.to_thread(archive_jsons_and_purge_images, target_dir, True)
+    return {"ok": True, "deleted": target_dir.name, "archived_jsons": res.get("archived_jsons", [])}
+
+
+@router.post("/api/captures/{folder}/confirm-read")
+async def confirm_chapter_read(folder: str, mark_previous_only: bool = Query(False)):
+    """Rule 1: Record confirmed read timestamp (triggers 3-day local image auto-purge)."""
+    target_dir = resolve_capture_dir(folder)
+    meta_path = target_dir / "chapter_info.json"
+    meta = read_capture_json(meta_path, {}) or {}
+    now = time.time()
+    confirmed: List[str] = []
+
+    if not mark_previous_only:
+        if not meta.get("read_confirmed_at"):
+            meta["read_confirmed_at"] = now
+            atomic_write_json(meta_path, meta)
+        confirmed.append(target_dir.name)
+
+    series_key = (meta.get("series") or "").strip().lower()
+    cur_num = parse_ch_num_simple(meta.get("chapter", ""), meta.get("title", ""), target_dir.name)
+    if series_key and cur_num > 0 and CAPTURES_DIR.exists():
+        for d in CAPTURES_DIR.iterdir():
+            if not d.is_dir() or d.name == target_dir.name:
+                continue
+            m_path = d / "chapter_info.json"
+            m = read_capture_json(m_path, {}) or {}
+            if (m.get("series") or "").strip().lower() != series_key:
+                continue
+            other_num = parse_ch_num_simple(m.get("chapter", ""), m.get("title", ""), d.name)
+            if 0 <= other_num < cur_num and not m.get("read_confirmed_at"):
+                m["read_confirmed_at"] = now
+                atomic_write_json(m_path, m)
+                confirmed.append(d.name)
+
+    return {"ok": True, "confirmed": confirmed, "purge_after_days": 3}
+
+
+@router.post("/api/captures/purge-expired")
+async def purge_expired_captures():
+    return await asyncio.to_thread(purge_expired_local_images_sync)
+
+
+@router.put("/api/captures/{folder}/bubbles")
+async def update_capture_bubbles(folder: str, req: BubblesUpdateRequest):
+    target_dir = resolve_capture_dir(folder)
+    tr_path = target_dir / "translated_bubbles.json"
+    ocr_path = target_dir / "ocr_bubbles.json"
+    target_file = tr_path if tr_path.exists() else ocr_path
+    atomic_write_json(target_file, req.pages)
+    return {"ok": True, "saved": str(target_file)}
+
+
+@router.get("/api/series/export-zip")
+async def export_series_zip(
+    folders: str = Query(..., description="Comma-separated chapter folders"),
+    series: str = Query("manhwa", description="Series name for zip filename"),
+    mode: str = Query("translated", description="translated | raw"),
+):
+    """Export an entire manhwa series as a single ZIP ordered from largest chapter to smallest."""
+    raw_list = [f.strip() for f in folders.split(",") if f.strip()]
+    if not raw_list:
+        raise HTTPException(status_code=400, detail="No folders provided")
+
+    resolved = []
+    for f in raw_list:
+        try:
+            d = resolve_capture_dir(f)
+            meta = read_capture_json(d / "chapter_info.json", {}) or {}
+            num = parse_ch_num_simple(meta.get("chapter", ""), meta.get("title", ""), d.name)
+            resolved.append((max(0.0, num), d))
+        except Exception:
+            continue
+    resolved.sort(key=lambda x: x[0], reverse=True)
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        for ch_idx, (num, d) in enumerate(resolved, 1):
+            all_files = vault.list_vault_files(d)
+            tr_files = sorted(f for f in all_files if f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS)
+            prep_files = sorted(f for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS)
+            raw_files = sorted(f for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS)
+            chosen = tr_files if (mode == "translated" and tr_files) else (prep_files or raw_files)
+            ch_label = f"Ch_{int(num)}" if num == int(num) and num > 0 else f"Ch_{num}" if num > 0 else d.name[:30]
+            prefix = f"{ch_idx:03d}_{safe_segment(ch_label, 'ch')}"
+            for p_idx, rel in enumerate(chosen, 1):
+                data = vault.read_vault_file(d, rel)
+                if data:
+                    ext = Path(rel).suffix or ".webp"
+                    zf.writestr(f"{prefix}/{p_idx:03d}{ext}", data)
+
+    buf.seek(0)
+    fname = f"{safe_segment(series, 'manhwa')}_AR.zip"
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@router.get("/captures/{folder}/{subpath:path}")
+async def serve_capture_file(folder: str, subpath: str):
+    """Serve chapter images transparently from either disk or encrypted chapter_vault.sflow."""
+    target_dir = resolve_capture_dir(folder)
+    data = vault.read_vault_file(target_dir, subpath)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Capture file not found")
+    mime, _ = mimetypes.guess_type(subpath)
+    return Response(content=data, media_type=mime or "application/octet-stream")

@@ -1,0 +1,426 @@
+[000] SRC: They climbed the north ridge behind Greybell Cathedral through fog that tasted of wet iron and dead hearth-coal.
+      AR : هم تسلقوا التل الشمالي خلف كاتدرائية جرايبل، وسط ضباب يحمل رائحة الحديد الرطب والفحم الميت.
+
+[001] SRC: It was barely half past four on Tuesday morning, yet the lower wards already felt hollowed out.
+      AR : كانت الساعة تقترب من الرابعة والنصف صباحاً يوم الثلاثاء، لكن الأجزاء السفلية من المبنى كانت قد شعرت بالفراغ منذ فترة طويلة.
+
+[002] SRC: Half the streetlamps along Chandler’s Steps had died after the Belltower’s underwater thud; the few still burning threw weak, greenish haloes that barely reached the opposite cobbles.
+      AR : نصف مصابيح الشوارع الموجودة في شارع “تشاندلرز ستيبس” قد انطفأت بعد ذلك الصوت الذي جاء من برج البيلتاور تحت الماء؛ المصابيح القليلة التي كانت لا تزال تشتعل كانت تُصدر أضواء خضراء ضعيفة، ولم تصل تلك الأضواء إلا إلى الطريق الموجود في الجانب الآخر.
+
+[003] SRC: No milk-carts rattled up from the canal. Even the stray dogs had crawled under the wharf-steps out of sight.
+      AR : لم تكن هناك عربات مليئة بالحليب تمر عبر القناة. حتى الكلاب الضالة اختبأت تحت درجات الرصيف، بعيداً عن الأنظار.
+
+[004] SRC: Silas kept two paces behind Aldous Finch’s dry dark-blue shoulder, left hand tucked loose inside his sleeve against Old Patrick’s iron rule.
+      AR : ظل سيلاس في مكانه، خلف ألدوس فينش، بفارق مسافة قدرها خطوتين؛ يمسك يده اليسرى بشكل فضفاض داخل كمه، محاولًا منع القواعد المشؤومة التي وضعها البريطانيون.
+
+[005] SRC: Every time Finch’s coat brushed wet brick without taking a drop, Silas felt the cold weight of the lead tea-caddy pressing against his left ribs—nine hours and change left on a clock that should have held thirteen.
+      AR : في كل مرة يلامس فينش قطع الطوب الرطبة، دون أن يتسرب أي سائل منها إلى ملابسه، شعر سيلاس بثقل القدر الذي يحمل الشاي الملحق به… تسعة ساعات وخمس دقائق فقط تبقى على الوقت المحدد، والذي كان يجب أن يصل إلى ثلاثة عشر ساعة.
+
+[006] SRC: “Keep your boots off the loose grate at the corner,” Finch muttered without turning his head as they slipped through the sagging iron wicket behind Greybell Ossuary.
+      AR : “تجنب وضع الأحذية على الشبكة المعلقة في الزاوية،” همس فينش دون أن يلتفت، بينما كانوا يتسلقون البوابة الحديدية الضعيفة خلف كهف جرايبل أوسوري.
+
+[007] SRC: “Mears sleeps through thunder once he’s had his gin, but the Ashcoats put a listening-post on the south vestry roof after Mercer missed midnight.”
+      AR : “ميرز ينام طوال الوقت بعد أن يشرب الجين، لكن أفراد عائلة أشكوتز وضعوا جهاز استماع على سطح الكنيسة الجنوبية بعد أن فشل ميرسر في الوصول إلى منتصف الليل.”
+
+[008] SRC: They dropped into the sunken lime-scented yard, skirted the oak mortuary doors, and crouched beside a low granite arch half choked with wet nettles where the Ossuary’s runoff drain cut straight under the Cathedral’s north buttress.
+      AR : دخلوا إلى الفناء المغمور برائحة الخل، مروراً بأبواب المقبرة المصنوعة من خشب البلوط، ثم ركضوا بجانب قوس الحجر الجيري المنخفض، حيث كان مجرى المياه الناتج عن استخدام الأوساري يمر مباشرة تحت الجزء الشمالي من الكاتدرائية.
+
+[009] SRC: Finch slipped a flat iron bar from his Gladstone bag, levered the rusted grate clear with zero squeal, and slid feet-first into the dark brick tunnel.
+      AR : قام فينش بإخراج قضيب حديدي من حقيبته، ثم أزاح الشبكة الملحومة بسهولة، دون أن يصدر أي صوت، ودخل بالكاد إلى النفق المظلم المصنوع من الطوب.
+
+[010] SRC: Silas followed, pulling the grate neatly back over the mouth behind them.
+      AR : تبع سيلاس ذلك، وقام بإدخال الشبكة المدرعة إلى الخلف بشكل منظم.
+
+[011] SRC: Inside the culvert, the air hit freezing and foul—carbolic runoff mixed with wet lime and ancient river silt. Shallow black water slid around their boot-heels.
+      AR : داخل القناة، كان الهواء باردًا وملوثًا؛ فالمياه الملوثة بالكربون الكيميائي اختلطت مع الطين الرطب والحصى القديم. المياه السوداء الجافة تتدفقت حول أقدامهم.
+
+[012] SRC: Ahead, the stone tunnel sloped gently upward toward the Cathedral’s East Wing foundations.
+      AR : في الأمام، كان النفق الحجري يمتد بشكل تدريجي نحو الأساسات الشرقية للكاتدرائية.
+
+[013] SRC: Silas let the cold knot behind his ears open a fraction.
+      AR : سلاسل البرودة الموجودة خلف أذنيه انفتحت قليلاً.
+
+[014] SRC: Ahead in the dark, beneath the steady trickle of drain-water, he caught the faint rhythmic tramp of nailed boots on heavy flagstones—two men pacing a landing thirty feet up, then a deeper, hotter hush behind thick limestone walls that made the ash-scar behind his breastbone itch like dry pepper.
+      AR : في الظلام، تحت تدفق المياه المستمر، سمع صوت خطوات رجال يرتديون أحذية مثبتة في الحجارة الثقيلة… رجلان يتحركان على ارتفاع ثلاثين قدمًا، ثم سكون أكثر إضطرابًا خلف جدران الحجر الجيري الكثيفة… جعل ذلك الألم الذي يشعر به في منطقة الصدر يشبه ألم الفلفل المجفف.
+
+[015] SRC: He didn’t tell Finch what he heard. He watched the back of the doctor’s coat in the pitch dark, keeping one pace of clean brick between them at every bend.
+      AR : لم يخبر فينش بما سمعه. استمر في مراقبة ظهر معطف الطبيب في الظلام الدامس، وكان يفترق بينهما مسافة من البيوتكنات النظيفة في كل مكان.
+
+[016] SRC: Ten minutes of hunched crawling brought them to an iron-barred ventilation shaft set high in the vaulted ceiling of the East Wing’s lower plate-hall.
+      AR : بعد عشر دقائق من التسلق المتعثر، وصلوا إلى ممر للتهوية مزود بقضبان حديدية، وكان هذا الممر موجودًا في الجزء السفلي من سقف الغرفة الشرقية.
+
+[017] SRC: Finch eased up onto a narrow mortar ledge beneath the stone grille and flattened himself against the masonry; Silas took the opposite lip of the recess, peering down through four inches of soot-crusted iron bars.
+      AR : جلس فينش على حافة ضيقة تحتها الشبكة الحجرية، واستند إلى الجدران الحجرية؛ بينما جلس سيلاس على الجانب المقابل من الحافة، وهو يحدق من خلال قضبان حديدية مغطاة بالسخام، بارتفاع أربعة بوصات.
+
+[018] SRC: Thirty feet below, the flagstone antechamber blazed with hooded brass lamps.
+      AR : على ارتفاع ثلاثين قدمًا، كانت الغرفة الأمامية المبنية من حجارة البازلاء مضاءة بأضواء برونزية.
+
+[019] SRC: Eight Ashcoats in dry grey wool stood at rigid attention along the limestone pillars, carbines across their chests.
+      AR : ثمانية أشخاص يرتدون ملابس من الصوف الرمادي الجاف، وهم واقفون بجانب الأعمدة الحجرية، حزموا بنادقهم على صدورهم.
+
+[020] SRC: Between them waited four taller men wearing heavy charcoal-stained oilskin coats with hoods thrown back—the Cathedral’s own kiln-wardens, smelling faintly even from thirty feet up of scorched lime and slag.
+      AR : وكان هناك أربعة رجال طوال القامة، يرتدون معاطف من القماش المطاطي الملون بالكربون، وكانت أعناقهم مغطاة بأغطية من الجلد؛ كان هؤلاء الرجال حراس الفرن التابعين للكنيسة، وكانت رائحتهم تصل حتى من مسافة ثلاثين قدمًا، حيث كانت الأرضية مغطاة بالكربون والخامات المشابهة.
+
+[021] SRC: In the centre of the hall sat a long oak trestle bearing a lead-lined iron coffer strapped with triple clerical chains.
+      AR : في مركز القاعة، كان هناك جسر خشبي طويل، يحتوي على صندوق حديدي مغطى بالرصاص، وكان الصندوق مربوطًا بسلاسل حديدية ثلاثية.
+
+[022] SRC: The heavy double doors at the far end swung open without a sound.
+      AR : الأبواب الثقيلة المزدوجة في الطرف البعيد انفتحت بصمت تام.
+
+[023] SRC: A tall, gaunt man in his sixties stepped into the lamplight.
+      AR : رجل طويل ونحيف، في الستينيات من عمره، دخل إلى ضوء الفانوس.
+
+[024] SRC: His silver hair lay brushed flat against a narrow skull; his long black-and-grey Archdeacon’s cassock hung dry and spotless over his boots.
+      AR : بابان مزدوجان من الفولاذ في الطرف البعيد انفتحا بصمت تام. رجل طويل ونحيف في سن الستين دخل إلى ضوء الشمس. رداء الأرشيديكي الأسود والفضي الذي يرتديه كان واضحًا وخالٍ من أي علامات التلف.
+
+[025] SRC: In his right hand he carried a polished ashwood staff capped with a heavy black-iron seal shaped like a cracked bell.
+      AR : في يده اليمنى، كان يحمل عصا من خشب الأشجار المزججة، مزينة بحلقة حديدية سوداء الشكل، تشبه الجرس المتشقق.
+
+[026] SRC: Archdeacon Corvus Hale.
+      AR : الأسقف كورفوس هيل.
+
+[027] SRC: He didn’t glance at the Ashcoats.
+      AR : لم ينظر إلى أفراد عشيرة “أشكوت”.
+
+[028] SRC: He walked straight to the trestle, raised the iron butt of his staff, and struck the three red Treasury wax seals locking the coffer one after another.
+      AR : سار مباشرة نحو الجسر، ورفع الطرف الحديدي من عصاه، ثم ضرب بها الثلاثة أختام حريرية حمراء التي كانت تُستخدم لإغلاق الصندوق.
+
+[029] SRC: Crack. Crack. Crack.
+      AR : انكسر. انكسر. انكسر.
+
+[030] SRC: “Under-Deacon Mercer will not be attending matins,” Hale said, his voice calm, dry, and utterly unhurried, carrying up the stone vault like a priest reading burial rites.
+      AR : “ديرك ميرسر لن يحضر صلاة الصباح،” قال هيل، بصوت هادئ وجاف، دون أي عجلة في تنفيذ الأوامر. كان صوته يتردد في القبو الحجري، كما لو كان كاهن يقرأ تعليمات الدفن.
+
+[031] SRC: “Warden-Captain Thorne has taken it upon himself to question a pier transfer without diocesan writ. See that Thorne’s squad is kept busy at the harbour lock-up until midday.
+      AR : قال هيل، بصوت هادئ ورزن، دون أي عجلة في الحركة، وكأنه يقرأ طقوس الدفن أمام القبر الحجري. “الرائد الكابتن ثورن قد تولّى مهمة استجواب شخص ما دون استخدام أمر قضائي. يجب أن نضمن أن فرقة ثورن مشغولة في محطة الإبحار حتى منتصف النهار.”
+
+[032] SRC: We move the first piece now.”
+      AR : ننتقل إلى القطعة الأولى الآن.
+
+[033] SRC: Two kiln-wardens stepped forward with heavy leather tongs and lifted the iron lid six inches for inspection.
+      AR : تقدم اثنان من حراس الأماكن المخصصة للصناعة، وهم يحملون ملاعق جلدية ثقيلة، وأخذوا الغطاء الحديدي إلى أعلى، لمعاينته.
+
+[034] SRC: Even thirty feet above behind thick stone bars, Silas’s throat went bone-dry.
+      AR : حتى عند ارتفاع ثلاثين قدمًا، خلف القضبان الحجرية الضخمة، شعر سيلاس بجفاف شديد في حلقه.
+
+[035] SRC: Lying cushioned on grey kiln-slag inside the lead-lined box rested a four-foot iron bell-clapper, forged dull black and streaked down its heavy bulb with pale, powdery veins of compressed ash.
+      AR : كان هناك طبلة حديدية بطول أربعة أقدام، مستلقية على قطعة من خليط الرمل السماوي داخل صندوق مغطى بالحديد. كانت الطبلة حمراء اللون، وكانت عليها خطوط رفيعة بلون رمادي، وكانت الطبلة مغطاة بطبقة رقيقة من الرمل المضغوط.
+
+[036] SRC: No flame touched it, yet the air directly above the open coffer shimmered like midsummer heat off a foundry roof.
+      AR : لم تلمسها أي لهب، لكن الهواء الموجود فوق الصندوق المفتوح كان يبدو وكأنه حرارة صيفية شديدة، كما لو كان جزءًا من سقف مكان الصهر.
+
+[037] SRC: Silas forced himself not to blink, letting the sharp ash-prickle behind his sternum focus straight down onto the forged iron.
+      AR : حاول سيلاس ألا يرمش، وترك الشوائب الحادة التي كانت موجودة خلف حلقه تستقر مباشرة على الحديد المُصنع.
+
+[038] SRC: There—three inches below the heavy hanging-ring where the clapper’s neck narrowed into the striking bulb—ran a hairline seam of pale, uneven slag.
+      AR : هناك، على بعد ثلاث بوصات من الحلقة الثقيلة التي تُستخدم لربط الأداة، حيث يضيق طرف القطعة المعدنية إلى نقطة صغيرة، كان هناك شق رفيع من الصدأ الباهت والغير منتظم.
+
+[039] SRC: An old forging flaw hidden inside the annealed iron.
+      AR : دودة قديمة مخفية داخل المعدن المُحول…
+
+[040] SRC: Beneath Silas’s fingers, the rust-callus answered it at once with a dry, buzzing tug: hit that exact seam with rust-resonance or cold tide-shock, and the whole four-foot shaft wouldn’t survive a single strike.
+      AR : تحت أصابع سيلاس، رد الخليل المغطى بالصدأ على ذلك بإشارة جافة ومرحة؛ إذا تم ضرب ذلك النقطة بالضبط، فإن الكتلة كلها لن تستطيع الصمود حتى ضربة واحدة.
+
+[041] SRC: He locked the flaw into memory—and then his gaze shifted two feet left, straight onto the warden standing directly behind Hale’s shoulder.
+      AR : لقد حفظ ذلك العيب في الذاكرة… ثم تحولت نظرته إلى اليسار، مباشرةً نحو الشخص الذي يقف خلف هيل.
+
+[042] SRC: Silas’s fingers went rigid on the cold iron grille.
+      AR : أصبحت أصابع سيلاس جامدة على الباب الحديدي البارد.
+
+[043] SRC: Lean frame. Mid-thirties. Flat, expressionless eyes set above cheekbones smudged with fine grey soot.
+      AR : جسم نحيف. في منتصف الثلاثينيات من العمر. عيون مسطحة، بلا تعبير، تقع فوق الحاجبين، وعلى الجفون توجد بقع من الغبار الرمادي الخشن.
+
+[044] SRC: Inside his open charcoal lapel, stitched neat in black thread, sat a cracked bell with a single downward stroke.
+      AR : داخل ياقة القميص الخشبي المفتوحة، مزينة بخيط أسود بشكل منظم، كان هناك جرس محطم، يحتوي على خط واحد يمتد للأسفل.
+
+[045] SRC: The kiln-man from Riverfront Warehouse Nine.
+      AR : رجل الفرن من مخزن ريفرفورت ناين.
+
+[046] SRC: The man who had turned six inches of wet oak to flaking powder and punched a white-hot column straight through Silas’s ribs on his second Monday.
+      AR : الرجل الذي حول ست بوصات من خشب البلوط إلى مسحوق، وضرب عمودًا أبيض اللون مباشرة في ضلوع سيلاس في يوم الاثنين الثاني.
+
+[047] SRC: Down below, Hale nodded once. “Close the box. Take the lower freight track straight to the Old Belltower.
+      AR : في الأسفل، أومأ هيل برأسه مرة واحدة. “أغلق الصندوق، واصل الطريق السريع إلى برج الجرس القديم.”
+
+[048] SRC: Do not wait for dawn—the tide-bell has been compromised, and the seam is already slipping.”
+      AR : لا تنتظر الفجر؛ فجزء من الجهاز تم تخريبه، والشق في الجهاز بدأ يفسد بالفعل.
+
+[049] SRC: The iron lid thudded shut.
+      AR : الغطاء المعدني أُغلق بقوة.
+
+[050] SRC: At that exact heartbeat, the soot-smudged kiln-man beside Hale stopped reaching for the carrying-chain.
+      AR : في تلك اللحظة بالضبط، توقف الرجل الذي كان يرتدي ملابس من الحديد، والذي كان يبدو متسخًا بسبب السخام، عن محاولة الوصول إلى سلسلة النقل.
+
+[051] SRC: His head snapped upward—eyes locking straight onto the high dark ventilation grille thirty feet overhead.
+      AR : رأسه ارتفع فجأة، وعيناه اتسعتا بشكل حاد نحو الشبكة العلوية للتهوية المظلمة التي تبعد ثلاثون قدمًا فوق الرأس.
+
+[052] SRC: He hadn’t heard them breathe. He had felt the faint shift in the dry heat pulling up the stone shaft.
+      AR : لم يسمع صوت تنفسهم. شعر بتغير طفيف في الرطوبة التي كانت تُسحب نحو الأعلى، عبر الجدار الحجري الذي يبلغ ارتفاعه ثلاثون قدمًا.
+
+[053] SRC: “The culvert,” the killer said flatly, already raising one bare palm toward the ceiling.
+      AR : “الخزانة…” قال القاتل بصوت خافت، وهو يرفع إحدى راحتي يده نحو السقف.
+
+[054] SRC: “Back!” Silas hissed, shoving off the mortar ledge before the air in the shaft could go dry.
+      AR : “الخلف!” صرخ سيلاس، وهو يدفع بعيدًا عن حافة القناة، قبل أن يتبخر الهواء داخل القناة.
+
+[055] SRC: Both men dropped into the shallow black drain-water and sprinted back down the low brick tunnel as a dull, deafening whump shook the vault behind them—an orange-white tongue of ash-fire roaring across the iron grille overhead, turning the mortar dust to glowing sparks that rained down the shaft.
+      AR : انخفض الاثنان إلى المياه السوداء الضحلة، وانطلقا مرة أخرى عبر النفق الحجري الضيق. في تلك اللحظة، سمعوا صوت انفجار هائل، حيث اندفعت لغة من الرماد الأحمر عبر الشبكة الحديدية فوق رؤوسهم، وتحولت الغبار الناتج عن الطوب إلى شرارات مضيئة التي سقطت في النفق.
+
+[056] SRC: Boots hammered iron rungs behind them. The kiln-man wasn’t sending Ashcoats into the drain; he was dropping straight into the culvert himself.
+      AR : الأحذية تصطدم بالسلاسل الحديدية خلفهم. لم يكن العامل في المطحرة ينقل أشكوتس إلى القنوات المخصصة لذلك؛ بل كان يسقط مباشرة إلى القنوات نفسها.
+
+[057] SRC: Silas ran bent low through ankle-deep runoff, the iron counter-rule out in his left hand, his lungs burning with lime-dust and cold mist.
+      AR : سيلاس كان يركض على قدميه، وكانت المياه تصل إلى مستوى كاحليه؛ كان يحمل في يده اليسرى “القوة المعدنية”، وكانت رئتاه تحترقان بسبب الغبار والضباب البارد.
+
+[058] SRC: Ahead, the culvert split at an old brick Y-junction: left climbed back to the Ossuary yard, right plunged steeply downhill toward the riverfront outfall.
+      AR : أمامه، انقسم القناة عند نقطة التقاطع ذات الشكل الـY المصنوعة من الطوب؛ السير إلى اليسار أدى إلى الوصول إلى فناء الأوساري، بينما السير إلى اليمين أدى إلى النزول بشكل شديد نحو مصب النهر.
+
+[059] SRC: A heavy rusted sluice-gate hung suspended in iron runners above the main mouth, held up by a notched iron counterweight pin.
+      AR : مدخل الصرف المعدني الملحوم كان معلقًا فوق الفتحة الرئيسية، وكان محتفظًا بالوضع المطلوب بواسطة دبوس وزن حديدي.
+
+[060] SRC: Finch reached the fork three strides ahead of Silas.
+      AR : وصل فينش إلى المفترق، متقدماً على سيلاس بثلاث خطوات.
+
+[061] SRC: He didn’t hesitate. He didn’t even look back to check the distance.
+      AR : لم يتردد. حتى لم ينظر إلى الخلف ليتحقق من المسافة.
+
+[062] SRC: As Silas sprinted within six feet of the junction, Finch caught the rusted counterweight pin with both hands, yanked it clean out of its slot, and threw himself backward into the right-hand river tunnel.
+      AR : بينما كان سيلاس يركض على بعد ستة أقدام من نقطة التقاطع، أمسك فينش بالدعامة المعدنية الملحومة بكلتا يديه، ثم سحبها بعيدًا من مكانها، واندفع إلى الخلف عبر نفق النهر على الجانب الأيمن.
+
+[063] SRC: CLANG.
+      AR : كلانج.
+
+[064] SRC: Four hundred pounds of rusted iron sluice-gate crashed straight down into the stone groove between them, throwing up a curtain of freezing black spray.
+      AR : أربعمائة رطل من الحديد المغطى بالصدأ سقطت مباشرة إلى الفتحة الحجرية بينهما، مما أدى إلى توليد سحابة من الرذاذ الأسود القارس.
+
+[065] SRC: Silas skidded to a dead halt two feet short of the iron bars, slamming his shoulder against the grate. It didn’t budge a fraction of an inch.
+      AR : توقف سيلاس بشكل مفاجئ، على بعد حوالي قدمين من القضبان الحديدية، واصطدم بجدار السقف بكتفه. لم يتحرك الجدار حتى لو قليلًا.
+
+[066] SRC: Through the wet rusted lattice, Aldous Finch stood calmly three paces down the sloping river drain, already tucking his Gladstone bag under his arm.
+      AR : من خلال الشبكة الرطبة والمتسخة، وقف ألدوس فينش بهدوء على بعد ثلاث خطوات من قناة الصرف المائية، وكان قد حزم حقيبته من نوع “جلادستون” تحت ذراعه.
+
+[067] SRC: “Nothing personal, Vane,” Finch said softly, his voice carrying clearly over the running drain-water. “You’ve got three marks and a talent for surviving bad rooms.
+      AR : “لا شيء شخصي، يا فين”، قال فينش بهدوء، وكان صوته واضحًا على طول المجرى المائي الذي يتدفق بسرعة. “لديك ثلاثة مهارات، بالإضافة إلى موهبة للتكيف مع الأماكن الصعبة.”
+
+[068] SRC: I’ve got one cracked watch and a river to reach. Keep the kiln-man busy for five minutes.”
+      AR : لدي ساعة واحدة مكسورة، وعندي نهر يجب أن أعبره… دع ذلك الرجل الذي يعمل في الفرن يشغل نفسه لمدة خمس دقائق.
+
+[069] SRC: Before Silas could grab for the iron bars, Finch flicked his pale wrist.
+      AR : قبل أن يتمكن سيلاس من الإمساك بالقضبان الحديدية، قام فينش بتحريك معصمه الشاحب.
+
+[070] SRC: A thumbnail-sized shard of silvered mirror spun through the grate and struck the wet brick beside Silas’s boot. It didn’t explode.
+      AR : قطعة صغيرة من المرآة المذهبة، بحجم إصبع الإنسان، دارت عبر الشبكة واصطدمت بالطوب الرطب بجانب حذاء سيلاس. لم تنفجر القطعة.
+
+[071] SRC: It flared once—a sharp, blinding flash of cold white light that threw Silas’s silhouette huge across the dark tunnel behind him—and died.
+      AR : انطلقت شظية من المرآة الفضية، ومرت عبر الشبكة، واصطدمت بالطوب الرطب بجانب حذاء سيلاس. لم تنفجر الشظية.
+
+[072] SRC: Finch turned on his heel and vanished down the sloping river culvert into the fog.
+      AR : استدار فينش واختفى داخل قناة النهر المنحدرة، نحو الضباب.
+
+[073] SRC: Behind Silas, twenty yards back up the dark brick drain, boots splashed steadily closer.
+      AR : خلف سيلاس، على بعد عشرين ياردة في اتجاه الأعلى، كانت أقدام شخص ما تقترب باستمرار.
+
+[074] SRC: Silas spun round, pressing his back against the locked iron sluice-gate. No side doors. No loose bricks.
+      AR : استدار سيلاس، وضغط ظهره على الباب الحديدي المقفل. لا توجد أبواب جانبية، ولا هناك قطع من الطوب متناثرة في المكان.
+
+[075] SRC: Just a six-foot brick tube, ankle-deep water, and the lean, soot-smudged man walking calmly into the dim spill of a hooded belt-lantern.
+      AR : إنه مجرد أنبوب من الطوب بطول ستة أقدام، مياه تصل إلى مستوى الكاحل، والرجل النحيف المغطى بالسخام يمشي بهدوء نحو الظلام الذي يحيط بالمكان.
+
+[076] SRC: The kiln-man stopped twelve feet away. He didn’t bother drawing a pistol or calling for backup.
+      AR : توقف الرجل الذي يعمل في الفرن على بعد اثني عشر قدمًا. لم يضطر إلى استخدام المسدس أو طلب الدعم.
+
+[077] SRC: He lifted his right hand, bare fingers spread flat, smelling of burnt hair and open furnace doors.
+      AR : رفع يده اليمنى، وكانت أصابعه عارية، رائحة الشعر المحروق وأبواب الفرن المفتوحة كانت حاضرة في الهواء.
+
+[078] SRC: Half a second before the strike, the damp culvert air went bone-dry.
+      AR : بعد نصف ثانية من الهجوم، أصبح الهواء في القناة الرطبة جافًا تمامًا.
+
+[079] SRC: Silas didn’t freeze like he had in the salt-store alley. His ash-scar screamed the exact half-second ahead of the pull.
+      AR : لم يتجمد سيلاس كما حدث في زقاق مخزن الملح. جراح الرماد التي كان يمتلكها صرخت بالضبط قبل نصف ثانية من الضربة، حيث أصبح الهواء في القناة الرطبة جافًا تمامًا.
+
+[080] SRC: He threw himself sideways into the flooded drainage trough just as a tight, roaring column of dark-red fire—pale white at its core—ripped straight past his shoulder and slammed into the rusted iron sluice-gate behind him.
+      AR : لقد اندفع سيلاس إلى الجانب، في اللحظة التي مرت فيها عمود من النار السوداء اللون، بألوان مختلفة… لونها أبيض فاتح، ومرت أمام كتفه، ثم اصطدمت بالباب الحديدي المغطى بالصدأ الذي كان خلفه.
+
+[081] SRC: The iron bars glowed cherry-red in a single heartbeat, boiling the shallow water into blinding white steam.
+      AR : القضبان الحديدية أصبحت لونها أحمر زهري في لحظة واحدة، مما أدى إلى تحول المياه الضحلة إلى بخار أبيض ساطع.
+
+[082] SRC: Silas came up out of the scalding spray like a cornered terrier, driving straight forward through the steam before the killer could reset his stance.
+      AR : خرج سيلاس من بين السائل الساخن، كأنه كلب تيرير محاصر، واندفع مباشرة إلى الأمام، قبل أن يتمكن القاتل من استعادة وضعه الطبيعي.
+
+[083] SRC: He swung Old Patrick’s heavy iron counter-rule two-handed straight at the man’s raised wrist.
+      AR : لقد حرك سلاح “أولد باتريك” الثقيل بيديه، وضرب بها معدل الرجل الذي كان يرفع يده.
+
+[084] SRC: The steel caught the kiln-man’s forearm with a meaty crack. The killer’s palm jerked wide, sending a wild gout of sparks scoring across the brick vault.
+      AR : الفولاذ اخترق معصم الرجل، مما أدى إلى حدوث شق في الفولاذ. كوع الرجل انتقل بعيدًا، مما أدى إلى انبعاث شرارات في كل مكان.
+
+[085] SRC: For the first time, a sharp grunt broke from the man’s expressionless mouth.
+      AR : لأول مرة، انبعث من فم الرجل الذي لا يظهر أي تعبير، صوت غريب وضيق.
+
+[086] SRC: Silas didn’t give him room to breathe.
+      AR : لم يترك سيلاس له أي فرصة للتنفس.
+
+[087] SRC: Shifting the iron rule to his left hand, he yanked the folded lead tea-caddy out of his coat with his right, peeled the soft metal lip open a raw quarter-inch, and shoved the leaking rust-seam straight toward the copper-wired ash-charm strapped beneath the killer’s charred cuff.
+      AR : بينما كان يمسك بالقانون المعدني في يده اليسرى، سحب القارورة الملفوفة بيده اليمنى من جيب معطفه، وفتح الجزء الخارجي من القارورة بحيث يصل الارتفاع إلى ربع بوصة، ثم دفع السائل المتسرب نحو الحلية المصنوعة من النحاس الموجودة تحت وشاح القاتل المحروق.
+
+[088] SRC: SKRREEE—POP.
+      AR : SKRREEE… بوب!
+
+[089] SRC: Rust bit ash at point-blank range.
+      AR : الصدأ يخترق الرماد على مسافة قريبة جداً.
+
+[090] SRC: The hidden copper coil under the killer’s sleeve spat a violent jet of red-grey sparks and blew clean open, shredding the man’s charcoal oilskin from wrist to elbow and flinging him backward two stumbling paces against the wet brick wall.
+      AR : اللفافة النحاسية المخفية تحت كم الجاني انفجرت بصاعقة من الشرر الأحمر-الرمادي، مما أدى إلى تفتيت جلد الرجل المصنوع من القصدير من معصمه إلى مرفقه، وجعله يسقط إلى الخلف، على جدار الطوب الرطب.
+
+[091] SRC: Dark blood ran down his scorched forearm.
+      AR : الدم الأسود كان يتدفق على ساعد الرجل المحروق.
+
+[092] SRC: Silas slammed the lead lid shut, his right knuckles seared raw, his mind racing for a gap past the staggered man toward the Cathedral end of the tunnel—
+      AR : سحب سيلاس الغطاء بقوة، وكانت مفاصل يده اليمنى متألمة من الشد العنيف. كان عقله يبحث عن طريق للخروج من هذا المكان، نحو نهاية النفق الذي يقع فيه القبر…
+
+[093] SRC: Too slow.
+      AR : بطيء جدًا.
+
+[094] SRC: Even with his right sleeve smoking and torn to ribbons, the kiln-man didn’t fold. His flat grey eyes went dead cold.
+      AR : حتى مع وجود دخان في كمه الأيمن، وكانت قميصه ممزقًا إلى الحد، إلا أن الرجل الذي كان يعمل في المطبعة لم يستسلم. عيناه الرماديان الباردتان لم تتغير حالتهما أبدًا.
+
+[095] SRC: He planted his boots in the runoff water and thrust his undamaged left palm straight forward, fingers splayed wide across the narrow six-foot bore of the brick tunnel.
+      AR : وضع حذاءه في المياه المتسربة، ودفع راحة يده اليسرى التي لم تتضرر إلى الأمام مباشرةً، مع فتح أصابعه على طول قناة البناء الضيقة التي يبلغ طولها ستة أقدام.
+
+[096] SRC: There was nowhere left to roll. No alley corner, no wooden barrel, no gap past six feet of brick.
+      AR : لم يكن هناك مكان يمكن الرجوع إليه للاختباء. لا يوجد زاوية في الأزقة، ولا برميل خشبي، ولا فراغ بطول ستة أقدام من الطوب.
+
+[097] SRC: Every drop of steam in the culvert sucked inward at once. The air tore out of Silas’s lungs so violently his ribs rattled.
+      AR : كل قطرة بخار في القناة اندفعت إلى الداخل فورًا. الهواء خرج من رئتي سيلاس بشكل عنيف لدرجة أن ضلوعه ارتعشت.
+
+[098] SRC: He knew he was dead. In half a heartbeat, that white-core furnace jet would turn his chest to cinders just as cleanly as it had outside Warehouse Nine.
+      AR : كان يعلم أنه قد مات. في غضون نصف ثانية، سيتم تحويل صدره إلى رماد، تمامًا كما حدث خارج المستودع التاسع.
+
+[099] SRC: Yet Silas didn’t shut his eyes, and he didn’t throw his arms up to hide his face.
+      AR : لكن سيلاس لم يغلق عينيه، ولم يرفع ذراعيه لإخفاء وجهه.
+
+[100] SRC: He planted both boots in the boiling drain-water, stared straight into the gathering dark-red glare in the killer’s palm, and shoved every ounce of stubborn, furious attention he had straight into the old ash-scar burning behind his breastbone—reading the heat, the pull, the exact dry snap of the kiln-man’s ignition the way he’d once read brass balance-wheels under a jeweller’s loupe.
+      AR : وضع حذاءيه في المياه المغليّة، ونظر مباشرة إلى الضوء الأحمر الداكن الذي يتجمع في راحة يد القاتل… ووجه كل قواه العنيدة والغاضبة نحو الجرح الناتج عن الحريق الذي كان خلف عظم صدره… كأنه يقرأ درجة الحرارة، والقوة التي تُضطرها النيران، والصوت المحدد عند إشعال النار… تمامًا كما كان يقرأ عجلات التوازن المصنوعة من البرونز تحت مجهر جراحي.
+
+[101] SRC: If you’re burning me twice, Silas thought as the tunnel turned blinding white, I’m taking the forge with me.
+      AR : إذا كنت تُحرقني مرتين، فكر سيلاس، بينما يتحول النفق إلى لون أبيض مبالغ فيه… سأحمل الفرن معي.
+
+[102] SRC: The fire hit him full in the chest.
+      AR : النار اصابته مباشرة في الصدر.
+
+[103] SRC: Agony swallowed the world—not the dull shock of his first death, nor the brief sear of his second, but a roaring, white-hot hammer slamming straight down onto the old scar behind his ribs.
+      AR : الألم غطّ العالم بأكمله… لم يكن ذلك الألم الخافت الناتج عن موتته الأولى، ولا ذلك الألم المؤلم الناتج عن موتته الثانية، بل كان ألمًا شديدًا، كأنه مطرقة ساخنة تضرب مباشرة خلف ضلوعه…
+
+[104] SRC: Skin blistered, wool vanished into grey ash, and inside the lead tea-caddy tucked against his burning ribs, the brass watch shrieked once in fierce, answering resonance.
+      AR : جلده تحول إلى قشور، وخيوط الصوف اختفت وتحولت إلى رماد رمادي. وفي داخل كوب الشاي المعدني الذي كان مضغوطًا بجانب أضلاعه المحروقة، صوت الساعة البرونزية انفجر مرة واحدة في إشارة حادة وشرسة.
+
+[105] SRC: Through the white ruin of his lungs, something deep inside his sternum cracked—and re-forged harder, colder, and sharp as annealed iron.
+      AR : من خلال الرئة البيضاء، حدث شيء في أعماق حلقه… وكان ذلك الشيء يصدر أصواتًا حادة، وأصواتًا ترد عليه بحدة.
+
+[106] SRC: Hiss.
+      AR : هيس…
+
+[107] SRC: The overhead gas mantle burned steady and yellow inside its iron bracket.
+      AR : الغلاف الغازي الموجود فوق الرأس كان يحترق بشكل ثابت، وكان لونه أصفر.
+
+[108] SRC: Silas gasped, slamming both bare hands flat onto the oak counter of 44 Cinder Lane to keep his knees from buckling. Cold sweat drenched his collar.
+      AR : تنهد سيلاس، وضغط بيديه العاريتين على لوح الخشب في شارع “44 سيندر لين”، حتى لا يسقط ركبتاه. العرق البارد غمر كمه.
+
+[109] SRC: Above the ceiling boards, Old Patrick’s iron bedframe gave its quiet, familiar creak.
+      AR : فوق ألواح السقف، أصدر إطار السرير الحديدي الخاص بالسيد باتريك صوتًا هادئًا ومألوفًا.
+
+[110] SRC: His chest was whole. His wool waistcoat sat dry and unmarked over his ribs. In his left hand rested a square of clean chamois; in his right, his brass jeweller’s loupe.
+      AR : صدري كان سليمًا. سترته القطنية كانت جافة وغير ملطخة على جانب صدره. في يده اليسرى، كان هناك قطعة من القماش النظيفة؛ وفي يده اليمنى، كان هناك منظار صناعي مصنوع من البرونز.
+
+[111] SRC: Yet the phantom burn behind his sternum didn’t fade into a dull ache the way it had after Warehouse Nine.
+      AR : لكن النيران الخفية التي كانت خلف صدره لم تختف إلى ألم خفيف، كما حدث بعد زيارة “المستودع التاسع”.
+
+[112] SRC: It coiled tight and alive behind his ribs, then ran smoothly down the inside of both forearms into his palms.
+      AR : تشكلت حلقة ملتوية وحية خلف ضلوعه، ثم انسلت بسلاسة إلى داخل كلا الذراعين، إلى راحتي يديه.
+
+[113] SRC: Silas let go of the chamois and lifted his bare right hand beneath the gaslamp, staring at his own skin.
+      AR : سيلاس ترك منشفته، ورفع يده اليمنى العارية تحت الضوء الكهربائي، وهو ينظر إلى بشرته.
+
+[114] SRC: For two heartbeats, a faint thread of dark-red heat pulsed cleanly beneath the pale calluses of his palm—not burning him, not scarring him, just answering his breath like banked coals waiting for a bellows.
+      AR : لمدة دقائقين، كان هناك خيط ضئيل من الحرارة البنفسجية تحت بشرته الباهت… لم يؤذِه ذلك، ولم يترك أي ندوب على جلده… كان مجرد رد فعل طبيعي من جلده، كأنه فحم متوهج في انتظار أن يُحرق.
+
+[115] SRC: Three feet overhead, the yellow flame inside the glass gas-mantle leaned sharply downward toward his open palm, flickering once as if pulled by an invisible draught, before snapping straight back when Silas closed his fist.
+      AR : على ارتفاع ثلاثة أقدام فوق راحة يده، كانت النيران الصفراء داخل الغلاف البلوري تتجه بشكل حاد نحو راحة يده المفتوحة. لامست النيران الراحة مرة واحدة، كأنها تُجذب بواسطة قوة غير مرئية، ثم انحرفت النيران مباشرة إلى الخلف عندما ضم سيلاس قبضته.
+
+[116] SRC: Tier Two.
+      AR : الفئة الثانية.
+
+[117] SRC: He hadn’t just survived the kiln-man’s fire twice—he had stolen a piece of the furnace’s grip.
+      AR : لم ينجُ من نيران الرجل الذي استخدمه للحرق مرتين فقط، بل سرقت قطعة من أجزاء الفرن التي استخدمها في الحرق.
+
+[118] SRC: He could feel the shape of heat in the room now, down to the dying embers in Old Patrick’s grate upstairs, and he knew down to his bones that next time a secondary ash-jet brushed his ribs, he wouldn’t just have to duck it.
+      AR : كان بإمكانه أن يشعر بحرارة النار في الغرفة، حتى تلك النيران الصغيرة الموجودة في فتحة المدفأة في الطابق العلوي… كان يعلم جيدًا أنه في المرة القادمة التي يمر فيها أحد أجهزة التدفئة الثانوية بجانب ضلوعه، لن يحتاج فقط إلى التهرب من الحرارة… بل سيتعين عليه أن يتجنبها تمامًا.
+
+[119] SRC: He could catch it and throw it off-line.
+      AR : كان بإمكانه الإمساك بالطائرة وطرحها خارج النظام.
+
+[120] SRC: Silas didn’t waste a second celebrating.
+      AR : لم يضيع سيلاس ثانية في الاحتفال.
+
+[121] SRC: He glanced up at the wall clock beside the back stairs. Six o’clock sharp on Monday morning. Loop Five.
+      AR : نظر إلى الساعة الموجودة بجانب سلالم الخلفية؛ كانت الساعة تشير إلى الساعة السادسة صباحًا في يوم الاثنين. الدورة الخامسة.
+
+[122] SRC: At six-oh-one, he vaulted the oak counter, pried the brass rim off the tea-caddy in three practised twists, and hammered the soft roofing lead flat round the neck with the butt of Old Patrick’s iron rule.
+      AR : في الساعة السادسة والعشرين، قفز فوق الطاولة الخشبية، ثم قام بإزالة الحافة البرونزية من جرة الشاي بثلاث حركات سريعة، واستخدم مخروط السلك الرقيق ليدور حول عنق الجرة بطريقة مستوية.
+
+[123] SRC: At six-oh-two, he scooped mixed coin into his pocket, snatched up his black ledger and his clean silver watch, and stood waiting beside the oak till.
+      AR : في سن السادسة والعشرين، وضع العملات المعدنية في جيبه، ثم أخذ دفتر الحسابات الأسود وساعة الفولاذ الفضية الخاصة به، ووقف بجانب الشجرة في انتظار ما سيحدث.
+
+[124] SRC: At six-oh-three sharp, the front door bell clanged violently against the timber frame.
+      AR : في الساعة السادسة وثلاث دقائق بالضبط، رن جرس الباب الأمامي بقوة على إطار الخشب.
+
+[125] SRC: Harlan Brooks stumbled down the cellar steps, rainwater streaming off his oilskin cape, clutching the hot brass pocket watch inside his dripping handkerchief.
+      AR : هارلان بروكس نزل الدرجات الموجودة في القبو، ماء المطر يتصاعد من سترته المصنوعة من القماش المقوى، وهو يمسك بالساعة البرونزية الساخنة بين يديه، بينما يتبخر الماء من قطعة القماش التي يحملها.
+
+[126] SRC: “Mr. Vane—” Harlan gasped. “You won’t believe what I pulled off the east—”
+      AR : “السيد فين…”, تنهد هارلان. “لن تصدق ما فعلته من الشرق…”
+
+[127] SRC: “Eastern timber landing, five-ten, dead smuggler,”
+      AR : “مكان الهبوط في المناطق الشرقية، الخامس عشر من أكتوبر… القاتل الذي كان يسرق البضائع!”
+
+[128] SRC: Silas cut in without breaking stride, reaching straight across the counter to pluck the dripping bundle out of Harlan’s stunned fingers. “Don’t talk.
+      AR : “فين…” تنهد هارلان. “لن تصدق ما فعلته في الجهة الشرقية… جزيرة الخشب الشرقية، الخامسة عشرة، توفي التاجر المخالف القانون.” تدخل سيلاس دون أن يقطع خطواته، ومد يده مباشرة إلى يد هارلان ليأخذ القطعة التي كانت تقطر ماءً من أصابعه. “لا تتحدث.”
+
+[129] SRC: Twelve shillings on the oak—take the High Road past Northgate and bolt your door till Wednesday.”
+      AR : اثني عشر شلن في الشجر… خذ الطريق العلوي، واصطحب بابك مفتوحًا حتى يوم الأربعاء.
+
+[130] SRC: Silas cracked the folded lead lip of the tea-caddy and tipped the hot brass pocket watch inside.
+      AR : سكب سيلاس على شفة كوب الشاي المطوية، ثم وضع الساعة البرونزية الساخنة داخل الكوب.
+
+[131] SRC: For half a heartbeat, his bare right fingertips brushed the warm brass rim to check the countdown—just as he had on Loop Two, Loop Three, and Loop Four.
+      AR : للحظة قصيرة، لمست أطراف أصابعه العارية الجافة حافة السائل الساخن في علبة الشاي، وذلك للتحقق من الرقم المتبقي… تمامًا كما فعل في المراحل الثانية والثالثة والرابعة.
+
+[132] SRC: Every single Monday at six-oh-three, the rust-prickle had answered back the exact same crisp number: thirty-five hours and fifty-seven minutes.
+      AR : في كل يوم من أيام الاثنين، في الساعة السادسة والثالثة، كان الشخص الذي يُعرف بـ “الرجل ذو الأصابع الحساسة” يُجيب بالرقم نفسه بدقة: خمسة وثلاثون ساعة وخمس وسبعون دقيقة.
+
+[133] SRC: Silas froze with the lead lid half-raised in his hand.
+      AR : سيلاس تجمد في مكانه، بينما كانت الغطاء المخصص للاستخدام أثناء النوم مرفوعًا في يده.
+
+[134] SRC: The blood drained clean out of his face.
+      AR : سالت الدماء من وجهه تمامًا.
+
+[135] SRC: The dry, scraping tick hammering back against his fingertips wasn’t thirty-five hours and fifty-seven minutes. It wasn’t even thirty-five.
+      AR : العصا الجافة التي كانت تضرب أطراف أصابعه لم تكن قد مرت ثلاثة وخمسون ساعة وسبعة وسبعين دقيقة… ولم تكن قد مرت حتى ثلاثة وخمسون ساعة على الإطلاق.
+
+[136] SRC: Thirty-four hours and fifteen minutes.
+      AR : ثلاثة وأربعون ساعة وخمسة عشر دقيقة.
+
+[137] SRC: Almost two full hours—gone from the very start of Monday morning before he had even stepped out of his own shop.
+      AR : حوالي ساعتين كاملة… مرت منذ بداية صباح يوم الاثنين، قبل أن يغادر حتى متجره الخاص.
+
+[138] SRC: The collapse from the last pass hadn’t washed clean with the reset; it had bitten straight into the anchor itself.
+      AR : انهيار النظام بعد آخر محاولة لم يُعالج بواسطة إعادة تعيين؛ بل تسبب في تدمير الجزء الأساسي من النظام نفسه.
+
+[139] SRC: “Mr. Vane?” Harlan asked nervously, staring at Silas’s pale face as he scooped the twelve shillings off the oak. “You alright, lad? You look like you just seen a ghost.”
+      AR : “السيد فان؟” سأل هارلان بقلق، وهو ينظر إلى وجه سيلاس الشاحب، بينما كان يأخذ الاثني عشر شلينج من الخشب. “هل أنت بخير، يا صديقي؟ تبدو كأنك رأيت شبحًا.”
+
+[140] SRC: Silas hammered the folded lead lid dead shut with the palm of his hand and stared up at the wall clock ticking quietly toward six-oh-four.
+      AR : سحق سيلاس الغطاء المطوي بكفه، ونظر إلى الساعة الجدارية التي كانت تُظهر الوقت بهدوء، حيث كان الوقت يقترب من الساعة 6:04.
+
+[141] SRC: “Worse,” Silas said flatly. “Get out the back chute, Brooks. The clock’s eating itself—and I’m running out of Mondays.”
+      AR : “الأمر أسوأ من ذلك،” قال سيلاس بصوت خافت. “اخرج من المخرج الخلفي، بروكس… الساعة تدق باستمرار… وأنا أفقد يوم الإثنين تدريجياً.”
+

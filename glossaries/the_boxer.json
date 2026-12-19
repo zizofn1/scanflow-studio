@@ -1,0 +1,135 @@
+{
+  "Featherweight": "وزن الريشة",
+  "페더급": "وزن الريشة",
+  "Lightweight": "الوزن الخفيف",
+  "라이트급": "الوزن الخفيف",
+  "Welterweight": "وزن الوسط",
+  "웰터급": "وزن الوسط",
+  "Middleweight": "الوزن المتوسط",
+  "미들급": "الوزن المتوسط",
+  "Heavyweight": "الوزن الثقيل",
+  "헤비급": "الوزن الثقيل",
+  "Knockout": "الضربة القاضية",
+  "KO": "الضربة القاضية",
+  "녹아웃": "الضربة القاضية",
+  "World Champion": "بطل العالم",
+  "세계 챔피언": "بطل العالم",
+  "Boxing Ring": "حلبة الملاكمة",
+  "링": "حلبة الملاكمة",
+  "Jab": "لكمة سريعة",
+  "잽": "لكمة سريعة",
+  "Uppercut": "لكمة صاعدة",
+  "어퍼컷": "لكمة صاعدة",
+  "Yu": {
+    "ar": "يو",
+    "gender": "male"
+  },
+  "유": {
+    "ar": "يو",
+    "gender": "male"
+  },
+  "K": {
+    "ar": "كي",
+    "gender": "male"
+  },
+  "케이": {
+    "ar": "كي",
+    "gender": "male"
+  },
+  "Injae": {
+    "ar": "إنجاي",
+    "gender": "male"
+  },
+  "인재": {
+    "ar": "إنجاي",
+    "gender": "male"
+  },
+  "Ryu Baek-san": {
+    "ar": "ريو بايك سان",
+    "gender": "male"
+  },
+  "Ryu": {
+    "ar": "ريو بايك سان",
+    "gender": "male"
+  },
+  "류백산": {
+    "ar": "ريو بايك سان",
+    "gender": "male"
+  },
+  "백산": {
+    "ar": "ريو بايك سان",
+    "gender": "male"
+  },
+  "Jean-Pierre Manuel": {
+    "ar": "جان بيير",
+    "gender": "male"
+  },
+  "Jean-Pierre": {
+    "ar": "جان بيير",
+    "gender": "male"
+  },
+  "장 피에르": {
+    "ar": "جان بيير",
+    "gender": "male"
+  },
+  "Yuto Takeda": {
+    "ar": "يوتو تاكيدا",
+    "gender": "male"
+  },
+  "Takeda": {
+    "ar": "يوتو تاكيدا",
+    "gender": "male"
+  },
+  "타케다 유토": {
+    "ar": "يوتو تاكيدا",
+    "gender": "male"
+  },
+  "Santorino": {
+    "ar": "سانتورينو",
+    "gender": "male"
+  },
+  "Fabrizio Santorino": {
+    "ar": "سانتورينو",
+    "gender": "male"
+  },
+  "산토리노": {
+    "ar": "سانتورينو",
+    "gender": "male"
+  },
+  "Viktor": {
+    "ar": "فيكتور",
+    "gender": "male"
+  },
+  "빅토르": {
+    "ar": "فيكتور",
+    "gender": "male"
+  },
+  "Aaron Tide": {
+    "ar": "آرون تايد",
+    "gender": "male"
+  },
+  "Aaron": {
+    "ar": "آرون تايد",
+    "gender": "male"
+  },
+  "아론 타이드": {
+    "ar": "آرون تايد",
+    "gender": "male"
+  },
+  "J": {
+    "ar": "جاي",
+    "gender": "male"
+  },
+  "제이": {
+    "ar": "جاي",
+    "gender": "male"
+  },
+  "Carmen": {
+    "ar": "كارمن",
+    "gender": "female"
+  },
+  "카르멘": {
+    "ar": "كارمن",
+    "gender": "female"
+  }
+}

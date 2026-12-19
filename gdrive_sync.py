@@ -1,0 +1,339 @@
+"""ScanFlow Google Drive Sync — Free Google Drive API v3 vault offload, in-place replace & restore.
+
+- Uses OAuth 2.0 Desktop credentials (`data/gdrive_credentials.json` or `client_secret_*.json`).
+- Stores encrypted `chapter_vault.sflow` files under `ScanFlow_Vault/<series>/<folder>.sflow`.
+- Replaces existing Drive files in-place (`files().update`) when a chapter is translated to AR
+  or re-sent via Envoyer / Force.
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import re
+import threading
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+SCOPES = ["https://www.googleapis.com/auth/drive.file"]
+TOKEN_PATH = Path("data") / "gdrive_token.json"
+DEFAULT_CREDS_PATH = Path("data") / "gdrive_credentials.json"
+ROOT_FOLDER_NAME = "ScanFlow_Vault"
+DATA_ROOT_FOLDER_NAME = "ScanFlow_Data"
+
+_AUTH_LOCK = threading.Lock()
+_FOLDER_CACHE: Dict[str, str] = {}
+_FOLDER_LOCK = threading.Lock()
+
+
+def _imports_available() -> bool:
+    try:
+        import google.auth.transport.requests  # noqa: F401
+        import google.oauth2.credentials  # noqa: F401
+        import google_auth_oauthlib.flow  # noqa: F401
+        import googleapiclient.discovery  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def find_credentials_path() -> Optional[Path]:
+    """Locate OAuth client_secret JSON in data/ or workspace root."""
+    if DEFAULT_CREDS_PATH.exists():
+        return DEFAULT_CREDS_PATH
+    for pattern in ("client_secret_*.json", "gdrive_credentials.json"):
+        for base in (Path("data"), Path(".")):
+            matches = sorted(base.glob(pattern))
+            if matches:
+                return matches[0]
+    return None
+
+
+def _load_credentials():
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+
+    if not TOKEN_PATH.exists():
+        return None
+    try:
+        creds = Credentials.from_authorized_user_file(str(TOKEN_PATH), SCOPES)
+    except Exception:
+        return None
+    if creds and creds.valid:
+        return creds
+    if creds and creds.expired and creds.refresh_token:
+        try:
+            with _AUTH_LOCK:
+                creds.refresh(Request())
+                TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
+                TOKEN_PATH.write_text(creds.to_json(), encoding="utf-8")
+            return creds
+        except Exception:
+            return None
+    return None
+
+
+def is_authorized() -> bool:
+    if not _imports_available():
+        return False
+    return _load_credentials() is not None
+
+
+def get_status() -> Dict[str, Any]:
+    installed = _imports_available()
+    creds_path = find_credentials_path()
+    authorized = bool(installed and _load_credentials() is not None)
+    return {
+        "installed": installed,
+        "has_credentials": creds_path is not None,
+        "credentials_file": creds_path.name if creds_path else None,
+        "authorized": authorized,
+    }
+
+
+def authorize_interactive() -> Dict[str, Any]:
+    """Run one-time OAuth Desktop browser login and persist data/gdrive_token.json."""
+    if not _imports_available():
+        raise RuntimeError("Google Drive packages not installed (google-api-python-client, google-auth-oauthlib)")
+    creds_path = find_credentials_path()
+    if creds_path is None:
+        raise FileNotFoundError("OAuth credentials JSON not found (place client_secret_*.json in project or data/)")
+
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    with _AUTH_LOCK:
+        existing = _load_credentials()
+        if existing is not None:
+            return {"ok": True, "authorized": True, "already_authorized": True}
+        flow = InstalledAppFlow.from_client_secrets_file(str(creds_path), SCOPES)
+        creds = flow.run_local_server(port=0, prompt="consent", access_type="offline")
+        TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
+        TOKEN_PATH.write_text(creds.to_json(), encoding="utf-8")
+    return {"ok": True, "authorized": True, "already_authorized": False}
+
+
+def _build_service():
+    from googleapiclient.discovery import build
+
+    creds = _load_credentials()
+    if creds is None:
+        raise RuntimeError("Google Drive non connecté — cliquez sur 'Connecter Drive' d'abord.")
+    return build("drive", "v3", credentials=creds, cache_discovery=False)
+
+
+def _safe_folder_name(name: str, fallback: str = "Misc") -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1F]+', " ", (name or "").strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:80] or fallback
+
+
+def _escape_q(s: str) -> str:
+    return s.replace("\\", "\\\\").replace("'", "\\'")
+
+
+def _ensure_folder(service, name: str, parent_id: Optional[str] = None) -> str:
+    cache_key = f"{parent_id or 'root'}::{name}"
+    with _FOLDER_LOCK:
+        if cache_key in _FOLDER_CACHE:
+            return _FOLDER_CACHE[cache_key]
+
+    q_parts = [
+        f"name = '{_escape_q(name)}'",
+        "mimeType = 'application/vnd.google-apps.folder'",
+        "trashed = false",
+    ]
+    if parent_id:
+        q_parts.append(f"'{parent_id}' in parents")
+    res = service.files().list(q=" and ".join(q_parts), spaces="drive", fields="files(id, name)", pageSize=5).execute()
+    files = res.get("files") or []
+    if files:
+        fid = files[0]["id"]
+    else:
+        body: Dict[str, Any] = {
+            "name": name,
+            "mimeType": "application/vnd.google-apps.folder",
+        }
+        if parent_id:
+            body["parents"] = [parent_id]
+        created = service.files().create(body=body, fields="id").execute()
+        fid = created["id"]
+
+    with _FOLDER_LOCK:
+        _FOLDER_CACHE[cache_key] = fid
+    return fid
+
+
+def _normalize_series_name(raw_name: str, fallback: str = "Unsorted") -> str:
+    """Strip leading/trailing chapter labels so chapters group under their true manhwa folder."""
+    s = (raw_name or "").strip()
+    if not s:
+        return fallback
+    # Strip patterns like "第23話 - 23 ", "第15話 - ", "Chapter 10 - ", "Ep. 5 — ", "12화 - "
+    s = re.sub(r"^(?:第\s*\d+(?:\.\d+)?\s*[話话回章]\s*[-–—:：]?\s*(?:\d+(?:\.\d+)?\s*)?)", "", s)
+    s = re.sub(r"^(?:ch(?:apter)?|ep(?:isode)?)\s*\.?\s*\d+(?:\.\d+)?\s*[-–—:：|]\s*", "", s, flags=re.I)
+    s = re.sub(r"^\d+(?:\.\d+)?\s*[화회]\s*[-–—:：|]\s*", "", s)
+    s = re.sub(r"\s*[-–—|]\s*(?:ch(?:apter)?|ep(?:isode)?)\s*\.?\s*\d+(?:\.\d+)?.*$", "", s, flags=re.I)
+    s = re.sub(r"^\s*[-–—_:]+\s*", "", s).strip()
+    return _safe_folder_name(s, fallback)
+
+
+def upload_or_replace_vault(
+    vault_path: Path,
+    series_name: str,
+    chapter_folder_name: str,
+    existing_file_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Upload `chapter_vault.sflow` to `ScanFlow_Vault/<series>/<folder>.sflow`, replacing old file in-place."""
+    if not vault_path.exists():
+        raise FileNotFoundError(f"Vault file missing: {vault_path}")
+
+    from googleapiclient.http import MediaFileUpload
+
+    service = _build_service()
+    root_id = _ensure_folder(service, ROOT_FOLDER_NAME, parent_id=None)
+    series_folder = _normalize_series_name(series_name or "Unsorted", "Unsorted")
+    series_id = _ensure_folder(service, series_folder, parent_id=root_id)
+
+    remote_name = f"{chapter_folder_name}.sflow"
+    media = MediaFileUpload(str(vault_path), mimetype="application/octet-stream", resumable=True)
+
+    target_id = (existing_file_id or "").strip() or None
+    if not target_id:
+        q = (
+            f"name = '{_escape_q(remote_name)}' and '{series_id}' in parents "
+            "and trashed = false"
+        )
+        found = service.files().list(q=q, spaces="drive", fields="files(id)", pageSize=1).execute().get("files") or []
+        if found:
+            target_id = found[0]["id"]
+
+    if target_id:
+        try:
+            updated = service.files().update(
+                fileId=target_id,
+                body={"name": remote_name},
+                media_body=media,
+                fields="id, name, size, modifiedTime",
+            ).execute()
+            return {
+                "file_id": updated["id"],
+                "name": updated.get("name", remote_name),
+                "size": int(updated.get("size") or vault_path.stat().st_size),
+                "modified_time": updated.get("modifiedTime", ""),
+                "replaced": True,
+            }
+        except Exception:
+            # If the old file_id was deleted manually on Drive, fall back to creating a fresh file
+            media = MediaFileUpload(str(vault_path), mimetype="application/octet-stream", resumable=True)
+
+    created = service.files().create(
+        body={"name": remote_name, "parents": [series_id]},
+        media_body=media,
+        fields="id, name, size, modifiedTime",
+    ).execute()
+    return {
+        "file_id": created["id"],
+        "name": created.get("name", remote_name),
+        "size": int(created.get("size") or vault_path.stat().st_size),
+        "modified_time": created.get("modifiedTime", ""),
+        "replaced": False,
+    }
+
+
+def download_vault(file_id: str, dest_vault_path: Path) -> int:
+    """Download `chapter_vault.sflow` from Google Drive atomically to local chapter directory."""
+    from googleapiclient.http import MediaIoBaseDownload
+
+    service = _build_service()
+    request = service.files().get_media(fileId=file_id)
+    dest_vault_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dest_vault_path.with_suffix(".sflow.tmp")
+    with open(tmp_path, "wb") as fh:
+        downloader = MediaIoBaseDownload(fh, request, chunksize=8 * 1024 * 1024)
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+    os.replace(tmp_path, dest_vault_path)
+    return dest_vault_path.stat().st_size
+
+
+def upload_data_file(local_path: Path, category: str = "ocr", remote_name: Optional[str] = None) -> Dict[str, Any]:
+    """Upload or replace a dataset file inside `ScanFlow_Data/<category>/` on Google Drive."""
+    if not local_path.exists():
+        raise FileNotFoundError(f"Data file missing: {local_path}")
+
+    from googleapiclient.http import MediaFileUpload
+
+    service = _build_service()
+    data_root_id = _ensure_folder(service, DATA_ROOT_FOLDER_NAME, parent_id=None)
+    cat_folder = _safe_folder_name(category, "misc")
+    cat_id = _ensure_folder(service, cat_folder, parent_id=data_root_id)
+
+    name = remote_name or local_path.name
+    mimetype = "application/json" if local_path.suffix.lower() == ".json" else "application/octet-stream"
+    media = MediaFileUpload(str(local_path), mimetype=mimetype, resumable=True)
+
+    q = f"name = '{_escape_q(name)}' and '{cat_id}' in parents and trashed = false"
+    found = service.files().list(q=q, spaces="drive", fields="files(id)", pageSize=1).execute().get("files") or []
+    if found:
+        updated = service.files().update(
+            fileId=found[0]["id"],
+            body={"name": name},
+            media_body=media,
+            fields="id, name, size, modifiedTime",
+        ).execute()
+        return {"file_id": updated["id"], "name": name, "category": cat_folder, "replaced": True}
+
+    created = service.files().create(
+        body={"name": name, "parents": [cat_id]},
+        media_body=media,
+        fields="id, name, size, modifiedTime",
+    ).execute()
+    return {"file_id": created["id"], "name": name, "category": cat_folder, "replaced": False}
+
+
+def sync_training_data_to_drive(data_dir: Path = Path("data")) -> Dict[str, Any]:
+    """Sync OCR and LLM training dataset manifests/archives to `ScanFlow_Data/{ocr,llm}/` on Drive."""
+    if not is_authorized():
+        return {"ok": False, "reason": "Google Drive non connecté", "uploaded": []}
+
+    import zipfile
+
+    uploaded: List[Dict[str, Any]] = []
+    td = data_dir / "training_dataset"
+    samples_json = td / "samples.json"
+    if samples_json.exists():
+        uploaded.append(upload_data_file(samples_json, category="ocr", remote_name="samples.json"))
+
+    # Zip OCR & LLM dataset subfolders into ScanFlow_Data/ocr and ScanFlow_Data/llm
+    bundle_specs = [
+        ("ocr", "ocr_det.zip", td / "ocr_det"),
+        ("ocr", "ocr_rec.zip", td / "ocr_rec"),
+        ("llm", "translation.zip", td / "translation"),
+        ("llm", "glossaries.zip", data_dir / "training_data" / "glossaries"),
+    ]
+    tmp_dir = data_dir / "_drive_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        for cat, zip_name, src_dir in bundle_specs:
+            if not src_dir.exists():
+                continue
+            files = [p for p in src_dir.rglob("*") if p.is_file()]
+            if not files:
+                continue
+            zp = tmp_dir / zip_name
+            with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_STORED) as zf:
+                for fp in files:
+                    zf.write(fp, arcname=fp.relative_to(src_dir).as_posix())
+            uploaded.append(upload_data_file(zp, category=cat, remote_name=zip_name))
+            try:
+                zp.unlink()
+            except Exception:
+                pass
+    finally:
+        try:
+            tmp_dir.rmdir()
+        except Exception:
+            pass
+
+    return {"ok": True, "uploaded": uploaded, "count": len(uploaded)}

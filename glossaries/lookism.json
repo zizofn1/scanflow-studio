@@ -1,0 +1,413 @@
+{
+  "J High": "ثانوية جاي",
+  "J High School": "ثانوية جاي",
+  "재원고": "ثانوية جاي",
+  "财源高中": "ثانوية جاي",
+  "Four Major Crews": "العصابات الأربع الكبرى",
+  "4대 크루": "العصابات الأربع الكبرى",
+  "四大帮派": "العصابات الأربع الكبرى",
+  "Workers": "منظمة العمال",
+  "일해회": "منظمة العمال",
+  "一海会": "منظمة العمال",
+  "Big Deal": "عصابة الصفقة الكبرى",
+  "빅딜": "عصابة الصفقة الكبرى",
+  "大交易": "عصابة الصفقة الكبرى",
+  "Hostel": "عصابة هوستل",
+  "호스텔": "عصابة هوستل",
+  "旅馆": "عصابة هوستل",
+  "God Dog": "عصابة غود دوغ",
+  "갓독": "عصابة غود دوغ",
+  "神犬": "عصابة غود دوغ",
+  "Burn Knuckles": "فرقة القبضات المشتعلة",
+  "번너클": "فرقة القبضات المشتعلة",
+  "燃烧指节": "فرقة القبضات المشتعلة",
+  "Ultra Instinct": "الغريزة الفائقة",
+  "무의식": "الغريزة الفائقة",
+  "无意识": "الغريزة الفائقة",
+  "Second Body": "الجسد الثاني",
+  "두 번째 몸": "الجسد الثاني",
+  "第二具身体": "الجسد الثاني",
+  "Lookism": "التحيّز للمظهر",
+  "외모지상주의": "التحيّز للمظهر",
+  "看脸时代": "التحيّز للمظهر",
+  "Daniel Park": {
+    "ar": "دانيال بارك",
+    "gender": "male"
+  },
+  "Park Hyung-seok": {
+    "ar": "دانيال بارك",
+    "gender": "male"
+  },
+  "Daniel": {
+    "ar": "دانيال بارك",
+    "gender": "male"
+  },
+  "박형석": {
+    "ar": "دانيال بارك",
+    "gender": "male"
+  },
+  "형석": {
+    "ar": "دانيال بارك",
+    "gender": "male"
+  },
+  "朴玄硕": {
+    "ar": "دانيال بارك",
+    "gender": "male"
+  },
+  "玄硕": {
+    "ar": "دانيال بارك",
+    "gender": "male"
+  },
+  "Zack Lee": {
+    "ar": "زاك لي",
+    "gender": "male"
+  },
+  "Lee Jin-sung": {
+    "ar": "زاك لي",
+    "gender": "male"
+  },
+  "Zack": {
+    "ar": "زاك لي",
+    "gender": "male"
+  },
+  "이진성": {
+    "ar": "زاك لي",
+    "gender": "male"
+  },
+  "진성": {
+    "ar": "زاك لي",
+    "gender": "male"
+  },
+  "李镇成": {
+    "ar": "زاك لي",
+    "gender": "male"
+  },
+  "镇成": {
+    "ar": "زاك لي",
+    "gender": "male"
+  },
+  "Vasco": {
+    "ar": "فاسكو",
+    "gender": "male"
+  },
+  "Euntae Lee": {
+    "ar": "فاسكو",
+    "gender": "male"
+  },
+  "이은태": {
+    "ar": "فاسكو",
+    "gender": "male"
+  },
+  "바스코": {
+    "ar": "فاسكو",
+    "gender": "male"
+  },
+  "瓦斯科": {
+    "ar": "فاسكو",
+    "gender": "male"
+  },
+  "Jay Hong": {
+    "ar": "جاي هونغ",
+    "gender": "male"
+  },
+  "Hong Jae-yeol": {
+    "ar": "جاي هونغ",
+    "gender": "male"
+  },
+  "Jay": {
+    "ar": "جاي هونغ",
+    "gender": "male"
+  },
+  "홍재열": {
+    "ar": "جاي هونغ",
+    "gender": "male"
+  },
+  "재열": {
+    "ar": "جاي هونغ",
+    "gender": "male"
+  },
+  "洪在烈": {
+    "ar": "جاي هونغ",
+    "gender": "male"
+  },
+  "Mira Kim": {
+    "ar": "ميرا كيم",
+    "gender": "female"
+  },
+  "Kim Mi-jin": {
+    "ar": "ميرا كيم",
+    "gender": "female"
+  },
+  "Mira": {
+    "ar": "ميرا كيم",
+    "gender": "female"
+  },
+  "김미진": {
+    "ar": "ميرا كيم",
+    "gender": "female"
+  },
+  "미진": {
+    "ar": "ميرا كيم",
+    "gender": "female"
+  },
+  "金美珍": {
+    "ar": "ميرا كيم",
+    "gender": "female"
+  },
+  "Zoe Park": {
+    "ar": "زوي بارك",
+    "gender": "female"
+  },
+  "Park Ha-neul": {
+    "ar": "زوي بارك",
+    "gender": "female"
+  },
+  "Zoe": {
+    "ar": "زوي بارك",
+    "gender": "female"
+  },
+  "박하늘": {
+    "ar": "زوي بارك",
+    "gender": "female"
+  },
+  "하늘": {
+    "ar": "زوي بارك",
+    "gender": "female"
+  },
+  "朴荷娜": {
+    "ar": "زوي بارك",
+    "gender": "female"
+  },
+  "Crystal Choi": {
+    "ar": "كريستال تشوي",
+    "gender": "female"
+  },
+  "Choi Soo-jung": {
+    "ar": "كريستال تشوي",
+    "gender": "female"
+  },
+  "Crystal": {
+    "ar": "كريستال تشوي",
+    "gender": "female"
+  },
+  "최수정": {
+    "ar": "كريستال تشوي",
+    "gender": "female"
+  },
+  "수정": {
+    "ar": "كريستال تشوي",
+    "gender": "female"
+  },
+  "崔秀晶": {
+    "ar": "كريستال تشوي",
+    "gender": "female"
+  },
+  "Eli Jang": {
+    "ar": "إيلي جانغ",
+    "gender": "male"
+  },
+  "Jang Hyun": {
+    "ar": "إيلي جانغ",
+    "gender": "male"
+  },
+  "Eli": {
+    "ar": "إيلي جانغ",
+    "gender": "male"
+  },
+  "장현": {
+    "ar": "إيلي جانغ",
+    "gender": "male"
+  },
+  "张贤": {
+    "ar": "إيلي جانغ",
+    "gender": "male"
+  },
+  "Johan Seong": {
+    "ar": "يوهان سونغ",
+    "gender": "male"
+  },
+  "Seong Yo-han": {
+    "ar": "يوهان سونغ",
+    "gender": "male"
+  },
+  "성요한": {
+    "ar": "يوهان سونغ",
+    "gender": "male"
+  },
+  "成有翰": {
+    "ar": "يوهان سونغ",
+    "gender": "male"
+  },
+  "Jake Kim": {
+    "ar": "جيك كيم",
+    "gender": "male"
+  },
+  "Kim Gi-myeong": {
+    "ar": "جيك كيم",
+    "gender": "male"
+  },
+  "김기명": {
+    "ar": "جيك كيم",
+    "gender": "male"
+  },
+  "기명": {
+    "ar": "جيك كيم",
+    "gender": "male"
+  },
+  "金基明": {
+    "ar": "جيك كيم",
+    "gender": "male"
+  },
+  "Samuel Seo": {
+    "ar": "صامويل سيو",
+    "gender": "male"
+  },
+  "Seo Seong-eun": {
+    "ar": "صامويل سيو",
+    "gender": "male"
+  },
+  "Samuel": {
+    "ar": "صامويل سيو",
+    "gender": "male"
+  },
+  "서성은": {
+    "ar": "صامويل سيو",
+    "gender": "male"
+  },
+  "徐晟恩": {
+    "ar": "صامويل سيو",
+    "gender": "male"
+  },
+  "Gun Park": {
+    "ar": "غون بارك",
+    "gender": "male"
+  },
+  "Park Jong-gun": {
+    "ar": "غون بارك",
+    "gender": "male"
+  },
+  "Gun": {
+    "ar": "غون بارك",
+    "gender": "male"
+  },
+  "박종건": {
+    "ar": "غون بارك",
+    "gender": "male"
+  },
+  "종건": {
+    "ar": "غون بارك",
+    "gender": "male"
+  },
+  "朴宗健": {
+    "ar": "غون بارك",
+    "gender": "male"
+  },
+  "Goo Kim": {
+    "ar": "غو كيم",
+    "gender": "male"
+  },
+  "Kim Joon-goo": {
+    "ar": "غو كيم",
+    "gender": "male"
+  },
+  "Goo": {
+    "ar": "غو كيم",
+    "gender": "male"
+  },
+  "김준구": {
+    "ar": "غو كيم",
+    "gender": "male"
+  },
+  "준구": {
+    "ar": "غو كيم",
+    "gender": "male"
+  },
+  "金俊久": {
+    "ar": "غو كيم",
+    "gender": "male"
+  },
+  "Charles Choi": {
+    "ar": "تشارلز تشوي",
+    "gender": "male"
+  },
+  "Choi Dong-soo": {
+    "ar": "تشارلز تشوي",
+    "gender": "male"
+  },
+  "최동수": {
+    "ar": "تشارلز تشوي",
+    "gender": "male"
+  },
+  "崔东洙": {
+    "ar": "تشارلز تشوي",
+    "gender": "male"
+  },
+  "DG": {
+    "ar": "جيمس لي",
+    "gender": "male"
+  },
+  "James Lee": {
+    "ar": "جيمس لي",
+    "gender": "male"
+  },
+  "이지훈": {
+    "ar": "جيمس لي",
+    "gender": "male"
+  },
+  "李智勋": {
+    "ar": "جيمس لي",
+    "gender": "male"
+  },
+  "Vin Jin": {
+    "ar": "فين جين",
+    "gender": "male"
+  },
+  "Jin Ho-bin": {
+    "ar": "فين جين",
+    "gender": "male"
+  },
+  "진호빈": {
+    "ar": "فين جين",
+    "gender": "male"
+  },
+  "陈浩彬": {
+    "ar": "فين جين",
+    "gender": "male"
+  },
+  "Logan Lee": {
+    "ar": "لوغان لي",
+    "gender": "male"
+  },
+  "Lee Tae-sung": {
+    "ar": "لوغان لي",
+    "gender": "male"
+  },
+  "이태성": {
+    "ar": "لوغان لي",
+    "gender": "male"
+  },
+  "李泰成": {
+    "ar": "لوغان لي",
+    "gender": "male"
+  },
+  "유진": {
+    "ar": "يوجين",
+    "gender": "male"
+  },
+  "柳镇": {
+    "ar": "يوجين",
+    "gender": "male"
+  },
+  "Jace Park": {
+    "ar": "جيس بارك",
+    "gender": "male"
+  },
+  "박범재": {
+    "ar": "جيس بارك",
+    "gender": "male"
+  },
+  "朴范在": {
+    "ar": "جيس بارك",
+    "gender": "male"
+  }
+}

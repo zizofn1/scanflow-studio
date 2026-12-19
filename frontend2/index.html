@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScanFlow Studio — Extractor • OCR • Translator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: { extend: { fontFamily: { sans: ['Inter', 'Noto Sans Arabic', 'system-ui', 'sans-serif'] } } }
+    };
+  </script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body class="font-sans bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen flex flex-col antialiased overflow-x-hidden">
+
+  <!-- HEADER -->
+  <header class="sticky top-0 z-40 glass-card bg-white/85 dark:bg-slate-950/85 border-b border-slate-200 dark:border-slate-800/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 flex items-center justify-center shadow-lg shadow-indigo-500/25 shrink-0">
+          <i data-lucide="layers" class="w-5 h-5 text-white"></i>
+        </div>
+        <div class="truncate">
+          <h1 class="text-base sm:text-lg font-extrabold tracking-tight bg-gradient-to-r from-indigo-500 via-violet-500 to-fuchsia-500 bg-clip-text text-transparent">
+            ScanFlow Studio
+          </h1>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate" data-i18n="subtitle">
+            Extractor • Extension Inbox • OCR Engine • Translator
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <span id="extStatusPill" class="status-pill bg-slate-500/10 text-slate-400 border-slate-500/20" title="Extension Chrome WebtoonSnap">
+          <span id="extStatusDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <span>Ext</span>
+        </span>
+        <button id="btnBridgeStatus" type="button" class="status-pill bg-slate-500/10 text-slate-400 border-slate-500/20 cursor-pointer" title="Bridge Python (127.0.0.1:8000)">
+          <span id="bridgeStatusDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <span data-i18n="bridge">Bridge</span>
+        </button>
+        <button id="btnLlamaStatus" type="button" class="status-pill bg-slate-500/10 text-slate-400 border-slate-500/20 cursor-pointer" title="llama-server (127.0.0.1:8080)">
+          <span id="llamaStatusDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <span data-i18n="translator">LLM</span>
+        </button>
+        <a href="/auto-collector" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20 hover:bg-amber-500/20" title="Auto-Collector Multi-Manhwa + Compression">
+          <i data-lucide="layers" class="w-4 h-4"></i>
+          <span class="hidden md:inline">Auto-Collect</span>
+        </a>
+        <a href="/dataset-studio" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 hover:bg-indigo-500/20" title="Ouvrir la page dédiée au Dataset OCR">
+          <i data-lucide="database" class="w-4 h-4"></i>
+          <span class="hidden md:inline">Dataset</span>
+        </a>
+        <button id="btnOpenGlossary" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer" title="Glossaires par série">
+          <i data-lucide="book-a" class="w-4 h-4 text-indigo-400"></i>
+          <span class="hidden md:inline">Glossaire</span>
+        </button>
+        <button id="btnOpenHistory" type="button" class="relative inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer">
+          <i data-lucide="history" class="w-4 h-4"></i>
+          <span class="hidden sm:inline" data-i18n="history">Historique</span>
+          <span id="historyBadge" class="hidden px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-indigo-500 text-white">0</span>
+        </button>
+        <select id="langSelect" aria-label="Langue" class="px-2 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer">
+          <option value="fr">FR</option>
+          <option value="en">EN</option>
+          <option value="ar">العربية</option>
+        </select>
+        <button id="btnToggleTheme" type="button" aria-label="Thème" class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer">
+          <i data-lucide="sun" class="w-4 h-4 hidden dark:block"></i>
+          <i data-lucide="moon" class="w-4 h-4 block dark:hidden"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+    <!-- EXTRACTION & INBOX CARD -->
+    <section class="rounded-3xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 pt-4 pb-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
+        <div class="flex items-center gap-1.5 overflow-x-auto max-w-full pb-1 sm:pb-0">
+          <button type="button" data-tab="url" class="tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer bg-indigo-600 text-white shadow-md shadow-indigo-500/25 shrink-0">
+            <i data-lucide="globe" class="w-4 h-4"></i>
+            <span data-i18n="tabUrl">Lien &amp; Chapitre</span>
+          </button>
+          <button type="button" data-tab="search" class="tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 shrink-0">
+            <i data-lucide="search" class="w-4 h-4"></i>
+            <span>Rechercher Manga</span>
+          </button>
+          <button type="button" data-tab="captures" class="tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 shrink-0">
+            <i data-lucide="inbox" class="w-4 h-4"></i>
+            <span data-i18n="tabCaptures">Captures Extension</span>
+            <span id="capturesCountBadge" class="hidden px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500 text-white">0</span>
+          </button>
+          <button type="button" data-tab="html" class="tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 shrink-0">
+            <i data-lucide="code-2" class="w-4 h-4"></i>
+            <span data-i18n="tabHtml">Source HTML / Liens</span>
+          </button>
+          <button type="button" data-tab="local" class="tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 shrink-0">
+            <i data-lucide="folder-up" class="w-4 h-4"></i>
+            <span data-i18n="tabLocal">Images Locales</span>
+          </button>
+          <button type="button" data-tab="dataset" class="tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 shrink-0">
+            <i data-lucide="database" class="w-4 h-4"></i>
+            <span>Dataset OCR</span>
+            <span id="datasetCountBadge" class="hidden px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-indigo-500 text-white">0</span>
+          </button>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button id="btnTestRealMd" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/25 hover:bg-sky-500/20 cursor-pointer">
+            <i data-lucide="zap" class="w-3.5 h-3.5"></i>
+            <span>MangaDex Test</span>
+          </button>
+          <button id="btnLoadDemo" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-400 border border-fuchsia-500/25 hover:bg-fuchsia-500/20 cursor-pointer">
+            <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+            <span data-i18n="loadDemo">Démo Webtoon</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- TAB 1B: RECHERCHER MANGA -->
+      <div id="panel-search" class="tab-panel hidden p-4 sm:p-6 space-y-4">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <div class="relative flex-1 min-w-[220px]">
+            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input id="inputMangaSearch" type="text" placeholder="Tapez le nom d'un manhwa / manga (ex: Lookism, Eleceed, 외모지상주의...)"
+              class="w-full pl-10 pr-4 py-3 rounded-2xl text-sm bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <select id="selectSearchSource" class="px-3 py-3 rounded-2xl text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer">
+            <option value="all">Tous les sites</option>
+            <option value="webtoons_en">Webtoons (EN)</option>
+            <option value="webtoons_zh">Webtoons (ZH)</option>
+            <option value="naver_kr">Naver Webtoon (KR)</option>
+            <option value="mangadex">MangaDex</option>
+          </select>
+          <button id="btnMangaSearch" type="button" class="px-5 py-3 rounded-2xl font-bold text-sm text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-lg shadow-indigo-500/25 inline-flex items-center gap-2 cursor-pointer">
+            <i data-lucide="search" class="w-4 h-4"></i>
+            <span>Chercher</span>
+          </button>
+        </div>
+
+        <div id="mangaSearchResults" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+          <div class="col-span-full p-8 text-center rounded-2xl bg-slate-100 dark:bg-slate-950/60 border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500">
+            Tapez un titre ci-dessus pour rechercher sur <strong>Webtoons (EN/ZH)</strong>, <strong>Naver Webtoon (KR)</strong> et <strong>MangaDex</strong>.
+          </div>
+        </div>
+
+        <div id="mangaChapterBrowser" class="hidden space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-indigo-500/10 border border-indigo-500/25">
+            <div class="flex items-center gap-3 min-w-0">
+              <button id="btnSearchBack" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-900 hover:bg-indigo-600 text-white cursor-pointer transition">
+                <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
+                <span>Résultats</span>
+              </button>
+              <img id="browserMangaCover" src="" alt="" class="w-10 h-14 rounded-lg object-cover bg-slate-900 shrink-0 hidden" />
+              <div class="min-w-0">
+                <p id="browserMangaTitle" class="text-sm font-extrabold truncate">Manhwa</p>
+                <p id="browserMangaMeta" class="text-[11px] text-slate-400">0 chapitres</p>
+              </div>
+            </div>
+            <input id="inputFilterBrowserChapters" type="text" placeholder="Filtrer chapitre (ex: 15)..."
+              class="px-3 py-1.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 w-48" />
+          </div>
+          <div id="mangaBrowserChaptersList" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 max-h-[420px] overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+
+      <!-- TAB 1: URL -->
+      <div id="panel-url" class="tab-panel p-4 sm:p-6 space-y-4">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+          <div class="lg:col-span-7 space-y-1.5">
+            <label for="inputSiteUrl" class="block text-xs font-semibold text-slate-600 dark:text-slate-300" data-i18n="labelUrl">Lien du site ou chapitre</label>
+            <div class="relative">
+              <i data-lucide="link-2" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+              <input id="inputSiteUrl" type="url" placeholder="https://www.webtoons.com/... ou https://mangadex.org/title/..."
+                class="w-full pl-10 pr-10 py-3 rounded-2xl text-sm bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <button id="btnClearUrl" type="button" class="hidden absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
+            </div>
+          </div>
+          <div class="lg:col-span-3 space-y-1.5">
+            <label for="inputChapter" class="block text-xs font-semibold text-slate-600 dark:text-slate-300" data-i18n="labelChapter">Chapitre(s) (ex: 42 | 1-5 | 1,3,7 | +5)</label>
+            <div class="flex items-center gap-1.5">
+              <button id="btnPrevCh" type="button" class="p-3 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer"><i data-lucide="minus" class="w-4 h-4"></i></button>
+              <input id="inputChapter" type="text" placeholder="42 | 1-5 | +5" class="w-full px-3 py-3 text-center font-bold rounded-2xl text-sm bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700" />
+              <button id="btnNextCh" type="button" class="p-3 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer"><i data-lucide="plus" class="w-4 h-4"></i></button>
+            </div>
+          </div>
+          <div class="lg:col-span-2 flex items-end gap-1.5">
+            <button id="btnListChapters" type="button" title="Lister tous les chapitres depuis la page du Manga"
+              class="p-3 rounded-2xl font-bold text-indigo-400 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 transition cursor-pointer shrink-0">
+              <i data-lucide="list-checks" class="w-4 h-4"></i>
+            </button>
+            <button id="btnExtractUrl" type="button" class="flex-1 py-3 px-3 rounded-2xl font-bold text-sm text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-lg shadow-indigo-500/25 flex items-center justify-center gap-1.5 cursor-pointer">
+              <i data-lucide="search" class="w-4 h-4"></i>
+              <span data-i18n="btnExtract">Extraire</span>
+            </button>
+            <button id="btnExtDirect" type="button" title="Capturer directement via Extension (onglet arrière-plan)"
+              class="p-3 rounded-2xl font-bold text-amber-400 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 transition cursor-pointer shrink-0">
+              <i data-lucide="puzzle" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-xs">
+          <div class="flex items-center gap-2">
+            <span class="text-slate-500 font-medium">Moteur :</span>
+            <select id="selectEngine" class="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-medium cursor-pointer">
+              <option value="auto">Auto (Bridge → MangaDex → Proxy)</option>
+              <option value="local">Bridge Python (Playwright)</option>
+              <option value="corsproxy">CorsProxy.io</option>
+              <option value="allorigins">AllOrigins</option>
+              <option value="corslol">CORS.lol</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-3">
+            <div id="detectedSeriesBadge" class="hidden px-2.5 py-1 rounded-lg bg-indigo-500/15 text-indigo-400 text-[11px] font-bold"></div>
+            <div id="resolvedUrlPreview" class="hidden text-[11px] text-slate-400 truncate max-w-xs">Cible : <span class="font-mono text-indigo-400"></span></div>
+            <button id="btnToggleLogs" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold cursor-pointer">
+              <i data-lucide="activity" class="w-3.5 h-3.5 text-indigo-500"></i>
+              <span>Logs</span>
+              <span id="logCountBadge" class="hidden px-1.5 rounded-full bg-indigo-500/20 text-indigo-400 font-mono">0</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="cloudflareExtBanner" class="hidden p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
+          <div class="space-y-0.5">
+            <p class="text-xs font-extrabold text-amber-500 flex items-center gap-1.5">
+              <i data-lucide="shield-alert" class="w-4 h-4"></i>
+              <span id="cfBannerTitle">Protection Cloudflare / Anti-Bot détectée</span>
+            </p>
+            <p id="cfBannerDesc" class="text-[11px] text-slate-400">
+              L'extension WebtoonSnap peut ouvrir le chapitre dans un onglet réel, récupérer les images et les envoyer ici automatiquement.
+            </p>
+          </div>
+          <button id="btnExtExtract" type="button" class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg shadow-amber-500/20 cursor-pointer shrink-0">
+            <i data-lucide="puzzle" class="w-4 h-4"></i>
+            <span>Ouvrir &amp; Capturer via Extension</span>
+          </button>
+        </div>
+
+        <div id="seriesChapterPicker" class="hidden p-4 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2">
+              <span id="seriesPickerTitle" class="font-extrabold text-indigo-300">Chapitres trouvés</span>
+              <span id="seriesPickerCount" class="px-2 py-0.5 rounded-lg bg-indigo-500/20 text-indigo-300 font-mono">0</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="seriesChSearch" type="search" placeholder="Filtrer..." class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs w-36" />
+              <button id="btnSeriesSelectAll" type="button" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer">Tout</button>
+              <button id="btnSeriesDeselectAll" type="button" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer">Aucun</button>
+            </div>
+          </div>
+          <div id="seriesChapterList" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-60 overflow-y-auto pr-1 text-xs"></div>
+          <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <button id="btnExtSelectedCh" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer">
+              <i data-lucide="puzzle" class="w-3.5 h-3.5"></i>
+              <span>Capturer sélection via Extension</span>
+            </button>
+            <button id="btnExtractSelectedCh" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i>
+              <span>Extraire sélection</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="mdChapterPickerBar" class="hidden p-3 rounded-2xl bg-sky-500/10 border border-sky-500/25 flex flex-wrap items-center justify-between gap-3">
+          <span id="mdPickerLabel" class="text-xs font-semibold text-sky-400">Chapitres MangaDex :</span>
+          <div class="flex items-center gap-2 flex-1 sm:flex-initial">
+            <select id="selectMdChapter" class="flex-1 sm:w-72 px-3 py-1.5 rounded-xl text-xs bg-white dark:bg-slate-900 border border-sky-500/30"></select>
+            <button id="btnLoadMdChapter" type="button" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-sky-600 text-white cursor-pointer">Ouvrir</button>
+          </div>
+        </div>
+
+        <div id="diagnosticPanel" class="hidden rounded-2xl bg-slate-950 border border-slate-800 p-3 space-y-2">
+          <div class="flex items-center justify-between text-[11px] text-slate-400">
+            <span class="font-bold text-slate-200">Journal d'extraction</span>
+            <button id="btnClearLogs" type="button" class="hover:text-white cursor-pointer">Effacer</button>
+          </div>
+          <div id="diagnosticLogList" class="max-h-36 overflow-y-auto font-mono text-[11px] space-y-1 text-slate-300"></div>
+        </div>
+      </div>
+
+      <!-- TAB 2: EXTENSION CAPTURES INBOX -->
+      <div id="panel-captures" class="tab-panel hidden p-4 sm:p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-bold">Chapitres reçus (<code>data/captures/</code>)</h2>
+            <p class="text-[11px] text-slate-500">Filtrez les captures déjà collectées, ou cochez plusieurs chapitres pour lancer l'OCR en lot.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="capturesDatasetFilter" class="px-2.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer">
+              <option value="all">Toutes</option>
+              <option value="not_in">Pas dans Dataset</option>
+              <option value="in">Déjà dans Dataset</option>
+            </select>
+            <button id="btnBatchOcr" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-violet-600 hover:bg-violet-500 text-white cursor-pointer" title="Lancer OCR Auto sur tous les chapitres cochés">
+              <i data-lucide="scan-text" class="w-3.5 h-3.5"></i>
+              <span>OCR Sélection</span>
+            </button>
+            <button id="btnOpenOvernight" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer" title="File de nuit : télécharger plusieurs séries + OCR (3x) + Dataset automatiquement">
+              <i data-lucide="moon" class="w-3.5 h-3.5"></i>
+              <span>Auto-Nuit</span>
+            </button>
+            <button id="btnRefreshCaptures" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+              <span data-i18n="btnRefresh">Actualiser</span>
+            </button>
+          </div>
+        </div>
+        <div id="capturesGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"></div>
+      </div>
+
+      <!-- TAB 3: HTML SOURCE -->
+      <div id="panel-html" class="tab-panel hidden p-4 sm:p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-700 dark:text-emerald-300">
+          <p data-i18n="htmlTip">Ouvrez le chapitre, Ctrl+U → Ctrl+A → Ctrl+C, puis collez ici.</p>
+          <button id="btnCopyGrabberSnippet" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-emerald-600 text-white cursor-pointer shrink-0">
+            <i data-lucide="copy" class="w-3.5 h-3.5"></i> Copier Grabber F12
+          </button>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <input id="inputBaseUrl" type="url" placeholder="URL de base (optionnel)" class="md:col-span-2 px-3.5 py-2.5 rounded-2xl text-sm bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700" />
+          <button id="btnExtractHtml" type="button" class="py-2.5 px-4 rounded-2xl font-bold text-sm text-white bg-gradient-to-r from-indigo-600 to-violet-600 cursor-pointer" data-i18n="btnParseHtml">Analyser &amp; Extraire</button>
+        </div>
+        <textarea id="inputRawHtml" rows="6" placeholder="Collez HTML, JSON ou URLs..." class="w-full p-3.5 rounded-2xl font-mono text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 resize-y"></textarea>
+      </div>
+
+      <!-- TAB 4: LOCAL FILES -->
+      <div id="panel-local" class="tab-panel hidden p-4 sm:p-6">
+        <label id="dropzone" for="inputLocalFiles" class="flex flex-col items-center justify-center min-h-[160px] p-6 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-500 cursor-pointer text-center gap-2">
+          <i data-lucide="upload-cloud" class="w-8 h-8 text-indigo-500"></i>
+          <p class="text-sm font-bold" data-i18n="dropTitle">Glissez vos images ici ou cliquez pour parcourir</p>
+          <p class="text-xs text-slate-500" data-i18n="dropSub">PNG, JPG, WEBP</p>
+          <input id="inputLocalFiles" type="file" accept="image/*" multiple class="hidden" />
+        </label>
+      </div>
+
+      <!-- TAB 5: OCR TRAINING DATASET -->
+      <div id="panel-dataset" class="tab-panel hidden p-4 sm:p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-bold">Dataset d'entraînement OCR &amp; Traduction (<code>data/training_dataset/</code>)</h2>
+            <p class="text-[11px] text-slate-500">Format PaddleOCR / RapidOCR prêt à l'emploi : <code>ocr_rec/rec_gt.txt</code>, <code>ocr_det/det_gt.txt</code> &amp; <code>translation/pairs.jsonl</code>.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btnCollectAllChapters" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer" title="Ajouter tous les chapitres OCRisés de data/captures/ au dataset en 1 clic">
+              <i data-lucide="layers" class="w-3.5 h-3.5"></i>
+              <span>Collecter Tous les Chapitres</span>
+            </button>
+            <button id="btnRefreshDataset" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+              <span>Actualiser</span>
+            </button>
+            <button id="btnExportDatasetZip" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/20 cursor-pointer">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i>
+              <span>Exporter Dataset (.ZIP)</span>
+            </button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs font-semibold">
+          <span id="statDatasetBubbles" class="px-3 py-1.5 rounded-xl bg-sky-500/15 text-sky-400">0 bulles</span>
+          <span id="statDatasetRec" class="px-3 py-1.5 rounded-xl bg-indigo-500/15 text-indigo-400">0 jomal (rec_gt.txt)</span>
+          <span id="statDatasetDet" class="px-3 py-1.5 rounded-xl bg-violet-500/15 text-violet-400">0 pages (det_gt.txt)</span>
+          <span id="statDatasetTr" class="px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-400">0 paires (pairs.jsonl)</span>
+          <a href="/dataset-studio" class="ml-auto px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Ouvrir Page Dataset ↗</a>
+        </div>
+        <div id="datasetChaptersList" class="hidden grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2"></div>
+        <div id="datasetSamplesGrid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 max-h-[520px] overflow-y-auto pr-1"></div>
+      </div>
+
+      <div id="loadingBanner" class="hidden px-6 py-3.5 bg-indigo-500/10 border-t border-indigo-500/20 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-5 h-5 shrink-0 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+            <span id="loadingText" class="text-xs sm:text-sm font-semibold text-indigo-400 truncate">Chargement...</span>
+          </div>
+          <div class="flex items-center gap-2.5 shrink-0">
+            <span id="loadingPct" class="hidden px-2.5 py-0.5 rounded-full text-xs font-extrabold font-mono bg-indigo-600 text-white shadow-sm">0%</span>
+            <span id="loadingEta" class="hidden text-xs font-mono text-emerald-400"></span>
+            <span id="loadingSub" class="text-xs font-mono text-indigo-400/80"></span>
+            <button id="btnCancelJob" type="button" class="hidden px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-500 text-white cursor-pointer">Annuler</button>
+          </div>
+        </div>
+        <div id="loadingBarTrack" class="hidden w-full h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+          <div id="loadingBarFill" class="h-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-fuchsia-500 transition-all duration-300" style="width: 0%"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- WORKSPACE TOOLBAR -->
+    <section id="workspaceBar" class="hidden rounded-3xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-4 shadow-lg space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="chapterTitleBadge" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-500/15 text-indigo-400 truncate max-w-[240px]">Chapitre</span>
+          <span id="statsCount" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800">0 imgs</span>
+          <span id="statsFiltered" class="hidden px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/10 text-amber-400">0 filtrées</span>
+        </div>
+
+        <div class="inline-flex items-center p-1 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+          <button type="button" data-view="grid" class="view-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-700 text-indigo-600 dark:text-white cursor-pointer"><i data-lucide="layout-grid" class="w-3.5 h-3.5"></i><span data-i18n="viewGrid">Grille</span></button>
+          <button type="button" data-view="webtoon" class="view-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"><i data-lucide="scroll-text" class="w-3.5 h-3.5"></i><span data-i18n="viewWebtoon">Webtoon</span></button>
+          <button type="button" data-view="reader" class="view-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"><i data-lucide="book-open" class="w-3.5 h-3.5"></i><span data-i18n="viewReader">Lecteur</span></button>
+          <button type="button" data-view="bubbles" class="view-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"><i data-lucide="message-square-text" class="w-3.5 h-3.5"></i><span data-i18n="viewBubbles">Bulles OCR</span></button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Save URL/HTML/Local chapter into Workspace -->
+          <button id="btnSaveWorkspace" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer" title="Sauvegarder dans data/captures/ pour activer Stitch, OCR, Traduction et Typeset">
+            <i data-lucide="hard-drive-download" class="w-3.5 h-3.5"></i>
+            <span>Save to Workspace</span>
+          </button>
+
+          <!-- Pipeline Actions (visible when a capture folder is loaded) -->
+          <div id="capturePipelineActions" class="hidden flex flex-wrap items-center gap-1.5">
+            <select id="ocrLangSelect" class="px-2 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer" title="Langue OCR (Auto détecte KR / CN / EN automatiquement)">
+              <option value="auto" selected>Auto</option>
+              <option value="korean">KR</option>
+              <option value="ch">CN/EN</option>
+            </select>
+            <label class="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold cursor-pointer select-none" title="Smart Stitch & Safe-Cut (anti-bulles coupées)">
+              <input id="chkAutoStitch" type="checkbox" checked class="w-3.5 h-3.5 accent-indigo-500" />
+              <span>Stitch</span>
+            </label>
+            <button id="btnRunPipeline" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-indigo-600 to-fuchsia-600 hover:from-indigo-500 hover:to-fuchsia-500 text-white cursor-pointer" title="Exécuter Stitch → OCR → Traduction → Typeset (avec progression en direct)">
+              <i data-lucide="play" class="w-3.5 h-3.5"></i>
+              <span>Auto All</span>
+            </button>
+            <button id="btnRunOcr" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-violet-600 hover:bg-violet-500 text-white cursor-pointer">
+              <i data-lucide="scan-text" class="w-3.5 h-3.5"></i>
+              <span data-i18n="btnRunOcr">Lancer OCR</span>
+            </button>
+            <button id="btnTranslateChapter" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white cursor-pointer">
+              <i data-lucide="languages" class="w-3.5 h-3.5"></i>
+              <span data-i18n="btnTranslate">Traduire (AR)</span>
+            </button>
+            <button id="btnTypesetChapter" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-fuchsia-600 hover:bg-fuchsia-500 text-white cursor-pointer">
+              <i data-lucide="type" class="w-3.5 h-3.5"></i>
+              <span>Typeset (AR)</span>
+            </button>
+            <button id="btnToolbarCollectDataset" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer" title="Ajouter tout le chapitre au Dataset OCR (lance l'OCR automatiquement si besoin)">
+              <i data-lucide="database" class="w-3.5 h-3.5"></i>
+              <span>+ Dataset Chapitre</span>
+            </button>
+            <button id="btnToggleTranslated" type="button" class="hidden px-2.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer" title="Basculer Original / Traduit (maintenir pour voir l'original)">
+              Voir AR
+            </button>
+            <button id="btnToggleDebug" type="button" class="hidden px-2.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer" title="Afficher les boîtes OCR">
+              Boxes
+            </button>
+          </div>
+          <button id="btnOpenSlicer" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-violet-500/15 text-violet-400 border border-violet-500/25 cursor-pointer"><i data-lucide="scissors" class="w-3.5 h-3.5"></i><span data-i18n="btnOcrSlice">OCR Slice</span></button>
+          <button id="btnExportJson" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer">JSON</button>
+          <button id="btnDownloadZip" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 cursor-pointer"><i data-lucide="archive" class="w-3.5 h-3.5"></i><span id="zipBtnLabel" data-i18n="btnZip">ZIP</span></button>
+          <button id="btnDownloadCbz" type="button" class="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/25 hover:bg-emerald-500/25 cursor-pointer" title="Télécharger au format CBZ">CBZ</button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-xs">
+        <div class="flex flex-wrap items-center gap-3">
+          <button id="btnSelectAll" type="button" class="font-semibold text-indigo-400 hover:underline cursor-pointer" data-i18n="selectAll">Tout sélectionner</button>
+          <button id="btnDeselectAll" type="button" class="font-semibold text-slate-400 hover:text-slate-200 cursor-pointer" data-i18n="deselectAll">Tout désélectionner</button>
+          <button id="btnRemoveUnselected" type="button" class="font-semibold text-rose-400 cursor-pointer" data-i18n="removeSelected">Supprimer sélection</button>
+          <button id="btnReverseOrder" type="button" class="font-semibold text-slate-300 cursor-pointer" data-i18n="reverseOrder">Inverser</button>
+        </div>
+        <div class="flex items-center gap-4">
+          <div class="flex items-center gap-2">
+            <span class="text-slate-400" data-i18n="minWidth">Largeur min :</span>
+            <input id="sliderMinWidth" type="range" min="0" max="700" step="50" value="200" class="w-24 accent-indigo-600" />
+            <span id="labelMinWidth" class="font-mono font-bold text-indigo-400 w-11">200px</span>
+          </div>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer">
+            <input id="chkShowFiltered" type="checkbox" class="w-3.5 h-3.5 accent-amber-500" />
+            <span class="text-slate-400" data-i18n="showFiltered">Afficher pubs/icônes</span>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- EMPTY STATE -->
+    <section id="emptyState" class="rounded-3xl bg-white/70 dark:bg-slate-900/50 border border-dashed border-slate-300 dark:border-slate-800 p-10 text-center space-y-3">
+      <div class="w-14 h-14 mx-auto rounded-2xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center"><i data-lucide="images" class="w-7 h-7"></i></div>
+      <h2 class="text-lg font-extrabold" data-i18n="emptyTitle">Prêt à extraire ou traiter un chapitre</h2>
+      <p class="text-xs sm:text-sm text-slate-500 max-w-xl mx-auto" data-i18n="emptyDesc">Extrayez un lien, ouvrez une capture envoyée par WebtoonSnap, collez un source HTML, ou importez des images locales.</p>
+    </section>
+
+    <!-- VIEWS -->
+    <section id="view-grid" class="hidden grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4"></section>
+
+    <section id="view-webtoon" class="hidden flex flex-col items-center pb-24">
+      <div id="webtoonContainer" class="w-full max-w-3xl flex flex-col items-center rounded-2xl overflow-hidden bg-black"></div>
+      <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[94%] max-w-xl px-4 py-2.5 rounded-2xl glass-card bg-slate-900/90 text-white border border-slate-700 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <button id="btnAutoScroll" type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 cursor-pointer"><span id="autoScrollLabel">Auto-Scroll</span></button>
+          <select id="selectScrollSpeed" class="px-2 py-1.5 rounded-xl text-xs bg-slate-800 border border-slate-700"><option value="1">1x</option><option value="2" selected>2x</option><option value="4">4x</option><option value="7">7x</option></select>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+          <input id="sliderWebtoonWidth" type="range" min="40" max="100" step="5" value="80" class="w-24 accent-indigo-500" />
+          <span id="labelWebtoonWidth" class="font-mono text-indigo-300 w-9">80%</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="btnToggleGap" type="button" class="p-2 rounded-xl bg-slate-800 cursor-pointer"><i data-lucide="rows-3" class="w-4 h-4"></i></button>
+          <button id="btnScrollTop" type="button" class="p-2 rounded-xl bg-slate-800 cursor-pointer"><i data-lucide="arrow-up" class="w-4 h-4"></i></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-reader" class="hidden flex flex-col items-center space-y-4">
+      <div class="w-full max-w-4xl flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+        <div class="flex items-center gap-2">
+          <button id="btnReaderPrev" type="button" class="px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 cursor-pointer" data-i18n="prev">Préc.</button>
+          <span id="readerPageIndicator" class="px-3 py-1.5 rounded-xl text-xs font-mono font-bold bg-indigo-500/15 text-indigo-400">1 / 1</span>
+          <button id="btnReaderNext" type="button" class="px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 cursor-pointer" data-i18n="next">Suiv.</button>
+        </div>
+        <input id="sliderReaderPage" type="range" min="1" max="1" value="1" class="flex-1 max-w-xs accent-indigo-600" />
+        <div class="flex items-center gap-1.5">
+          <button id="btnZoomOut" type="button" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 cursor-pointer"><i data-lucide="zoom-out" class="w-4 h-4"></i></button>
+          <span id="readerZoomLabel" class="text-xs font-mono w-11 text-center">100%</span>
+          <button id="btnZoomIn" type="button" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 cursor-pointer"><i data-lucide="zoom-in" class="w-4 h-4"></i></button>
+        </div>
+      </div>
+      <div id="readerStage" class="w-full max-w-5xl min-h-[60vh] rounded-3xl bg-slate-900 border border-slate-800 p-3 flex items-center justify-center overflow-auto">
+        <img id="readerImg" src="" alt="Page" referrerpolicy="no-referrer" class="max-h-[82vh] w-auto rounded-xl origin-top" />
+      </div>
+    </section>
+
+    <section id="view-bubbles" class="hidden space-y-4"></section>
+  </main>
+
+  <!-- MODALS -->
+  <div id="modalLightbox" class="hidden fixed inset-0 z-50 bg-black/90 flex flex-col">
+    <div class="flex items-center justify-between px-4 py-3 border-b border-white/10 text-white text-xs">
+      <div class="flex items-center gap-3 min-w-0">
+        <span id="lightboxBadge" class="px-2 py-1 rounded-lg bg-indigo-600 font-bold">#01</span>
+        <span id="lightboxDims" class="font-mono text-slate-300"></span>
+        <span id="lightboxUrl" class="hidden md:inline font-mono text-slate-400 truncate max-w-md"></span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btnLightboxCopy" type="button" class="px-3 py-1.5 rounded-xl bg-white/10 cursor-pointer">Copier</button>
+        <button id="btnLightboxDownload" type="button" class="px-3 py-1.5 rounded-xl bg-emerald-600 cursor-pointer">Télécharger</button>
+        <button id="btnCloseLightbox" type="button" class="p-2 rounded-xl bg-white/10 cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+    </div>
+    <div class="flex-1 overflow-auto flex items-center justify-center p-4 relative">
+      <button id="btnLightboxPrev" type="button" class="fixed left-3 top-1/2 -translate-y-1/2 p-3 rounded-2xl bg-black/60 text-white cursor-pointer"><i data-lucide="chevron-left" class="w-6 h-6"></i></button>
+      <img id="lightboxImg" src="" alt="Aperçu" referrerpolicy="no-referrer" class="max-w-full max-h-[85vh] rounded-xl object-contain" />
+      <button id="btnLightboxNext" type="button" class="fixed right-3 top-1/2 -translate-y-1/2 p-3 rounded-2xl bg-black/60 text-white cursor-pointer"><i data-lucide="chevron-right" class="w-6 h-6"></i></button>
+    </div>
+  </div>
+
+  <div id="modalSlicer" class="hidden fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+    <div class="w-full max-w-lg rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+      <div class="flex items-center justify-between"><h3 class="font-extrabold">OCR Stitch &amp; Slice</h3><button data-close-modal="modalSlicer" type="button" class="cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button></div>
+      <div class="grid grid-cols-3 gap-3 text-xs">
+        <label class="space-y-1"><span>Largeur</span><input id="sliceTargetWidth" type="number" value="800" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-700" /></label>
+        <label class="space-y-1"><span>Hauteur</span><input id="sliceHeight" type="number" value="1800" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-700" /></label>
+        <label class="space-y-1"><span>Overlap</span><input id="sliceOverlap" type="number" value="200" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-700" /></label>
+      </div>
+      <div id="slicerStatus" class="hidden p-3 rounded-xl bg-violet-500/10 text-violet-400 text-xs font-semibold"><span id="slicerStatusText">...</span></div>
+      <div class="flex justify-end gap-2">
+        <button id="btnSliceToWorkspace" type="button" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 text-white cursor-pointer">Aperçu</button>
+        <button id="btnSliceToZip" type="button" class="px-4 py-2 rounded-xl text-xs font-bold bg-violet-600 text-white cursor-pointer">Télécharger ZIP</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modalExport" class="hidden fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+    <div class="w-full max-w-2xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-3">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2"><button id="btnFormatJson" type="button" class="px-3 py-1 rounded-lg text-xs font-bold bg-indigo-600 text-white cursor-pointer">JSON</button><button id="btnFormatTxt" type="button" class="px-3 py-1 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 cursor-pointer">TXT</button></div>
+        <button data-close-modal="modalExport" type="button" class="cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <textarea id="exportTextarea" rows="12" readonly class="w-full p-3 rounded-xl font-mono text-xs bg-slate-950 border border-slate-800"></textarea>
+      <div class="flex justify-end gap-2"><button id="btnCopyExport" type="button" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 text-white cursor-pointer">Copier</button><button id="btnDownloadExport" type="button" class="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white cursor-pointer">Télécharger</button></div>
+    </div>
+  </div>
+
+  <div id="modalOvernight" class="hidden fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+    <div class="w-full max-w-xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-extrabold flex items-center gap-2"><i data-lucide="moon" class="w-4 h-4 text-amber-400"></i> File de Nuit — Multi-Séries Auto-Dataset</h3>
+        <button data-close-modal="modalOvernight" type="button" class="cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <p class="text-xs text-slate-400">Collez les liens des séries (1 par ligne). ScanFlow va découvrir les chapitres, télécharger, lancer l'OCR (3x parallèle) et ajouter au Dataset.</p>
+      <textarea id="overnightUrls" rows="6" placeholder="https://www.webtoons.com/zh-hant/romance/.../list?title_no=...&#10;https://www.webtoons.com/ko/action/.../list?title_no=..." class="w-full p-3 rounded-xl font-mono text-xs bg-slate-950 border border-slate-800"></textarea>
+      <div class="grid grid-cols-3 gap-3 text-xs">
+        <label class="space-y-1"><span>Chapitres / série (0=tous)</span><input id="overnightChaptersPerSeries" type="number" value="10" min="0" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700" /></label>
+        <label class="space-y-1"><span>Langue OCR</span>
+          <select id="overnightLang" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700">
+            <option value="auto" selected>Auto (KR/CN/EN)</option>
+            <option value="ch">CN / EN</option>
+            <option value="korean">KR</option>
+          </select>
+        </label>
+        <label class="flex items-center gap-2 pt-5 cursor-pointer"><input id="overnightCollectDataset" type="checkbox" checked class="w-4 h-4 accent-emerald-500" /><span>+ Dataset Auto</span></label>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button data-close-modal="modalOvernight" type="button" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 text-white cursor-pointer">Annuler</button>
+        <button id="btnStartOvernight" type="button" class="px-4 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer">Lancer la file de nuit</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modalGlossary" class="hidden fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+    <div class="w-full max-w-2xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-extrabold">Glossaires par série (JSON)</h3>
+        <button data-close-modal="modalGlossary" type="button" class="cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <select id="selectGlossarySeries" class="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-semibold"></select>
+        <input id="inputNewSeries" type="text" placeholder="Nouvelle série (ex: solo_leveling)" class="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-300 dark:border-slate-700" />
+        <button id="btnCreateSeries" type="button" class="px-3 py-2 rounded-xl font-bold bg-indigo-600 text-white cursor-pointer">Créer</button>
+      </div>
+      <p class="text-[11px] text-slate-400">Supporte <code>"한도현": "هان دو هيون"</code> ou avec genre : <code>"윤서연": {"ar": "يون سو يون", "gender": "female"}</code></p>
+      <textarea id="glossaryTextarea" rows="12" class="w-full p-3 rounded-xl font-mono text-xs bg-slate-950 text-slate-100 border border-slate-800"></textarea>
+      <div class="flex justify-end gap-2">
+        <button id="btnSaveGlossary" type="button" class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer">Enregistrer Glossaire</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modalHistory" class="hidden fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+    <div class="w-full max-w-xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+      <div class="flex items-center justify-between"><h3 class="font-extrabold">Historique</h3><div class="flex items-center gap-2"><button id="btnClearHistory" type="button" class="text-xs text-rose-400 cursor-pointer">Vider</button><button data-close-modal="modalHistory" type="button" class="cursor-pointer"><i data-lucide="x" class="w-4 h-4"></i></button></div></div>
+      <div id="historyList" class="space-y-2 max-h-80 overflow-y-auto"></div>
+    </div>
+  </div>
+
+  <div id="modalConfirm" class="hidden fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+    <div class="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+      <h3 id="confirmTitle" class="font-extrabold">Confirmer</h3>
+      <p id="confirmMessage" class="text-xs text-slate-400"></p>
+      <div class="flex justify-end gap-2"><button id="btnConfirmCancel" type="button" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 text-white cursor-pointer">Annuler</button><button id="btnConfirmOk" type="button" class="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 text-white cursor-pointer">Confirmer</button></div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none max-w-sm"></div>
+
+  <script type="module" src="/static/js/app.js?v=20261215c"></script>
+</body>
+</html>

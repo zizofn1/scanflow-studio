@@ -1,0 +1,288 @@
+"""OCR Dataset & Auto Multi-Manhwa Collector Router."""
+
+import asyncio
+import base64
+import json
+import os
+import shutil
+import time
+import uuid
+import zipfile
+from pathlib import Path
+from urllib.parse import urlparse
+
+import httpx
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse, Response
+
+import dataset_manager as dm
+from core.config import AUTO_DATASET_DIR, CAPTURES_DIR, DEFAULT_UA, VALID_IMG_EXTS
+from core.http_images import infer_referer
+from core.models import (
+    AutoCollectChapterRequest,
+    DatasetCollectRequest,
+    DatasetSampleUpdateRequest,
+    OCRRequest,
+)
+from core.pipeline_runtime import get_ocr_engine, ocr_lock, run_ocr_sync
+from core.storage import atomic_write_json, resolve_capture_dir, safe_segment
+
+router = APIRouter()
+
+
+def _auto_collect_ocr_and_compress(
+    work_dir: Path,
+    zip_out: Path,
+    req: AutoCollectChapterRequest,
+    series_slug: str,
+    ch_tag: str,
+) -> dict:
+    import cv2
+    import smart_stitcher as ss
+
+    ocr_lang = "korean" if req.lang in ("korean", "kr") else "ch"
+    eng = get_ocr_engine(ocr_lang, 2500, 200, 0.65)
+
+    ocr_input_dir = work_dir
+    if req.auto_stitch:
+        prep_dir = work_dir / "prepared"
+        det_fn = ss.make_rapidocr_text_det_fn(eng)
+        manifest = ss.stitch_and_slice_chapter(str(work_dir), str(prep_dir), text_det_fn=det_fn)
+        if manifest.get("prepared_count", 0) > 0:
+            ocr_input_dir = prep_dir
+
+    files = sorted(p for p in ocr_input_dir.iterdir() if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS)
+    pages = [eng.process_image(str(f), debug_out_path=None) for f in files]
+
+    total_bubbles = sum(p.get("num_bubbles", 0) for p in pages)
+    meta = {
+        "title": req.title,
+        "url": req.url,
+        "series": req.series or series_slug,
+        "chapter": req.chapter,
+        "lang": ocr_lang,
+        "total_pages": len(pages),
+        "total_bubbles": total_bubbles,
+        "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+    zip_out.parent.mkdir(parents=True, exist_ok=True)
+    tmp_zip = zip_out.with_suffix(".zip.tmp")
+    with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for idx, (f, p_data) in enumerate(zip(files, pages), 1):
+            webp_name = f"images/{idx:03d}.webp"
+            p_data["image"] = webp_name
+            img = ss.load_image_safe(str(f))
+            ok, buf = cv2.imencode(".webp", img, [cv2.IMWRITE_WEBP_QUALITY, max(40, min(95, req.webp_quality))])
+            if ok:
+                zf.writestr(webp_name, buf.tobytes())
+        zf.writestr("ocr_bubbles.json", json.dumps(pages, ensure_ascii=False, indent=2))
+        zf.writestr("chapter_info.json", json.dumps(meta, ensure_ascii=False, indent=2))
+
+    for _attempt in range(6):
+        try:
+            os.replace(tmp_zip, zip_out)
+            break
+        except PermissionError:
+            if _attempt == 5:
+                raise
+            time.sleep(0.5)
+    shutil.rmtree(work_dir, ignore_errors=True)
+    return {
+        "ok": True,
+        "series": series_slug,
+        "filename": zip_out.name,
+        "total_pages": len(pages),
+        "total_bubbles": total_bubbles,
+        "zip_bytes": zip_out.stat().st_size,
+        "download_url": f"/api/auto-collector/download/{series_slug}/{zip_out.name}",
+    }
+
+
+@router.post("/api/auto-collector/process-chapter")
+async def auto_collect_process_chapter(req: AutoCollectChapterRequest):
+    if not req.images:
+        raise HTTPException(status_code=400, detail="No images provided")
+
+    series_slug = safe_segment((req.series or req.title or "manga").lower().replace(" ", "_"), "manga")
+    ch_clean = req.chapter.strip()
+    ch_tag = f"ch{int(ch_clean):02d}" if ch_clean.isdigit() else safe_segment(ch_clean, "ch01")
+
+    work_dir = AUTO_DATASET_DIR / series_slug / f"_work_{ch_tag}_{uuid.uuid4().hex[:6]}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    zip_out = AUTO_DATASET_DIR / series_slug / f"{ch_tag}.zip"
+
+    eff_referer = infer_referer(req.images[0].url, req.url) if req.images[0].url else ""
+    headers = {
+        "User-Agent": DEFAULT_UA,
+        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+    }
+    if eff_referer:
+        headers["Referer"] = eff_referer
+        p = urlparse(eff_referer)
+        headers["Origin"] = f"{p.scheme}://{p.netloc}"
+
+    saved_count = 0
+    try:
+        async with httpx.AsyncClient(follow_redirects=True, timeout=25.0) as client:
+            for idx, item in enumerate(req.images, 1):
+                img_bytes = None
+                ext = ".png"
+                if item.data_url and "," in item.data_url:
+                    hdr, b64 = item.data_url.split(",", 1)
+                    if "jpeg" in hdr or "jpg" in hdr:
+                        ext = ".jpg"
+                    elif "webp" in hdr:
+                        ext = ".webp"
+                    img_bytes = base64.b64decode(b64)
+                elif item.url:
+                    try:
+                        r = await client.get(item.url, headers=headers)
+                        if r.status_code == 200 and len(r.content) > 200:
+                            img_bytes = r.content
+                            ct = (r.headers.get("content-type") or "").lower()
+                            if "webp" in ct or item.url.lower().endswith(".webp"):
+                                ext = ".webp"
+                            elif "jpeg" in ct or "jpg" in ct:
+                                ext = ".jpg"
+                    except Exception:
+                        continue
+                if img_bytes:
+                    (work_dir / f"{idx:03d}{ext}").write_bytes(img_bytes)
+                    saved_count += 1
+
+        if saved_count == 0:
+            shutil.rmtree(work_dir, ignore_errors=True)
+            raise HTTPException(status_code=502, detail="Failed to download any images for chapter")
+
+        async with ocr_lock:
+            return await asyncio.to_thread(
+                _auto_collect_ocr_and_compress, work_dir, zip_out, req, series_slug, ch_tag
+            )
+    except HTTPException:
+        raise
+    except Exception as e:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        raise HTTPException(status_code=500, detail=f"Auto-collector error: {e}")
+
+
+@router.get("/api/auto-collector/list")
+async def auto_collect_list():
+    AUTO_DATASET_DIR.mkdir(parents=True, exist_ok=True)
+    items = []
+    total_bytes = 0
+    for s_dir in sorted(AUTO_DATASET_DIR.iterdir()):
+        if not s_dir.is_dir():
+            continue
+        for zf_path in sorted(s_dir.glob("*.zip")):
+            sz = zf_path.stat().st_size
+            total_bytes += sz
+            meta = {}
+            try:
+                with zipfile.ZipFile(zf_path, "r") as zf:
+                    if "chapter_info.json" in zf.namelist():
+                        meta = json.loads(zf.read("chapter_info.json").decode("utf-8"))
+            except Exception:
+                pass
+            items.append({
+                "series": s_dir.name,
+                "filename": zf_path.name,
+                "title": meta.get("title", zf_path.stem),
+                "chapter": meta.get("chapter", zf_path.stem),
+                "lang": meta.get("lang", "?"),
+                "total_pages": meta.get("total_pages", 0),
+                "total_bubbles": meta.get("total_bubbles", 0),
+                "size_mb": round(sz / (1024 * 1024), 2),
+                "download_url": f"/api/auto-collector/download/{s_dir.name}/{zf_path.name}",
+            })
+    return {"ok": True, "total_archives": len(items), "total_mb": round(total_bytes / (1024 * 1024), 2), "items": items}
+
+
+@router.get("/api/auto-collector/download/{series}/{filename}")
+async def auto_collect_download(series: str, filename: str):
+    target = (AUTO_DATASET_DIR / safe_segment(series, "") / safe_segment(filename, "")).resolve()
+    if AUTO_DATASET_DIR.resolve() not in target.parents or not target.is_file():
+        raise HTTPException(status_code=404, detail="Archive not found")
+    return FileResponse(str(target), media_type="application/zip", filename=f"{series}_{filename}")
+
+
+@router.delete("/api/auto-collector/{series}/{filename}")
+async def auto_collect_delete(series: str, filename: str):
+    target = (AUTO_DATASET_DIR / safe_segment(series, "") / safe_segment(filename, "")).resolve()
+    if AUTO_DATASET_DIR.resolve() not in target.parents or not target.is_file():
+        raise HTTPException(status_code=404, detail="Archive not found")
+    target.unlink()
+    return {"ok": True}
+
+
+@router.get("/api/dataset/stats")
+async def dataset_stats(limit: int = 120, script: str = "all", series: str = "all", chapter_folder: str = "all"):
+    return await asyncio.to_thread(dm.get_dataset_summary, limit, script, series, chapter_folder)
+
+
+@router.post("/api/dataset/collect")
+async def dataset_collect(req: DatasetCollectRequest):
+    target_dir = resolve_capture_dir(req.folder)
+    tr_path = target_dir / "translated_bubbles.json"
+    ocr_path = target_dir / "ocr_bubbles.json"
+
+    if req.pages is not None:
+        save_target = tr_path if tr_path.exists() else ocr_path
+        atomic_write_json(save_target, req.pages)
+        pages = req.pages
+    elif tr_path.exists():
+        pages = json.loads(tr_path.read_text(encoding="utf-8"))
+    elif ocr_path.exists():
+        pages = json.loads(ocr_path.read_text(encoding="utf-8"))
+    elif req.auto_ocr:
+        async with ocr_lock:
+            ocr_res = await asyncio.to_thread(
+                run_ocr_sync,
+                target_dir,
+                OCRRequest(folder=req.folder, lang=req.lang, auto_stitch=req.auto_stitch),
+            )
+            pages = ocr_res["pages"]
+    else:
+        raise HTTPException(status_code=400, detail="Run OCR first on this chapter before collecting dataset samples.")
+
+    return await asyncio.to_thread(
+        dm.collect_from_chapter, target_dir, pages, req.page_idx, req.bubble_idx
+    )
+
+
+@router.post("/api/dataset/collect-all")
+async def dataset_collect_all():
+    return await asyncio.to_thread(dm.collect_all_chapters, CAPTURES_DIR)
+
+
+@router.delete("/api/dataset/chapters/{folder}")
+async def dataset_delete_chapter(folder: str):
+    return await asyncio.to_thread(dm.delete_chapter_from_dataset, safe_segment(folder, ""))
+
+
+@router.put("/api/dataset/samples/{sample_id}")
+async def dataset_update_sample(sample_id: str, req: DatasetSampleUpdateRequest):
+    try:
+        return await asyncio.to_thread(dm.update_sample, sample_id, req.text, req.translation)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.delete("/api/dataset/samples/{sample_id}")
+async def dataset_delete_sample(sample_id: str):
+    try:
+        return await asyncio.to_thread(dm.delete_sample, sample_id)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/api/dataset/export")
+async def dataset_export_zip(script: str = "all"):
+    zip_bytes = await asyncio.to_thread(dm.build_dataset_zip_bytes, script)
+    sc_tag = dm.normalize_script_filter(script)
+    fname = f"scanflow_ocr_dataset_{sc_tag}_{time.strftime('%Y%m%d_%H%M')}.zip"
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )

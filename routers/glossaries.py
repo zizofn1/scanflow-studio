@@ -1,0 +1,163 @@
+"""Series & general glossary management + LLM auto-glossary extraction."""
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+import httpx
+from fastapi import APIRouter, HTTPException
+
+import vault
+from core.config import GLOSSARIES_DIR, LLAMA_SERVER_URL, PRIVATE_GLOSSARIES_DIR
+from core.storage import atomic_write_json, read_capture_json, resolve_capture_dir, safe_segment
+
+router = APIRouter()
+
+
+def is_private_site(url: str = "", title: str = "") -> bool:
+    hint = f"{url} {title}".lower()
+    return bool(re.search(r"hentai20\.io|manhwa18|hentai|18\+|nsfw|adult", hint))
+
+
+def resolve_series_glossary(series: Optional[str], glossary_path: Optional[str] = None) -> Dict[str, Any]:
+    if glossary_path and os.path.exists(glossary_path):
+        return vault.read_json_locked(Path(glossary_path), {}) or {}
+    merged: Dict[str, Any] = {}
+    if Path("glossary.json").exists():
+        merged.update(vault.read_json_locked(Path("glossary.json"), {}) or {})
+    if series:
+        safe_s = safe_segment(series.removeprefix("private:"), "")
+        for p in (PRIVATE_GLOSSARIES_DIR / f"{safe_s}.json", GLOSSARIES_DIR / f"{safe_s}.json"):
+            if p.exists():
+                merged.update(vault.read_json_locked(p, {}) or {})
+                break
+    return merged
+
+
+def _glossary_file_for(series: str, force_private: bool = False) -> tuple[Path, bool]:
+    if series == "default":
+        return Path("glossary.json"), False
+    if force_private or series.startswith("private:"):
+        clean = safe_segment(series.removeprefix("private:"), "default")
+        PRIVATE_GLOSSARIES_DIR.mkdir(parents=True, exist_ok=True)
+        return PRIVATE_GLOSSARIES_DIR / f"{clean}.json", True
+    clean = safe_segment(series, "default")
+    priv_p = PRIVATE_GLOSSARIES_DIR / f"{clean}.json"
+    if priv_p.exists():
+        return priv_p, True
+    GLOSSARIES_DIR.mkdir(parents=True, exist_ok=True)
+    return GLOSSARIES_DIR / f"{clean}.json", False
+
+
+@router.get("/api/glossaries")
+async def list_glossaries():
+    GLOSSARIES_DIR.mkdir(parents=True, exist_ok=True)
+    PRIVATE_GLOSSARIES_DIR.mkdir(parents=True, exist_ok=True)
+    pub = sorted(p.stem for p in GLOSSARIES_DIR.glob("*.json"))
+    priv = sorted(f"private:{p.stem}" for p in PRIVATE_GLOSSARIES_DIR.glob("*.json"))
+    return {
+        "series": pub + priv,
+        "public_series": pub,
+        "private_series": priv,
+        "has_default": Path("glossary.json").exists(),
+    }
+
+
+@router.get("/api/glossaries/{series}")
+async def get_glossary(series: str):
+    p, is_priv = _glossary_file_for(series)
+    if not p.exists():
+        return {"series": series, "entries": {}, "private": is_priv}
+    return {"series": series, "entries": vault.read_json_locked(p, {}) or {}, "private": is_priv}
+
+
+@router.put("/api/glossaries/{series}")
+async def save_glossary(series: str, payload: dict):
+    entries = payload.get("entries", payload)
+    if not isinstance(entries, dict):
+        raise HTTPException(status_code=400, detail="Glossary must be a JSON object")
+    p, is_priv = _glossary_file_for(series, force_private=bool(payload.get("private")))
+    if is_priv:
+        vault.write_json_locked(p, entries)
+    else:
+        atomic_write_json(p, entries)
+    return {"ok": True, "series": series, "count": len(entries), "private": is_priv}
+
+
+@router.post("/api/glossaries/{series}/auto")
+async def auto_generate_glossary(series: str, payload: dict):
+    """Use llama-server to automatically extract character names, terms, and gender hints from a chapter."""
+    folder = (payload.get("folder") or "").strip()
+    if not folder:
+        raise HTTPException(status_code=400, detail="Missing 'folder' in request body")
+    target_dir = resolve_capture_dir(folder)
+    meta = read_capture_json(target_dir / "chapter_info.json", {}) or {}
+    is_priv_site = is_private_site(meta.get("url", ""), meta.get("title", "") + " " + folder)
+    pages = read_capture_json(target_dir / "translated_bubbles.json") or read_capture_json(target_dir / "ocr_bubbles.json")
+    if not pages:
+        raise HTTPException(status_code=400, detail="Run OCR on this chapter first before generating a glossary.")
+
+    lines = []
+    for p in pages:
+        for b in p.get("bubbles", []):
+            src = (b.get("text") or "").strip()
+            if len(src) >= 2:
+                lines.append(src)
+    if not lines:
+        return {"ok": True, "series": series, "added": 0, "entries": {}, "private": is_priv_site}
+
+    sample_block = "\n".join(lines[:90])
+    prompt = (
+        "Extract proper nouns, character names, titles, martial arts/skill names, and key recurring terms "
+        "from the following webtoon dialogue lines, and provide their Arabic translation and gender (male/female/neutral).\n"
+        "Return ONLY a valid JSON object mapping each source term to {\"ar\": \"...\", \"gender\": \"male|female|neutral\"}.\n\n"
+        f"Dialogue:\n{sample_block}\n\nJSON:"
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            r = await client.post(
+                f"{LLAMA_SERVER_URL}/v1/chat/completions",
+                json={
+                    "messages": [{"role": "user", "content": prompt}],
+                    "temperature": 0.2,
+                    "max_tokens": 700,
+                },
+            )
+            r.raise_for_status()
+            raw_content = r.json()["choices"][0]["message"]["content"]
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"llama-server unavailable: {e}")
+
+    m_json = re.search(r"\{.*\}", raw_content, re.S)
+    extracted = {}
+    if m_json:
+        try:
+            parsed = json.loads(m_json.group(0))
+            if isinstance(parsed, dict):
+                extracted = parsed
+        except Exception:
+            extracted = {}
+
+    p, is_priv = _glossary_file_for(series, force_private=is_priv_site)
+    existing = vault.read_json_locked(p, {}) or {}
+    general_keys = set((vault.read_json_locked(Path("glossary.json"), {}) or {}).keys())
+    added = 0
+    for k, v in extracted.items():
+        k_clean = str(k).strip()
+        if not k_clean or k_clean in existing or k_clean in general_keys:
+            continue
+        if isinstance(v, dict) and v.get("ar"):
+            existing[k_clean] = {"ar": str(v["ar"]).strip(), "gender": str(v.get("gender", "neutral")).lower()}
+            added += 1
+        elif isinstance(v, str) and v.strip():
+            existing[k_clean] = v.strip()
+            added += 1
+    if is_priv:
+        vault.write_json_locked(p, existing)
+    else:
+        atomic_write_json(p, existing)
+    out_series = f"private:{p.stem}" if is_priv else p.stem
+    return {"ok": True, "series": out_series, "added": added, "count": len(existing), "entries": existing, "private": is_priv}

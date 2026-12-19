@@ -1,0 +1,229 @@
+{
+  "timestamp": "2026-12-13 08:34:37",
+  "server_info": {
+    "model": "mradermacher/HY-MT1.5-7B-GGUF:Q4_K_M",
+    "n_ctx_total": 2048,
+    "total_slots": 2,
+    "slot_ctx": 1024
+  },
+  "config": {
+    "server": "http://127.0.0.1:8080",
+    "workers": 2,
+    "max_segments": 40,
+    "no_context": false,
+    "ctx_window": 2,
+    "max_ctx_chars": 120,
+    "out_dir": "bench_out_v2",
+    "glossary": null,
+    "tm_cache": null
+  },
+  "reports": [
+    {
+      "file": "cn.txt",
+      "lang": "cn",
+      "segments_available": 15,
+      "segments_tested": 15,
+      "bypassed_non_translatable": 0,
+      "duplicate_src_potential_cache": 0,
+      "timing": {
+        "wall_time_sec": 489.295,
+        "sec_per_segment": 32.62,
+        "latency_avg_ms": 63519.5,
+        "latency_p50_ms": 68842.9,
+        "latency_p95_ms": 99602.2,
+        "prompt_tok_per_sec_avg": 70.4,
+        "gen_tok_per_sec_avg": 5.1,
+        "effective_parallel_gen_tps": 9.32
+      },
+      "context": {
+        "total_prompt_tokens": 2502,
+        "total_completion_tokens": 4560,
+        "total_kv_cached_tokens": 16,
+        "prompt_tokens_min": 39,
+        "prompt_tokens_avg": 166.8,
+        "prompt_tokens_max": 275,
+        "slot_ctx_limit": 1024,
+        "slot_ctx_peak_pct": 26.9,
+        "drift_first10_vs_last10": "181.7 -> 172.8 tok"
+      },
+      "quality_audit": {
+        "avg_arabic_ratio": 1.0,
+        "low_arabic_count": 0,
+        "empty_outputs": 0,
+        "leak_guard_retries": 1,
+        "bleed_postpass_retries": 0,
+        "needs_review_count": 0,
+        "tm_cache_hits": 0,
+        "adjacent_duplicate_outputs": 0,
+        "http_errors": 0,
+        "flagged_samples": []
+      },
+      "system": {
+        "ram_before_mb": 14669.9,
+        "ram_peak_mb": 14854.8
+      },
+      "output_txt": "bench_out_v2\\cn_ar.txt",
+      "samples": [
+        {
+          "id": 0,
+          "src": "此開卷第一回也．作者自云：因曾歷過一番夢幻之后，故將真事隱去， 而借\"通靈\"之說，撰此《石頭記》一書也．故曰\"甄士隱\"云云．但書中所記 何事何人？自又云：“今風塵碌碌，一事無成，忽念及當日所有之女子，一 一細考較去，覺其行止見識，皆出于我之上．何我堂堂須眉，誠不若彼裙釵 哉？實愧則有余，悔又無益之大無可如何之日也！",
+          "ar": "هذا هو الفصل الأول من الكتاب. يقول المؤلف نفسه: بما أنني مررت بتجارب خيالية في الماضي، فقد قررت إخفاء الحقائق الحقيقية، واستعنت بفكرة \"التواصل مع الأرواح\" لكتابة هذا الكتاب المسمى \"سجل الحجارة\". ولهذا السبب تم استخدام اسم \"زين شي يين\" في عنوان الكتاب. لكن ما هي الأحداث والشخصيات التي يتم ذكرها في الكتاب؟ يقول المؤلف أيضًا: \"في هذا العالم المليء بالضجيج والعناء، لم أحقق شيئًا، وفجأة تذكرت جميع النساء اللواتي كن معي في ذلك الوقت، وعندما فكرت في سلوكهن وخبراتهن، أدركت أنهن كانن أفضل مني في كل شيء. كيف يمكن أن أكون أقل منهن، رغم كوني رجلاً بالغًا؟ إنني أشعر بالخجل الشديد، والندم لا يجدي نفعًا… لا يوجد حل لهذا الموقف!\"",
+          "ms": 90896.26,
+          "p_tok": 168
+        },
+        {
+          "id": 1,
+          "src": "當此，則自欲將已往所賴 天恩祖德，錦衣紈褲之時，飫甘饜肥之日，背父兄教育之恩，負師友規談之 德，以至今日一技無成，半生潦倒之罪，編述一集，以告天下人：我之罪固 不免，然閨閣中本自歷歷有人，万不可因我之不肖，自護己短，一并使其泯 滅也．雖今日之茅椽蓬牖，瓦灶繩床，其晨夕風露，階柳庭花，亦未有妨我 之襟怀筆墨者．",
+          "ar": "في هذا الوقت، أشعر بالخجل الشديد من كل ما اعتمدت عليه في الماضي من نعمة السماء وفضائل أسلافي، وأيام الرفاهية والبذخ التي عشتها، وكذلك تجاهلي لتعاليم أهلي ونصائح أصدقائي… والنتيجة هي أنني لم أحقق شيئًا في حياتي، وعشت حياة فقيرة ومزرية. لذلك، أود أن أروي قصتي ليعرف الجميع: خطأي بالفعل لا مفر منه، لكن يجب ألا نسمح لخطئي أن يؤدي إلى ضياع فضائل الآخرين… فرغم أن حياتي اليوم بسيطة وفقيرة، إلا أن كل ما فيها لا يمنعني من مواصلة عملي وإبداعي.",
+          "ms": 64713.85,
+          "p_tok": 193
+        },
+        {
+          "id": 2,
+          "src": "雖我未學，下筆無文，又何妨用假語村言，敷演出一段故事 來，亦可使閨閣昭傳，复可悅世之目，破人愁悶，不亦宜乎？\"故曰\"賈雨村 \"云云．",
+          "ar": "وعلى الرغم من أنني لم أتعلم الأدب، ولا أكتب بلغة راقية، فما المانع من استخدام لغة بسيطة أو لهجة عامية لسرد قصة ما؟ إذ يمكن بهذه الطريقة نشر هذه القصة على نطاق واسع، وإسعاد الناس، وتخفيف حزنهم وكآبتهم… أليس ذلك جيدًا؟ لذلك يُقال عنى \"جيا يوتشون\".",
+          "ms": 39107.51,
+          "p_tok": 126
+        }
+      ]
+    },
+    {
+      "file": "en.txt",
+      "lang": "en",
+      "segments_available": 34,
+      "segments_tested": 34,
+      "bypassed_non_translatable": 0,
+      "duplicate_src_potential_cache": 0,
+      "timing": {
+        "wall_time_sec": 382.481,
+        "sec_per_segment": 11.249,
+        "latency_avg_ms": 17778.7,
+        "latency_p50_ms": 16858.6,
+        "latency_p95_ms": 32930.9,
+        "prompt_tok_per_sec_avg": 51.8,
+        "gen_tok_per_sec_avg": 5.6,
+        "effective_parallel_gen_tps": 8.3
+      },
+      "context": {
+        "total_prompt_tokens": 1971,
+        "total_completion_tokens": 3173,
+        "total_kv_cached_tokens": 151,
+        "prompt_tokens_min": 28,
+        "prompt_tokens_avg": 58.0,
+        "prompt_tokens_max": 99,
+        "slot_ctx_limit": 1024,
+        "slot_ctx_peak_pct": 9.7,
+        "drift_first10_vs_last10": "60.5 -> 52.5 tok"
+      },
+      "quality_audit": {
+        "avg_arabic_ratio": 1.0,
+        "low_arabic_count": 0,
+        "empty_outputs": 0,
+        "leak_guard_retries": 3,
+        "bleed_postpass_retries": 3,
+        "needs_review_count": 0,
+        "tm_cache_hits": 0,
+        "adjacent_duplicate_outputs": 0,
+        "http_errors": 0,
+        "flagged_samples": []
+      },
+      "system": {
+        "ram_before_mb": 14654.4,
+        "ram_peak_mb": 14830.6
+      },
+      "output_txt": "bench_out_v2\\en_ar.txt",
+      "samples": [
+        {
+          "id": 0,
+          "src": "They climbed the north ridge behind Greybell Cathedral through fog that tasted of wet iron and dead hearth-coal.",
+          "ar": "تسلقوا السلسلة الجبلية الشمالية خلف كاتدرائية غريبيل، وسط الضباب الذي كان يحمل رائحة الحديد المبلل وفحم الموقد الميت.",
+          "ms": 15633.08,
+          "p_tok": 44
+        },
+        {
+          "id": 1,
+          "src": "It was barely half past four on Tuesday morning, yet the lower wards already felt hollowed out.",
+          "ar": "لم يكن الوقت قد تجاوز الساعة الرابعة والنصف صباحًا يوم الثلاثاء بعد، لكن المناطق السفلى بالفعل كانت تبدو خالية تمامًا.",
+          "ms": 17684.54,
+          "p_tok": 65
+        },
+        {
+          "id": 2,
+          "src": "Half the streetlamps along Chandler’s Steps had died after the Belltower’s underwater thud; the few still burning threw weak, greenish haloes that barely reached the opposite cobbles.",
+          "ar": "نصف أعمدة الإضاءة على طول طريق تشاندلر انطفأت بعد الصوت الهائل الذي صدر تحت الماء من برج الجرس؛ أما القليل منها التي ما زالت تعمل، فكانت تطلق أضواء خافتة ذات لون أخضر باهت، لا تصل حتى إلى الأحجار الموجودة على الجانب الآخر من الطريق.",
+          "ms": 29292.6,
+          "p_tok": 61
+        }
+      ]
+    },
+    {
+      "file": "KR.txt",
+      "lang": "kr",
+      "segments_available": 35,
+      "segments_tested": 35,
+      "bypassed_non_translatable": 3,
+      "duplicate_src_potential_cache": 0,
+      "timing": {
+        "wall_time_sec": 170.769,
+        "sec_per_segment": 4.879,
+        "latency_avg_ms": 10061.1,
+        "latency_p50_ms": 9965.7,
+        "latency_p95_ms": 16309.1,
+        "prompt_tok_per_sec_avg": 62.4,
+        "gen_tok_per_sec_avg": 5.1,
+        "effective_parallel_gen_tps": 7.99
+      },
+      "context": {
+        "total_prompt_tokens": 3318,
+        "total_completion_tokens": 1365,
+        "total_kv_cached_tokens": 90,
+        "prompt_tokens_min": 26,
+        "prompt_tokens_avg": 103.7,
+        "prompt_tokens_max": 170,
+        "slot_ctx_limit": 1024,
+        "slot_ctx_peak_pct": 16.6,
+        "drift_first10_vs_last10": "109.4 -> 101.9 tok"
+      },
+      "quality_audit": {
+        "avg_arabic_ratio": 1.0,
+        "low_arabic_count": 0,
+        "empty_outputs": 0,
+        "leak_guard_retries": 1,
+        "bleed_postpass_retries": 1,
+        "needs_review_count": 0,
+        "tm_cache_hits": 0,
+        "adjacent_duplicate_outputs": 0,
+        "http_errors": 0,
+        "flagged_samples": []
+      },
+      "system": {
+        "ram_before_mb": 14972.9,
+        "ram_peak_mb": 15030.2
+      },
+      "output_txt": "bench_out_v2\\KR_ar.txt",
+      "samples": [
+        {
+          "id": 0,
+          "src": "제1화. 붉은 게이트의 끝에서",
+          "ar": "الحلقة الأولى: في نهاية بوابة اللون الأحمر",
+          "ms": 6214.89,
+          "p_tok": 36
+        },
+        {
+          "id": 1,
+          "src": "차가운 쇠 냄새가 폐부 깊숙이 파고들었다.",
+          "ar": "رائحة الفولاذ البارد اخترقت أعماق رئتيّ.",
+          "ms": 8032.41,
+          "p_tok": 67
+        },
+        {
+          "id": 2,
+          "src": "한도현은 젖은 돌바닥 위에 무릎을 꿇은 채 거친 숨을 몰아쉬었다.",
+          "ar": "هان دو هيون جثا على ركبتيه على الأرضية الحجرية المبللة، وكان يتنفس بصعوبة شديدة.",
+          "ms": 13001.51,
+          "p_tok": 110
+        }
+      ]
+    }
+  ]
+}

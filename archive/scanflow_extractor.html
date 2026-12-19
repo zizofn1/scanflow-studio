@@ -1,0 +1,2938 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScanFlow Studio — Extracteur & Lecteur Manga / Manhwa</title>
+
+  <!-- Google Fonts: Inter & Noto Sans Arabic -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans Arabic', 'system-ui', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- JSZip for in-browser ZIP packaging -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+
+<body class="font-sans bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen flex flex-col antialiased overflow-x-hidden transition-colors duration-200">
+
+  <!-- ==================== HEADER / NAVBAR ==================== -->
+  <header class="sticky top-0 z-40 backdrop-blur-xl bg-white/85 dark:bg-slate-950/85 border-b border-slate-200 dark:border-slate-800/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <!-- Brand Identity -->
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 flex items-center justify-center shadow-lg shadow-indigo-500/25 shrink-0">
+          <i data-lucide="layers" class="w-5 h-5 text-white"></i>
+        </div>
+        <div class="truncate">
+          <h1 class="text-base sm:text-lg font-extrabold tracking-tight bg-gradient-to-r from-indigo-500 via-violet-500 to-fuchsia-500 bg-clip-text text-transparent">
+            ScanFlow Studio
+          </h1>
+          <p class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate" data-i18n="subtitle">
+            Extracteur Webtoon, Manhwa &amp; Manga + Outils OCR
+          </p>
+        </div>
+      </div>
+
+      <!-- Right Navigation Actions -->
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <!-- Python Local Bridge Button with Live Status Dot -->
+        <button id="btnOpenBridge" type="button"
+          class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20 transition cursor-pointer"
+          title="Connecter un scraper local Python (Playwright + Interception Réseau)">
+          <span id="bridgeStatusDot" class="w-2 h-2 rounded-full bg-slate-400 shrink-0" title="Bridge local hors ligne"></span>
+          <i data-lucide="terminal" class="w-4 h-4"></i>
+          <span class="hidden md:inline" data-i18n="pythonBridge">Bridge Python</span>
+        </button>
+
+        <!-- History Button -->
+        <button id="btnOpenHistory" type="button"
+          class="relative inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer">
+          <i data-lucide="history" class="w-4 h-4"></i>
+          <span class="hidden sm:inline" data-i18n="history">Historique</span>
+          <span id="historyBadge" class="hidden px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-indigo-500 text-white">0</span>
+        </button>
+
+        <!-- Language Selector -->
+        <select id="langSelect" aria-label="Langue"
+          class="px-2 sm:px-2.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer">
+          <option value="fr">FR</option>
+          <option value="en">EN</option>
+          <option value="ar">العربية</option>
+        </select>
+
+        <!-- Theme Switcher -->
+        <button id="btnToggleTheme" type="button" aria-label="Changer le thème"
+          class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer">
+          <i data-lucide="sun" class="w-4 h-4 hidden dark:block"></i>
+          <i data-lucide="moon" class="w-4 h-4 block dark:hidden"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== MAIN CONTAINER ==================== -->
+  <main class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+    <!-- ==================== EXTRACTION CONTROL CARD ==================== -->
+    <section class="rounded-3xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 shadow-xl shadow-slate-900/5 dark:shadow-black/30 overflow-hidden">
+      <!-- Mode Tabs -->
+      <div class="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 pt-4 pb-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
+        <div class="flex items-center gap-1.5 overflow-x-auto max-w-full pb-1 sm:pb-0">
+          <button type="button" data-tab="url"
+            class="tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer bg-indigo-600 text-white shadow-md shadow-indigo-500/25 shrink-0">
+            <i data-lucide="globe" class="w-4 h-4"></i>
+            <span data-i18n="tabUrl">Lien &amp; Chapitre</span>
+          </button>
+          <button type="button" data-tab="html"
+            class="tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 shrink-0">
+            <i data-lucide="code-2" class="w-4 h-4"></i>
+            <span data-i18n="tabHtml">Source HTML / Liens</span>
+          </button>
+          <button type="button" data-tab="local"
+            class="tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 shrink-0">
+            <i data-lucide="folder-up" class="w-4 h-4"></i>
+            <span data-i18n="tabLocal">Images Locales</span>
+          </button>
+        </div>
+
+        <!-- Instant Demo & Real Test Buttons -->
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btnTestRealMd" type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/25 hover:bg-sky-500/20 transition cursor-pointer"
+            title="Tester une vraie extraction via l'API MangaDex">
+            <i data-lucide="zap" class="w-3.5 h-3.5"></i>
+            <span>Test MangaDex Réel</span>
+          </button>
+          <button id="btnLoadDemo" type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-400 border border-fuchsia-500/25 hover:bg-fuchsia-500/20 transition cursor-pointer">
+            <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+            <span data-i18n="loadDemo">Tester Démo Webtoon</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- TAB 1: URL + CHAPTER INPUT -->
+      <div id="panel-url" class="tab-panel p-4 sm:p-6 space-y-4">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+          <!-- Website / Chapter URL Input -->
+          <div class="lg:col-span-7 space-y-1.5">
+            <label for="inputSiteUrl" class="block text-xs font-semibold text-slate-600 dark:text-slate-300" data-i18n="labelUrl">
+              Lien du site ou du chapitre (ex: MangaDex, site de scan, ou modèle avec {ch})
+            </label>
+            <div class="relative">
+              <i data-lucide="link-2" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+              <input id="inputSiteUrl" type="url"
+                placeholder="https://mangadex.org/title/... ou https://site.com/manga/chapitre-{ch}"
+                class="w-full pl-10 pr-10 py-3 rounded-2xl text-sm bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition" />
+              <button id="btnClearUrl" type="button" title="Effacer"
+                class="hidden absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer">
+                <i data-lucide="x" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Chapter Number Input + Quick +/- -->
+          <div class="lg:col-span-3 space-y-1.5">
+            <label for="inputChapter" class="block text-xs font-semibold text-slate-600 dark:text-slate-300" data-i18n="labelChapter">
+              N° Chapitre (optionnel)
+            </label>
+            <div class="flex items-center gap-1.5">
+              <button id="btnPrevCh" type="button" title="Chapitre précédent (-1)"
+                class="p-3 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer shrink-0">
+                <i data-lucide="minus" class="w-4 h-4"></i>
+              </button>
+              <input id="inputChapter" type="text" inputmode="decimal" placeholder="ex: 42"
+                class="w-full px-3 py-3 text-center font-bold rounded-2xl text-sm bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition" />
+              <button id="btnNextCh" type="button" title="Chapitre suivant (+1)"
+                class="p-3 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer shrink-0">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Extract CTA Button -->
+          <div class="lg:col-span-2 flex items-end">
+            <button id="btnExtractUrl" type="button"
+              class="w-full py-3 px-4 rounded-2xl font-bold text-sm text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] shadow-lg shadow-indigo-500/25 transition flex items-center justify-center gap-2 cursor-pointer">
+              <i data-lucide="search" class="w-4 h-4"></i>
+              <span data-i18n="btnExtract">Extraire</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Advanced Options Row -->
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-xs">
+          <div class="flex flex-wrap items-center gap-3">
+            <!-- Fetch Engine -->
+            <div class="flex items-center gap-2">
+              <span class="text-slate-500 dark:text-slate-400 font-medium" data-i18n="engineLabel">Moteur :</span>
+              <select id="selectEngine"
+                class="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer">
+                <option value="auto">Auto (Bridge Local → MangaDex → Multi-Proxy)</option>
+                <option value="corsproxy">CorsProxy.io (?url=)</option>
+                <option value="allorigins">AllOrigins JSON (/get)</option>
+                <option value="corslol">CORS.lol Proxy</option>
+                <option value="x2u">X2U CORS Proxy</option>
+                <option value="local">Bridge Python Local (localhost:8000)</option>
+              </select>
+            </div>
+
+            <!-- Hotlink Image Proxy Toggle -->
+            <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+              <input id="chkImageProxy" type="checkbox" checked class="w-4 h-4 rounded accent-indigo-600 cursor-pointer" />
+              <span class="text-slate-600 dark:text-slate-300 font-medium" data-i18n="hotlinkBypass">
+                Bypass Anti-Hotlink Auto (wsrv.nl)
+              </span>
+            </label>
+          </div>
+
+          <!-- Diagnostics Toggle + Resolved URL Preview -->
+          <div class="flex items-center gap-3">
+            <div id="resolvedUrlPreview" class="text-[11px] text-slate-400 truncate max-w-xs hidden">
+              URL cible : <span class="font-mono text-indigo-400"></span>
+            </div>
+            <button id="btnToggleLogs" type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer">
+              <i data-lucide="activity" class="w-3.5 h-3.5 text-indigo-500"></i>
+              <span>Diagnostic</span>
+              <span id="logCountBadge" class="hidden px-1.5 rounded-full bg-indigo-500/20 text-indigo-400 font-mono">0</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- MangaDex Multi-Chapter Picker (shown when a /title/ URL is entered) -->
+        <div id="mdChapterPickerBar" class="hidden p-3 rounded-2xl bg-sky-500/10 border border-sky-500/25 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2 text-xs font-semibold text-sky-600 dark:text-sky-300">
+            <i data-lucide="list-ordered" class="w-4 h-4 shrink-0"></i>
+            <span id="mdPickerLabel">Chapitres MangaDex trouvés :</span>
+          </div>
+          <div class="flex items-center gap-2 flex-1 sm:flex-initial">
+            <select id="selectMdChapter"
+              class="flex-1 sm:w-72 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-slate-900 border border-sky-500/30 focus:outline-none focus:ring-2 focus:ring-sky-500 cursor-pointer"></select>
+            <button id="btnLoadMdChapter" type="button"
+              class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-sky-600 hover:bg-sky-500 text-white transition cursor-pointer shrink-0">
+              Ouvrir
+            </button>
+          </div>
+        </div>
+
+        <!-- Collapsible Live Diagnostic Console -->
+        <div id="diagnosticPanel" class="hidden rounded-2xl bg-slate-950 border border-slate-800 p-3 space-y-2">
+          <div class="flex items-center justify-between text-[11px] text-slate-400">
+            <span class="font-bold text-slate-200 flex items-center gap-1.5">
+              <i data-lucide="terminal" class="w-3.5 h-3.5 text-emerald-400"></i>
+              Journal d'extraction (Proxy / CMS / Cloudflare)
+            </span>
+            <button id="btnClearLogs" type="button" class="hover:text-white cursor-pointer">Effacer</button>
+          </div>
+          <div id="diagnosticLogList" class="max-h-36 overflow-y-auto font-mono text-[11px] space-y-1 text-slate-300"></div>
+        </div>
+      </div>
+
+      <!-- TAB 2: RAW HTML / URL LIST / 1-CLICK GRABBER -->
+      <div id="panel-html" class="tab-panel hidden p-4 sm:p-6 space-y-4">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div class="rounded-2xl p-3.5 bg-amber-500/10 border border-amber-500/20 text-xs text-amber-700 dark:text-amber-300 flex items-start gap-2.5">
+            <i data-lucide="shield-alert" class="w-4 h-4 shrink-0 mt-0.5"></i>
+            <div>
+              <p class="font-bold mb-1">Méthode 1 : Code Source (Ctrl+U)</p>
+              <p data-i18n="htmlTip">
+                Ouvrez le chapitre dans votre navigateur, faites <strong>Ctrl+U</strong>, copiez tout (<strong>Ctrl+A, Ctrl+C</strong>) et collez-le ci-dessous. Fonctionne aussi avec une liste de liens ou un JSON.
+              </p>
+            </div>
+          </div>
+
+          <!-- 1-Click Console Grabber (Inspired by fuzetsu/manga-loader on GitHub) -->
+          <div class="rounded-2xl p-3.5 bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-700 dark:text-emerald-300 flex flex-col justify-between gap-2">
+            <div class="flex items-start gap-2">
+              <i data-lucide="wand-2" class="w-4 h-4 shrink-0 mt-0.5"></i>
+              <div>
+                <p class="font-bold mb-0.5">Méthode 2 : Grabber 100% Anti-Cloudflare (F12 Console)</p>
+                <p>Sur l'onglet du chapitre ouvert, ouvrez <strong>F12 → Console</strong>, collez le script copié et appuyez sur Entrée. Il copie automatiquement toutes les images réelles !</p>
+              </div>
+            </div>
+            <div class="flex items-center justify-end">
+              <button id="btnCopyGrabberSnippet" type="button"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer">
+                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                Copier le script Grabber (F12)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div class="md:col-span-2">
+            <label for="inputBaseUrl" class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5" data-i18n="baseUrlLabel">
+              URL de base du site (optionnel, pour résoudre les liens relatifs)
+            </label>
+            <input id="inputBaseUrl" type="url" placeholder="https://example-scans.com/chapter-12/"
+              class="w-full px-3.5 py-2.5 rounded-2xl text-sm bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div class="flex items-end">
+            <button id="btnExtractHtml" type="button"
+              class="w-full py-2.5 px-4 rounded-2xl font-bold text-sm text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-lg shadow-indigo-500/25 transition flex items-center justify-center gap-2 cursor-pointer">
+              <i data-lucide="cpu" class="w-4 h-4"></i>
+              <span data-i18n="btnParseHtml">Analyser &amp; Extraire</span>
+            </button>
+          </div>
+        </div>
+
+        <textarea id="inputRawHtml" rows="6"
+          placeholder="Collez ici le code source HTML de la page du chapitre, un JSON du Grabber F12, ou une liste de liens d'images (un par ligne)..."
+          class="w-full p-3.5 rounded-2xl font-mono text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y"></textarea>
+      </div>
+
+      <!-- TAB 3: LOCAL FILES DROPZONE -->
+      <div id="panel-local" class="tab-panel hidden p-4 sm:p-6">
+        <label id="dropzone" for="inputLocalFiles"
+          class="flex flex-col items-center justify-center w-full min-h-[180px] p-6 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-950/60 hover:border-indigo-500 hover:bg-indigo-500/5 transition cursor-pointer text-center gap-3">
+          <div class="w-12 h-12 rounded-2xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center">
+            <i data-lucide="upload-cloud" class="w-6 h-6"></i>
+          </div>
+          <div>
+            <p class="text-sm font-bold text-slate-700 dark:text-slate-200" data-i18n="dropTitle">
+              Glissez vos images de chapitre ici ou cliquez pour parcourir
+            </p>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1" data-i18n="dropSub">
+              Supporte PNG, JPG, WEBP — idéal pour utiliser le lecteur Webtoon ou le découpeur OCR (1800px)
+            </p>
+          </div>
+          <input id="inputLocalFiles" type="file" accept="image/*" multiple class="hidden" />
+        </label>
+      </div>
+
+      <!-- Loading Progress Bar -->
+      <div id="loadingBanner" class="hidden px-6 py-3 bg-indigo-500/10 border-t border-indigo-500/20 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-5 h-5 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+          <span id="loadingText" class="text-xs sm:text-sm font-semibold text-indigo-600 dark:text-indigo-300">
+            Extraction des images en cours...
+          </span>
+        </div>
+        <span id="loadingSub" class="text-xs font-mono text-indigo-500/80"></span>
+      </div>
+    </section>
+
+    <!-- ==================== WORKSPACE TOOLBAR (Hidden when empty) ==================== -->
+    <section id="workspaceBar" class="hidden rounded-3xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-4 shadow-lg shadow-slate-900/5 space-y-4">
+      <!-- Top Row: Stats + View Mode + Primary Exports -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <!-- Chapter Stats -->
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="chapterTitleBadge" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-500/20 truncate max-w-[220px] sm:max-w-xs">
+            Chapitre
+          </span>
+          <span id="statsCount" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+            0 images
+          </span>
+          <span id="statsFiltered" class="hidden px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400">
+            0 filtrées
+          </span>
+        </div>
+
+        <!-- View Mode Switcher -->
+        <div class="inline-flex items-center p-1 rounded-2xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700">
+          <button type="button" data-view="grid"
+            class="view-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer bg-white dark:bg-slate-700 text-indigo-600 dark:text-white shadow-sm">
+            <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
+            <span data-i18n="viewGrid">Grille</span>
+          </button>
+          <button type="button" data-view="webtoon"
+            class="view-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer text-slate-600 dark:text-slate-300">
+            <i data-lucide="scroll-text" class="w-3.5 h-3.5"></i>
+            <span data-i18n="viewWebtoon">Webtoon</span>
+          </button>
+          <button type="button" data-view="reader"
+            class="view-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer text-slate-600 dark:text-slate-300">
+            <i data-lucide="book-open" class="w-3.5 h-3.5"></i>
+            <span data-i18n="viewReader">Lecteur</span>
+          </button>
+        </div>
+
+        <!-- Export & Power Tools -->
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btnOpenSlicer" type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-violet-500/15 text-violet-600 dark:text-violet-300 border border-violet-500/25 hover:bg-violet-500/25 transition cursor-pointer">
+            <i data-lucide="scissors" class="w-3.5 h-3.5"></i>
+            <span data-i18n="btnOcrSlice">OCR Stitch &amp; Slice</span>
+          </button>
+          <button id="btnExportJson" type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer">
+            <i data-lucide="file-json" class="w-3.5 h-3.5"></i>
+            <span>JSON / URLs</span>
+          </button>
+          <button id="btnDownloadZip" type="button"
+            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-md shadow-emerald-600/20 transition cursor-pointer">
+            <i data-lucide="archive" class="w-3.5 h-3.5"></i>
+            <span id="zipBtnLabel" data-i18n="btnZip">Télécharger ZIP</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Bottom Row: Smart Filters & Selection Controls -->
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800/80 text-xs">
+        <div class="flex flex-wrap items-center gap-3">
+          <button id="btnSelectAll" type="button" class="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer" data-i18n="selectAll">
+            Tout sélectionner
+          </button>
+          <span class="text-slate-300 dark:text-slate-700">|</span>
+          <button id="btnDeselectAll" type="button" class="font-semibold text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 cursor-pointer" data-i18n="deselectAll">
+            Tout désélectionner
+          </button>
+          <span class="text-slate-300 dark:text-slate-700">|</span>
+          <button id="btnRemoveUnselected" type="button" class="font-semibold text-rose-500 hover:text-rose-400 cursor-pointer" data-i18n="removeSelected">
+            Supprimer sélection
+          </button>
+          <span class="text-slate-300 dark:text-slate-700">|</span>
+          <button id="btnReverseOrder" type="button" class="inline-flex items-center gap-1 font-semibold text-slate-600 dark:text-slate-300 hover:text-indigo-500 cursor-pointer">
+            <i data-lucide="arrow-up-down" class="w-3.5 h-3.5"></i>
+            <span data-i18n="reverseOrder">Inverser l'ordre</span>
+          </button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-4">
+          <!-- Minimum Width Smart Filter -->
+          <div class="flex items-center gap-2">
+            <span class="text-slate-500 dark:text-slate-400 font-medium" data-i18n="minWidth">Largeur min :</span>
+            <input id="sliderMinWidth" type="range" min="0" max="700" step="50" value="200" class="w-24 accent-indigo-600 cursor-pointer" />
+            <span id="labelMinWidth" class="font-mono font-bold text-indigo-600 dark:text-indigo-400 w-12">200px</span>
+          </div>
+
+          <!-- Show Filtered Toggle -->
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input id="chkShowFiltered" type="checkbox" class="w-3.5 h-3.5 rounded accent-amber-500 cursor-pointer" />
+            <span class="text-slate-600 dark:text-slate-300 font-medium" data-i18n="showFiltered">Afficher pubs/icônes</span>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== EMPTY STATE ==================== -->
+    <section id="emptyState" class="rounded-3xl bg-white/70 dark:bg-slate-900/50 border border-dashed border-slate-300 dark:border-slate-800 p-8 sm:p-14 text-center space-y-5">
+      <div class="w-16 h-16 mx-auto rounded-3xl bg-gradient-to-br from-indigo-500/20 to-fuchsia-500/20 border border-indigo-500/20 flex items-center justify-center text-indigo-500">
+        <i data-lucide="images" class="w-8 h-8"></i>
+      </div>
+      <div class="max-w-lg mx-auto space-y-2">
+        <h2 class="text-lg sm:text-xl font-extrabold" data-i18n="emptyTitle">
+          Prêt à extraire votre premier chapitre
+        </h2>
+        <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed" data-i18n="emptyDesc">
+          Collez le lien d'un chapitre MangaDex ou d'un site de scan en haut, cliquez sur "Test MangaDex Réel", ou lancez la démo Webtoon pour explorer le lecteur et le découpeur OCR.
+        </p>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-3xl mx-auto pt-2 text-left">
+        <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+          <div class="inline-flex p-2 rounded-xl bg-indigo-500/10 text-indigo-500">
+            <i data-lucide="zap" class="w-4 h-4"></i>
+          </div>
+          <h3 class="text-xs font-bold" data-i18n="feat1Title">Extraction Multi-CMS</h3>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400" data-i18n="feat1Desc">Supporte MangaDex, Madara WP (?style=list), MangaThemesia, Next.js, Webtoons et filtre les pubs.</p>
+        </div>
+        <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+          <div class="inline-flex p-2 rounded-xl bg-violet-500/10 text-violet-500">
+            <i data-lucide="scissors" class="w-4 h-4"></i>
+          </div>
+          <h3 class="text-xs font-bold" data-i18n="feat2Title">Stitch &amp; Slice OCR</h3>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400" data-i18n="feat2Desc">Fusionne les planches Webtoon et découpe en blocs de 1800px (+200px overlap) pour PaddleOCR.</p>
+        </div>
+        <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
+          <div class="inline-flex p-2 rounded-xl bg-emerald-500/10 text-emerald-500">
+            <i data-lucide="archive" class="w-4 h-4"></i>
+          </div>
+          <h3 class="text-xs font-bold" data-i18n="feat3Title">Lecteur Pro &amp; ZIP</h3>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400" data-i18n="feat3Desc">Mode Webtoon avec auto-scroll, swipe tactile, réorganisation et export ZIP numéroté.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 1: GALLERY GRID ==================== -->
+    <section id="view-grid" class="hidden grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4"></section>
+
+    <!-- ==================== VIEW 2: WEBTOON VERTICAL STRIP ==================== -->
+    <section id="view-webtoon" class="hidden flex flex-col items-center pb-24">
+      <div id="webtoonContainer" class="w-full max-w-3xl flex flex-col items-center gap-0 rounded-2xl overflow-hidden shadow-2xl bg-black"></div>
+
+      <!-- Floating Webtoon Dock -->
+      <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[94%] max-w-xl px-4 py-2.5 rounded-2xl backdrop-blur-xl bg-slate-900/90 text-white border border-slate-700/80 shadow-2xl flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <button id="btnAutoScroll" type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 transition cursor-pointer">
+            <i data-lucide="play" class="w-3.5 h-3.5"></i>
+            <span id="autoScrollLabel">Auto-Scroll</span>
+          </button>
+          <select id="selectScrollSpeed" aria-label="Vitesse"
+            class="px-2 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 border border-slate-700 cursor-pointer">
+            <option value="1">1x</option>
+            <option value="2" selected>2x</option>
+            <option value="4">4x</option>
+            <option value="7">7x</option>
+          </select>
+        </div>
+
+        <div class="flex items-center gap-2 text-xs">
+          <span class="text-slate-400 hidden sm:inline">Largeur</span>
+          <input id="sliderWebtoonWidth" type="range" min="40" max="100" step="5" value="80" class="w-20 sm:w-24 accent-indigo-500 cursor-pointer" />
+          <span id="labelWebtoonWidth" class="font-mono text-[11px] text-indigo-300 w-9">80%</span>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button id="btnToggleGap" type="button" title="Espacement entre images"
+            class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 transition cursor-pointer">
+            <i data-lucide="rows-3" class="w-4 h-4"></i>
+          </button>
+          <button id="btnScrollTop" type="button" title="Haut de page"
+            class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 transition cursor-pointer">
+            <i data-lucide="arrow-up" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: SINGLE PAGE READER ==================== -->
+    <section id="view-reader" class="hidden flex flex-col items-center space-y-4">
+      <!-- Reader Top Controls -->
+      <div class="w-full max-w-4xl flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+        <div class="flex items-center gap-2">
+          <button id="btnReaderPrev" type="button"
+            class="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer">
+            <i data-lucide="chevron-left" class="w-4 h-4"></i>
+            <span data-i18n="prev">Préc.</span>
+          </button>
+          <span id="readerPageIndicator" class="px-3 py-1.5 rounded-xl text-xs font-mono font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+            1 / 1
+          </span>
+          <button id="btnReaderNext" type="button"
+            class="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer">
+            <span data-i18n="next">Suiv.</span>
+            <i data-lucide="chevron-right" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <div class="flex-1 min-w-[140px] max-w-xs flex items-center gap-2">
+          <input id="sliderReaderPage" type="range" min="1" max="1" value="1" class="w-full accent-indigo-600 cursor-pointer" />
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button id="btnZoomOut" type="button" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer" title="Zoom -">
+            <i data-lucide="zoom-out" class="w-4 h-4"></i>
+          </button>
+          <span id="readerZoomLabel" class="text-xs font-mono font-semibold w-11 text-center">100%</span>
+          <button id="btnZoomIn" type="button" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer" title="Zoom +">
+            <i data-lucide="zoom-in" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Swipeable Reader Stage -->
+      <div id="readerStage" class="w-full max-w-5xl min-h-[60vh] rounded-3xl bg-slate-900/95 border border-slate-800 p-2 sm:p-4 flex items-center justify-center overflow-auto select-none touch-pan-y">
+        <img id="readerImg" src="" alt="Page du chapitre" referrerpolicy="no-referrer"
+          class="max-h-[82vh] w-auto rounded-xl shadow-2xl transition-transform duration-150 origin-top" />
+      </div>
+      <p class="text-[11px] text-slate-400">
+        Utilisez les flèches clavier ← → ou glissez (swipe) sur mobile pour naviguer.
+      </p>
+    </section>
+
+  </main>
+
+  <!-- ==================== MODAL: LIGHTBOX INSPECTOR ==================== -->
+  <div id="modalLightbox" class="hidden fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex flex-col">
+    <div class="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-white/10 text-white">
+      <div class="flex items-center gap-3 min-w-0">
+        <span id="lightboxBadge" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-600">#01</span>
+        <span id="lightboxDims" class="text-xs font-mono text-slate-300"></span>
+        <span id="lightboxUrl" class="hidden md:inline text-xs font-mono text-slate-400 truncate max-w-md"></span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="btnLightboxCopy" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 transition cursor-pointer">
+          Copier URL
+        </button>
+        <button id="btnLightboxDownload" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 transition cursor-pointer">
+          Télécharger
+        </button>
+        <button id="btnCloseLightbox" type="button" class="p-2 rounded-xl bg-white/10 hover:bg-rose-500/80 transition cursor-pointer">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+    <div class="flex-1 overflow-auto flex items-center justify-center p-4 relative">
+      <button id="btnLightboxPrev" type="button" class="fixed left-3 top-1/2 -translate-y-1/2 p-3 rounded-2xl bg-black/60 hover:bg-indigo-600 text-white border border-white/15 transition cursor-pointer">
+        <i data-lucide="chevron-left" class="w-6 h-6"></i>
+      </button>
+      <img id="lightboxImg" src="" alt="Aperçu" referrerpolicy="no-referrer" class="max-w-full max-h-[85vh] rounded-xl shadow-2xl object-contain" />
+      <button id="btnLightboxNext" type="button" class="fixed right-3 top-1/2 -translate-y-1/2 p-3 rounded-2xl bg-black/60 hover:bg-indigo-600 text-white border border-white/15 transition cursor-pointer">
+        <i data-lucide="chevron-right" class="w-6 h-6"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: OCR WEBTOON STITCH & SLICE ==================== -->
+  <div id="modalSlicer" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="p-2 rounded-xl bg-violet-500/15 text-violet-500">
+            <i data-lucide="scissors" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="text-sm sm:text-base font-extrabold">Webtoon Stitch &amp; Smart Slice (OCR Ready)</h3>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">Optimisé pour PaddleOCR / OpenVINO &amp; traduction Manhwa</p>
+          </div>
+        </div>
+        <button data-close-modal="modalSlicer" type="button" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="p-6 space-y-4">
+        <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+          Fusionne toutes les images sélectionnées en une bande verticale continue, normalise la largeur, puis découpe proprement avec chevauchement (overlap) pour éviter de couper une bulle de texte en deux.
+        </p>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="space-y-1">
+            <label for="sliceTargetWidth" class="text-xs font-semibold text-slate-600 dark:text-slate-300">Largeur (px)</label>
+            <input id="sliceTargetWidth" type="number" value="800" min="300" max="2400" step="50"
+              class="w-full px-3 py-2 rounded-xl text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700" />
+          </div>
+          <div class="space-y-1">
+            <label for="sliceHeight" class="text-xs font-semibold text-slate-600 dark:text-slate-300">Hauteur bloc (px)</label>
+            <input id="sliceHeight" type="number" value="1800" min="600" max="5000" step="100"
+              class="w-full px-3 py-2 rounded-xl text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700" />
+          </div>
+          <div class="space-y-1">
+            <label for="sliceOverlap" class="text-xs font-semibold text-slate-600 dark:text-slate-300">Overlap (px)</label>
+            <input id="sliceOverlap" type="number" value="200" min="0" max="600" step="50"
+              class="w-full px-3 py-2 rounded-xl text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700" />
+          </div>
+        </div>
+
+        <div id="slicerStatus" class="hidden p-3.5 rounded-2xl bg-violet-500/10 border border-violet-500/20 text-xs font-semibold text-violet-600 dark:text-violet-300 flex items-center gap-2.5">
+          <div class="w-4 h-4 border-2 border-violet-500 border-t-transparent rounded-full animate-spin shrink-0"></div>
+          <span id="slicerStatusText">Traitement des planches...</span>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-end gap-2 pt-2">
+          <button id="btnSliceToWorkspace" type="button"
+            class="px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer">
+            Aperçu dans l'espace
+          </button>
+          <button id="btnSliceToZip" type="button"
+            class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 shadow-lg shadow-violet-500/25 transition cursor-pointer">
+            <i data-lucide="download" class="w-4 h-4"></i>
+            Découper &amp; Télécharger ZIP
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: JSON / URL EXPORT ==================== -->
+  <div id="modalExport" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-2xl rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 class="text-sm sm:text-base font-extrabold flex items-center gap-2">
+          <i data-lucide="file-json" class="w-5 h-5 text-indigo-500"></i>
+          Exporter la liste des images (Python / Pipeline)
+        </h3>
+        <button data-close-modal="modalExport" type="button" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-6 space-y-4">
+        <div class="flex items-center gap-2">
+          <button id="btnFormatJson" type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 text-white cursor-pointer">Format JSON</button>
+          <button id="btnFormatTxt" type="button" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer">Liste URLs (.txt)</button>
+        </div>
+        <textarea id="exportTextarea" rows="10" readonly
+          class="w-full p-3.5 rounded-2xl font-mono text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:outline-none"></textarea>
+        <div class="flex items-center justify-end gap-2">
+          <button id="btnCopyExport" type="button"
+            class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer">
+            <i data-lucide="copy" class="w-4 h-4"></i>
+            Copier
+          </button>
+          <button id="btnDownloadExport" type="button"
+            class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 transition cursor-pointer">
+            <i data-lucide="download" class="w-4 h-4"></i>
+            Télécharger fichier
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: LOCAL PYTHON SCRAPER BRIDGE ==================== -->
+  <div id="modalBridge" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2.5">
+          <div class="p-2 rounded-xl bg-emerald-500/15 text-emerald-500">
+            <i data-lucide="terminal" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="text-sm sm:text-base font-extrabold">Bridge Python Local (Anti-Cloudflare &amp; JS)</h3>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">Connectez ce site à votre PC (http://localhost:8000) pour scraper 100% des sites</p>
+          </div>
+        </div>
+        <button data-close-modal="modalBridge" type="button" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-6 overflow-y-auto space-y-4">
+        <div class="p-3.5 rounded-2xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs space-y-1.5">
+          <p class="font-bold text-slate-700 dark:text-slate-200">1. Installation rapide (Playwright + interception réseau, inspiré de Grab-Those-Images sur GitHub) :</p>
+          <code class="block p-2 rounded-xl bg-slate-900 text-emerald-400 font-mono text-[11px] overflow-x-auto">
+            pip install fastapi uvicorn httpx playwright &amp;&amp; playwright install chromium
+          </code>
+          <p class="font-bold text-slate-700 dark:text-slate-200 pt-1">2. Lancer le bridge :</p>
+          <code class="block p-2 rounded-xl bg-slate-900 text-emerald-400 font-mono text-[11px]">
+            python scraper_bridge.py
+          </code>
+          <p class="text-slate-500 dark:text-slate-400 pt-1">
+            ScanFlow détecte automatiquement le bridge local (point <strong>vert</strong> en haut) et proxifie même les images 403 avec le bon Referer !
+          </p>
+        </div>
+
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-slate-600 dark:text-slate-300">scraper_bridge.py</span>
+            <button id="btnCopyBridgeCode" type="button"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer">
+              <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+              Copier le code Python
+            </button>
+          </div>
+          <pre id="bridgeCodeBlock" class="p-3.5 rounded-2xl bg-slate-950 text-slate-200 font-mono text-[11px] overflow-x-auto max-h-72 border border-slate-800"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: EXTRACTION HISTORY ==================== -->
+  <div id="modalHistory" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-xl max-h-[85vh] flex flex-col rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
+        <h3 class="text-sm sm:text-base font-extrabold flex items-center gap-2">
+          <i data-lucide="history" class="w-5 h-5 text-indigo-500"></i>
+          Historique des chapitres extraits
+        </h3>
+        <div class="flex items-center gap-2">
+          <button id="btnClearHistory" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold text-rose-500 hover:bg-rose-500/10 transition cursor-pointer">
+            Vider
+          </button>
+          <button data-close-modal="modalHistory" type="button" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+      <div id="historyList" class="p-4 overflow-y-auto space-y-2.5"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CONFIRMATION DIALOG ==================== -->
+  <div id="modalConfirm" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-4">
+      <h3 id="confirmTitle" class="text-base font-extrabold">Confirmation</h3>
+      <p id="confirmMessage" class="text-xs sm:text-sm text-slate-600 dark:text-slate-300"></p>
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button id="btnConfirmCancel" type="button" class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer">
+          Annuler
+        </button>
+        <button id="btnConfirmOk" type="button" class="px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 cursor-pointer">
+          Confirmer
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== TOAST NOTIFICATION CONTAINER ==================== -->
+  <div id="toastContainer" class="fixed top-20 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none"></div>
+
+  <!-- ==================== APPLICATION SCRIPT ==================== -->
+  <script>
+    // ==================== INTERNATIONALIZATION (FR / EN / AR) ====================
+    const I18N = {
+      fr: {
+        subtitle: "Extracteur Webtoon, Manhwa & Manga + Outils OCR",
+        pythonBridge: "Bridge Python",
+        history: "Historique",
+        tabUrl: "Lien & Chapitre",
+        tabHtml: "Source HTML / Liens",
+        tabLocal: "Images Locales",
+        loadDemo: "Tester Démo Webtoon",
+        labelUrl: "Lien du site ou du chapitre (ex: MangaDex, site de scan, ou modèle avec {ch})",
+        labelChapter: "N° Chapitre (optionnel)",
+        btnExtract: "Extraire",
+        engineLabel: "Moteur :",
+        hotlinkBypass: "Bypass Anti-Hotlink Auto (wsrv.nl)",
+        htmlTip: "Ouvrez le chapitre dans votre navigateur, faites Ctrl+U, copiez tout (Ctrl+A, Ctrl+C) et collez-le ci-dessous. Fonctionne aussi avec une liste de liens ou un JSON.",
+        baseUrlLabel: "URL de base du site (optionnel, pour résoudre les liens relatifs)",
+        btnParseHtml: "Analyser & Extraire",
+        dropTitle: "Glissez vos images de chapitre ici ou cliquez pour parcourir",
+        dropSub: "Supporte PNG, JPG, WEBP — idéal pour utiliser le lecteur Webtoon ou le découpeur OCR (1800px)",
+        viewGrid: "Grille",
+        viewWebtoon: "Webtoon",
+        viewReader: "Lecteur",
+        btnOcrSlice: "OCR Stitch & Slice",
+        btnZip: "Télécharger ZIP",
+        selectAll: "Tout sélectionner",
+        deselectAll: "Tout désélectionner",
+        removeSelected: "Supprimer sélection",
+        reverseOrder: "Inverser l'ordre",
+        minWidth: "Largeur min :",
+        showFiltered: "Afficher pubs/icônes",
+        emptyTitle: "Prêt à extraire votre premier chapitre",
+        emptyDesc: "Collez le lien d'un chapitre MangaDex ou d'un site de scan en haut, cliquez sur Test MangaDex Réel, ou lancez la démo Webtoon.",
+        feat1Title: "Extraction Multi-CMS",
+        feat1Desc: "Supporte MangaDex, Madara WP (?style=list), MangaThemesia, Next.js, Webtoons et filtre les pubs.",
+        feat2Title: "Stitch & Slice OCR",
+        feat2Desc: "Fusionne les planches Webtoon et découpe en blocs de 1800px (+200px overlap) pour PaddleOCR.",
+        feat3Title: "Lecteur Pro & ZIP",
+        feat3Desc: "Mode Webtoon avec auto-scroll, swipe tactile, réorganisation et export ZIP numéroté.",
+        prev: "Préc.",
+        next: "Suiv."
+      },
+      en: {
+        subtitle: "Webtoon, Manhwa & Manga Extractor + OCR Tools",
+        pythonBridge: "Python Bridge",
+        history: "History",
+        tabUrl: "URL & Chapter",
+        tabHtml: "HTML Source / URLs",
+        tabLocal: "Local Images",
+        loadDemo: "Test Demo Webtoon",
+        labelUrl: "Website or chapter URL (e.g., MangaDex, scan site, or template with {ch})",
+        labelChapter: "Chapter # (optional)",
+        btnExtract: "Extract",
+        engineLabel: "Engine:",
+        hotlinkBypass: "Auto Anti-Hotlink Bypass (wsrv.nl)",
+        htmlTip: "Open the chapter in your browser, press Ctrl+U, copy all (Ctrl+A, Ctrl+C), and paste below. Also supports plain URL lists or JSON.",
+        baseUrlLabel: "Site base URL (optional, to resolve relative links)",
+        btnParseHtml: "Analyze & Extract",
+        dropTitle: "Drag your chapter images here or click to browse",
+        dropSub: "Supports PNG, JPG, WEBP — great for the Webtoon reader or OCR 1800px slicer",
+        viewGrid: "Grid",
+        viewWebtoon: "Webtoon",
+        viewReader: "Reader",
+        btnOcrSlice: "OCR Stitch & Slice",
+        btnZip: "Download ZIP",
+        selectAll: "Select all",
+        deselectAll: "Deselect all",
+        removeSelected: "Remove selected",
+        reverseOrder: "Reverse order",
+        minWidth: "Min width:",
+        showFiltered: "Show ads/icons",
+        emptyTitle: "Ready to extract your first chapter",
+        emptyDesc: "Paste a MangaDex or scan website URL above, try the Real MangaDex Test, or launch the Webtoon demo.",
+        feat1Title: "Multi-CMS Extraction",
+        feat1Desc: "Supports MangaDex, Madara WP (?style=list), MangaThemesia, Next.js, Webtoons & ad filtering.",
+        feat2Title: "OCR Stitch & Slice",
+        feat2Desc: "Stitches Webtoon panels and slices into 1800px chunks (+200px overlap) for PaddleOCR.",
+        feat3Title: "Pro Reader & ZIP",
+        feat3Desc: "Webtoon mode with auto-scroll, touch swipe, reordering, and numbered ZIP export.",
+        prev: "Prev",
+        next: "Next"
+      },
+      ar: {
+        subtitle: "استخراج صور فصول المانجا والمانهوا + أدوات OCR",
+        pythonBridge: "جسر بايثون",
+        history: "السجل",
+        tabUrl: "الرابط والفصل",
+        tabHtml: "كود HTML / روابط",
+        tabLocal: "صور محلية",
+        loadDemo: "تجربة فصل ويب تون",
+        labelUrl: "رابط الموقع أو الفصل (مثال: MangaDex أو قالب يحتوي على {ch})",
+        labelChapter: "رقم الفصل (اختياري)",
+        btnExtract: "استخراج",
+        engineLabel: "المحرك:",
+        hotlinkBypass: "تجاوز حماية الصور تلقائياً (wsrv.nl)",
+        htmlTip: "افتح الفصل في المتصفح، اضغط Ctrl+U ثم انسخ الكود بالكامل وألصقه هنا. يدعم أيضاً قائمة روابط أو JSON.",
+        baseUrlLabel: "الرابط الأساسي للموقع (اختياري لحل الروابط النسبية)",
+        btnParseHtml: "تحليل واستخراج",
+        dropTitle: "اسحب صور الفصل هنا أو انقر للاختيار",
+        dropSub: "يدعم PNG و JPG و WEBP — مثالي لقارئ الويب تون ومقطع OCR (1800px)",
+        viewGrid: "شبكة",
+        viewWebtoon: "ويب تون",
+        viewReader: "قارئ",
+        btnOcrSlice: "تقطيع OCR",
+        btnZip: "تحميل ZIP",
+        selectAll: "تحديد الكل",
+        deselectAll: "إلغاء التحديد",
+        removeSelected: "حذف المحدد",
+        reverseOrder: "عكس الترتيب",
+        minWidth: "أقل عرض:",
+        showFiltered: "إظهار الإعلانات",
+        emptyTitle: "جاهز لاستخراج أول فصل",
+        emptyDesc: "ألصق رابط فصل من MangaDex أو أي موقع، أو جرب اختبار MangaDex الحقيقي أو العرض التجريبي.",
+        feat1Title: "استخراج ذكي لعدة أنظمة",
+        feat1Desc: "يدعم MangaDex و Madara WP و MangaThemesia و Next.js وفلترة الإعلانات تلقائياً.",
+        feat2Title: "دمج وتقطيع لـ OCR",
+        feat2Desc: "يدمج صور الويب تون ويقطعها إلى أجزاء 1800px مع تداخل 200px لـ PaddleOCR.",
+        feat3Title: "قارئ احترافي و ZIP",
+        feat3Desc: "وضع ويب تون مع تمرير تلقائي وتنزيل أرشيف ZIP مرقم بضغطة زر.",
+        prev: "السابق",
+        next: "التالي"
+      }
+    };
+
+    // ==================== PYTHON BRIDGE REFERENCE SCRIPT (v2 — Network Interception + Image Referer Proxy) ====================
+    const PYTHON_BRIDGE_SCRIPT = [
+      '# scraper_bridge.py — Bridge local Pro pour ScanFlow Studio',
+      '# Inspiré par Eggnoig/Grab-Those-Images & keiyoushi/extensions-source (GitHub)',
+      '# Installe: pip install fastapi uvicorn httpx playwright && playwright install chromium',
+      'import asyncio',
+      'import re',
+      'from urllib.parse import urlparse',
+      'from fastapi import FastAPI, HTTPException, Query',
+      'from fastapi.middleware.cors import CORSMiddleware',
+      'from fastapi.responses import Response',
+      'import httpx',
+      'from playwright.async_api import async_playwright',
+      'import uvicorn',
+      '',
+      'app = FastAPI(title="ScanFlow Local Bridge v2")',
+      '',
+      'app.add_middleware(',
+      '    CORSMiddleware,',
+      '    allow_origins=["*"],',
+      '    allow_methods=["*"],',
+      '    allow_headers=["*"],',
+      ')',
+      '',
+      'AD_RE = re.compile(r"(logo|avatar|icon|favicon|banner|discord|patreon|ads|doubleclick|gravatar|emoji|spinner|loading|\\.svg)", re.I)',
+      '',
+      '@app.get("/health")',
+      'async def health():',
+      '    return {"status": "ok", "version": "2.0"}',
+      '',
+      '@app.get("/extract")',
+      'async def extract_chapter(url: str = Query(..., description="URL du chapitre")):',
+      '    intercepted_images = []',
+      '    seen = set()',
+      '    try:',
+      '        async with async_playwright() as p:',
+      '            browser = await p.chromium.launch(headless=True)',
+      '            context = await browser.new_context(',
+      '                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",',
+      '                viewport={"width": 1280, "height": 900},',
+      '            )',
+      '            page = await context.new_page()',
+      '',
+      '            async def on_response(resp):',
+      '                try:',
+      '                    ct = (resp.headers.get("content-type") or "").lower()',
+      '                    if resp.status == 200 and ct.startswith("image/") and "svg" not in ct:',
+      '                        u = resp.url',
+      '                        cl = int(resp.headers.get("content-length") or 0)',
+      '                        if u not in seen and not AD_RE.search(u) and (cl == 0 or cl > 12000):',
+      '                            seen.add(u)',
+      '                            intercepted_images.append(u)',
+      '                except Exception:',
+      '                    pass',
+      '',
+      '            page.on("response", lambda r: asyncio.create_task(on_response(r)))',
+      '            await page.goto(url, wait_until="domcontentloaded", timeout=45000)',
+      '            await page.wait_for_timeout(1800)',
+      '',
+      '            # Scroll progressif pour déclencher le lazy-loading Webtoon/Manhwa',
+      '            await page.evaluate("""async () => {',
+      '                for (let y = 0; y < document.body.scrollHeight + 1200; y += 700) {',
+      '                    window.scrollTo(0, y);',
+      '                    await new Promise(r => setTimeout(r, 150));',
+      '                }',
+      '            }""")',
+      '            await page.wait_for_timeout(1200)',
+      '',
+      '            title = await page.title()',
+      '            final_url = page.url',
+      '            html = await page.content()',
+      '',
+      '            dom_images = await page.evaluate("""() => {',
+      '                const imgs = Array.from(document.querySelectorAll("img"));',
+      '                return imgs',
+      '                    .filter(i => (i.naturalWidth || i.width) >= 250 && (i.naturalHeight || i.height) >= 180)',
+      '                    .map(i => ({ url: i.currentSrc || i.src, w: i.naturalWidth || i.width, h: i.naturalHeight || i.height }));',
+      '            }""")',
+      '',
+      '            await browser.close()',
+      '            return {',
+      '                "title": title,',
+      '                "url": final_url,',
+      '                "html": html,',
+      '                "dom_images": dom_images,',
+      '                "intercepted_images": intercepted_images,',
+      '            }',
+      '    except Exception as e:',
+      '        raise HTTPException(status_code=500, detail=str(e))',
+      '',
+      '@app.get("/proxy-img")',
+      'async def proxy_image(url: str = Query(...), referer: str = Query("")):',
+      '    """Télécharge les images protégées par Anti-Hotlink avec le bon Referer."""',
+      '    headers = {',
+      '        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",',
+      '        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",',
+      '    }',
+      '    if referer:',
+      '        headers["Referer"] = referer',
+      '        parsed = urlparse(referer)',
+      '        headers["Origin"] = f"{parsed.scheme}://{parsed.netloc}"',
+      '    try:',
+      '        async with httpx.AsyncClient(follow_redirects=True, timeout=20.0) as client:',
+      '            r = await client.get(url, headers=headers)',
+      '            if r.status_code != 200:',
+      '                raise HTTPException(status_code=r.status_code, detail="Upstream image error")',
+      '            return Response(content=r.content, media_type=r.headers.get("content-type", "image/jpeg"))',
+      '    except HTTPException:',
+      '        raise',
+      '    except Exception as e:',
+      '        raise HTTPException(status_code=502, detail=str(e))',
+      '',
+      'if __name__ == "__main__":',
+      '    uvicorn.run(app, host="127.0.0.1", port=8000)'
+    ].join('\n');
+
+    // ==================== 1-CLICK CONSOLE GRABBER SNIPPET (For Cloudflare-locked open tabs) ====================
+    const CONSOLE_GRABBER_SNIPPET = "(()=>{const imgs=[...document.querySelectorAll('img')].map(i=>({url:i.dataset.url||i.dataset.src||i.dataset.lazySrc||i.dataset.original||i.currentSrc||i.src,w:i.naturalWidth||i.width||0,h:i.naturalHeight||i.height||0})).filter(x=>x.url&&/^https?:/i.test(x.url)&&!/bg_transparency|spinner|loading|blank|pixel/i.test(x.url)&&(x.w===0||x.w>=250));const unique=[...new Map(imgs.map(i=>[i.url,i])).values()];const payload=JSON.stringify({title:document.title,source_url:location.href,pages:unique},null,2);copy(payload);console.log('%c[ScanFlow] '+unique.length+' images copiées ! Collez dans ScanFlow -> Source HTML / Liens','color:#10b981;font-weight:bold;font-size:14px');})();";
+
+    // ==================== APPLICATION STATE ====================
+    const state = {
+      images: [],         // { id, url, displayUrl, selected, filteredByHeuristic, width, height, isBlob, referer }
+      chapterTitle: "Chapitre",
+      sourceUrl: "",
+      viewMode: "grid",   // 'grid' | 'webtoon' | 'reader'
+      minWidth: 200,
+      showFiltered: false,
+      useImageProxy: true,
+      bridgeOnline: false,
+      mdChaptersCache: [],
+      logs: [],
+      webtoonGap: false,
+      webtoonWidth: 80,
+      autoScrollActive: false,
+      autoScrollRaf: null,
+      readerIndex: 0,
+      readerZoom: 100,
+      lightboxIndex: 0,
+      exportFormat: "json",
+      history: [],
+      confirmCallback: null,
+      lang: "fr"
+    };
+
+    // Heuristic regex for filtering out ads, avatars, logos, UI badges
+    const AD_ICON_PATTERN = /(logo|avatar|icon|favicon|banner|discord|patreon|ko-fi|kofi|paypal|facebook|twitter|instagram|ads|adserver|doubleclick|gravatar|emoji|smiley|spinner|loading|placeholder|bg_transparency|thumb_small|button|badge|watermark|comment|profile|pixel\.gif|spacer\.gif|\.svg(\?|$))/i;
+
+    const FALLBACK_PLACEHOLDER = "https://placehold.co/800x1100/1e293b/94a3b8?text=Image+Bloquee+(Essayez+Bridge+Python)";
+
+    // ==================== DOM HELPERS & UTILITIES ====================
+    const $ = (id) => document.getElementById(id);
+
+    /**
+     * Escapes HTML special characters to prevent XSS in dynamic templates
+     */
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    /**
+     * Displays non-blocking toast messages (never uses alert())
+     */
+    function showToast(message, type = "info") {
+      const container = $("toastContainer");
+      const styles = {
+        success: "bg-emerald-600 text-white border-emerald-500",
+        error: "bg-rose-600 text-white border-rose-500",
+        warning: "bg-amber-500 text-slate-950 border-amber-400",
+        info: "bg-slate-900 dark:bg-indigo-600 text-white border-slate-700 dark:border-indigo-500"
+      };
+      const toast = document.createElement("div");
+      toast.className = `pointer-events-auto px-4 py-3 rounded-2xl border shadow-xl text-xs font-semibold flex items-center justify-between gap-3 transition-all duration-200 ${styles[type] || styles.info}`;
+      toast.innerHTML = `<span class="leading-snug">${escapeHtml(message)}</span>`;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.classList.add("opacity-0", "translate-y-1");
+        setTimeout(() => toast.remove(), 220);
+      }, 4000);
+    }
+
+    /**
+     * Custom in-app confirmation modal (never uses confirm())
+     */
+    function showConfirm(title, message, onConfirm) {
+      $("confirmTitle").textContent = title;
+      $("confirmMessage").textContent = message;
+      state.confirmCallback = onConfirm;
+      $("modalConfirm").classList.remove("hidden");
+    }
+
+    /**
+     * Reliable clipboard copy using document.execCommand('copy') for iFrame compatibility
+     */
+    function copyToClipboard(text, successMsg = "Copié dans le presse-papiers !") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        ta.style.top = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (ok) showToast(successMsg, "success");
+        else showToast("Impossible de copier automatiquement.", "warning");
+      } catch (err) {
+        showToast("Erreur copie : " + err.message, "error");
+      }
+    }
+
+    /**
+     * Triggers a browser download from a Blob
+     */
+    function triggerBlobDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+
+    /**
+     * Logs extraction pipeline events into the live diagnostic console
+     */
+    function addLog(msg, level = "info") {
+      const time = new Date().toLocaleTimeString();
+      state.logs.push({ time, msg, level });
+      if (state.logs.length > 60) state.logs.shift();
+
+      const badge = $("logCountBadge");
+      badge.textContent = state.logs.length;
+      badge.classList.remove("hidden");
+
+      const list = $("diagnosticLogList");
+      const colors = {
+        info: "text-slate-300",
+        success: "text-emerald-400",
+        warn: "text-amber-400",
+        error: "text-rose-400"
+      };
+      const row = document.createElement("div");
+      row.className = colors[level] || colors.info;
+      row.textContent = `[${time}] ${msg}`;
+      list.appendChild(row);
+      list.scrollTop = list.scrollHeight;
+    }
+
+    /**
+     * Checks silently if local Python Bridge (localhost:8000) is running
+     */
+    async function checkLocalBridgeHealth() {
+      const dot = $("bridgeStatusDot");
+      try {
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 1400);
+        const resp = await fetch("http://127.0.0.1:8000/health", { signal: ctrl.signal });
+        clearTimeout(tid);
+        if (resp.ok) {
+          state.bridgeOnline = true;
+          dot.className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0";
+          dot.title = "Bridge Python Local CONNECTÉ (localhost:8000)";
+          addLog("Bridge Python Local détecté sur http://127.0.0.1:8000 (Actif !)", "success");
+          return true;
+        }
+      } catch {
+        // Offline — normal when user hasn't started scraper_bridge.py
+      }
+      state.bridgeOnline = false;
+      dot.className = "w-2 h-2 rounded-full bg-slate-400 shrink-0";
+      dot.title = "Bridge Python Local hors ligne";
+      return false;
+    }
+
+    // ==================== URL & CHAPTER RESOLUTION ====================
+    /**
+     * Resolves website URL combined with optional chapter number ({ch} placeholder or smart chapter substitution)
+     */
+    function resolveTargetUrl() {
+      let url = $("inputSiteUrl").value.trim();
+      const ch = $("inputChapter").value.trim();
+      if (!url) return "";
+
+      if (!/^https?:\/\//i.test(url)) {
+        url = "https://" + url;
+      }
+
+      if (!ch) return url;
+
+      // Replace explicit {ch} or {chapter} placeholder
+      if (/\{ch(?:apter)?\}/i.test(url)) {
+        return url.replace(/\{ch(?:apter)?\}/gi, encodeURIComponent(ch));
+      }
+
+      // MangaDex title URLs handle chapter lookup via API, so keep base URL intact
+      if (/mangadex\.org\/title\//i.test(url)) {
+        return url;
+      }
+
+      // Smart replacement of existing chapter number in URL (e.g. /chapter-41/ -> /chapter-42/)
+      const chapPattern = /(\b(?:chapter|chapitre|ch|ep|episode)[-_\/]?)(\d+(?:\.\d+)?)/i;
+      if (chapPattern.test(url)) {
+        return url.replace(chapPattern, `$1${ch}`);
+      }
+
+      // Otherwise append standard chapter path
+      const trimmed = url.replace(/\/+$/, "");
+      return `${trimmed}/chapter-${ch}/`;
+    }
+
+    function updateResolvedPreview() {
+      const raw = $("inputSiteUrl").value.trim();
+      $("btnClearUrl").classList.toggle("hidden", !raw);
+      const resolved = resolveTargetUrl();
+      const preview = $("resolvedUrlPreview");
+      if (resolved && $("inputChapter").value.trim()) {
+        preview.classList.remove("hidden");
+        preview.querySelector("span").textContent = resolved;
+      } else {
+        preview.classList.add("hidden");
+      }
+    }
+
+    function stepChapter(delta) {
+      const input = $("inputChapter");
+      const current = parseFloat(input.value);
+      let nextVal;
+      if (!Number.isNaN(current)) {
+        nextVal = Math.max(0, current + delta);
+      } else {
+        // Try extracting chapter number from URL directly
+        const url = $("inputSiteUrl").value;
+        const m = url.match(/(?:chapter|chapitre|ch|ep|episode)[-_\/]?(\d+(?:\.\d+)?)/i);
+        nextVal = m ? Math.max(0, parseFloat(m[1]) + delta) : Math.max(1, delta);
+      }
+      input.value = String(nextVal);
+      updateResolvedPreview();
+      if ($("inputSiteUrl").value.trim()) {
+        extractFromUrl();
+      }
+    }
+
+    // ==================== IMAGE LOADING & FILTER HELPERS ====================
+    /**
+     * Builds the ordered image loading fallback chain to defeat 403 Anti-Hotlink protections
+     */
+    function buildImageCandidates(rawUrl, isBlob = false, referer = "") {
+      if (isBlob) return [rawUrl];
+      const list = [];
+      const clean = rawUrl.replace(/^https?:\/\//i, "");
+      const wsrv = `https://wsrv.nl/?url=${encodeURIComponent(clean)}&n=-1`;
+      const weserv = `https://images.weserv.nl/?url=${encodeURIComponent(clean)}&n=-1`;
+      const localProxy = state.bridgeOnline
+        ? `http://127.0.0.1:8000/proxy-img?url=${encodeURIComponent(rawUrl)}&referer=${encodeURIComponent(referer || state.sourceUrl || "")}`
+        : null;
+
+      if (localProxy) list.push(localProxy);
+      if (state.useImageProxy) {
+        list.push(wsrv, rawUrl, weserv);
+      } else {
+        list.push(rawUrl, wsrv, weserv);
+      }
+      return [...new Set(list)];
+    }
+
+    function getDisplayUrl(rawUrl, isBlob = false, referer = "") {
+      return buildImageCandidates(rawUrl, isBlob, referer)[0] || rawUrl;
+    }
+
+    /**
+     * Attaches an automatic multi-proxy retry handler to an <img> tag so 403 images recover silently
+     */
+    function attachImageAutoFallback(imgEl, imgObj) {
+      const candidates = buildImageCandidates(imgObj.url, imgObj.isBlob, imgObj.referer);
+      let attempt = 0;
+      imgEl.referrerPolicy = "no-referrer";
+      imgEl.src = candidates[0];
+      imgEl.onerror = () => {
+        attempt += 1;
+        if (attempt < candidates.length) {
+          imgEl.src = candidates[attempt];
+        } else {
+          imgEl.onerror = null;
+          imgEl.src = FALLBACK_PLACEHOLDER;
+        }
+      };
+    }
+
+    /**
+     * Returns currently visible images respecting smart filters
+     */
+    function getVisibleImages() {
+      if (state.showFiltered) return state.images;
+      return state.images.filter((img) => {
+        if (img.filteredByHeuristic) return false;
+        if (img.width > 0 && img.width < state.minWidth) return false;
+        return true;
+      });
+    }
+
+    // ==================== CORE EXTRACTION ENGINE (Keiyoushi / Gallery-DL / Grab-Those-Images Inspired) ====================
+    function setLoading(active, text = "Extraction en cours...", sub = "") {
+      $("loadingBanner").classList.toggle("hidden", !active);
+      $("loadingText").textContent = text;
+      $("loadingSub").textContent = sub;
+      $("btnExtractUrl").disabled = active;
+      $("btnExtractUrl").classList.toggle("opacity-60", active);
+    }
+
+    /**
+     * Detects Cloudflare Turnstile / DDoS-Guard / Bot challenge pages so we never fail silently
+     */
+    function isCloudflareChallenge(html) {
+      if (!html || html.length > 90000) return false;
+      return /(Just a moment\.\.\.|Checking your browser|cf-browser-verification|challenges\.cloudflare\.com\/turnstile|Attention Required!\s*\|\s*Cloudflare|DDoS-Guard|Enable JavaScript and cookies to continue)/i.test(html);
+    }
+
+    /**
+     * Clean & resolve an image URL (fixes Madara newlines/tabs, escaped slashes, unicode escapes, &amp;)
+     */
+    function normalizeExtractedUrl(raw, baseUrl = "") {
+      if (!raw || typeof raw !== "string") return null;
+      let cleaned = raw
+        .replace(/\\u002[fF]/g, "/")
+        .replace(/\\\//g, "/")
+        .replace(/&amp;/g, "&")
+        .replace(/[\r\n\t]+/g, "")
+        .trim()
+        .replace(/^['"]|['"]$/g, "");
+
+      if (!cleaned || cleaned.startsWith("data:") || cleaned.startsWith("javascript:") || cleaned.startsWith("#")) return null;
+      if (cleaned.startsWith("//")) cleaned = "https:" + cleaned;
+      try {
+        const resolved = baseUrl ? new URL(cleaned, baseUrl).href : new URL(cleaned).href;
+        if (!/^https?:\/\//i.test(resolved)) return null;
+        return resolved;
+      } catch {
+        return null;
+      }
+    }
+
+    /**
+     * Helper to extract real image URL from an <img> element across all Manga/Webtoon lazy-load attributes
+     */
+    function getImgElementUrl(img) {
+      const attrs = [
+        "data-src",
+        "data-lazy-src",
+        "data-original",
+        "data-url",
+        "data-full-url",
+        "data-image",
+        "data-img",
+        "data-echo",
+        "data-cfsrc",
+        "data-ks-lazyload",
+        "src"
+      ];
+      for (const attr of attrs) {
+        const val = img.getAttribute(attr);
+        if (val) {
+          const t = val.replace(/[\r\n\t]+/g, "").trim();
+          if (t && !t.startsWith("data:") && !/(spinner|loading|blank|pixel|spacer|bg_transparency)\.(gif|png|svg)/i.test(t) && t.length > 4) {
+            return t;
+          }
+        }
+      }
+      const srcset = img.getAttribute("srcset") || img.getAttribute("data-srcset");
+      if (srcset) {
+        const parts = srcset.split(",").map((p) => p.trim().split(/\s+/)[0]).filter(Boolean);
+        if (parts.length) return parts[parts.length - 1];
+      }
+      return "";
+    }
+
+    /**
+     * Parses HTML text, JSON manifest (from Grabber/API), or plain URL list into chapter images
+     */
+    function parseImagesFromSource(sourceText, baseUrl = "") {
+      const trimmed = (sourceText || "").trim();
+      const dedupe = (arr) => {
+        const out = [];
+        const seen = new Set();
+        for (const item of arr) {
+          const url = typeof item === "string" ? normalizeExtractedUrl(item, baseUrl) : normalizeExtractedUrl(item?.url, baseUrl);
+          if (url && !seen.has(url)) {
+            seen.add(url);
+            out.push(typeof item === "object" && item ? { ...item, url } : url);
+          }
+        }
+        return out;
+      };
+
+      // 0. Direct JSON paste (e.g. from our 1-Click F12 Console Grabber or Export JSON)
+      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          const list = Array.isArray(parsed) ? parsed : (parsed.pages || parsed.images || parsed.urls || []);
+          const urls = dedupe(list.map((x) => (typeof x === "string" ? x : { url: x.url || x.src || x.image, width: x.w || x.width || 0, height: x.h || x.height || 0 })));
+          if (urls.length) {
+            return { title: parsed.title || "JSON importé", urls, cms: "JSON Direct", isMadara: false };
+          }
+        } catch {
+          // Not valid JSON, continue parsing as text/HTML
+        }
+      }
+
+      // 1. Plain list of URLs (no HTML tags)
+      if (!/<[a-z][\s\S]*>/i.test(trimmed)) {
+        const lines = trimmed.split(/[\r\n\s,]+/).filter((l) => /^https?:\/\//i.test(l.trim()));
+        return { title: "Liste d'images", urls: dedupe(lines), cms: "Liste URLs", isMadara: false };
+      }
+
+      const doc = new DOMParser().parseFromString(trimmed, "text/html");
+      const pageTitle = (doc.querySelector("title")?.textContent || "").trim() || "Chapitre extrait";
+      const detectedUrl =
+        baseUrl ||
+        doc.querySelector("link[rel='canonical']")?.getAttribute("href") ||
+        doc.querySelector("meta[property='og:url']")?.getAttribute("content") ||
+        "";
+      if (!baseUrl && detectedUrl) baseUrl = detectedUrl;
+      const isMadara = /wp-manga|reading-content|madara/i.test(trimmed);
+
+      // 2. MangaThemesia / MangaStream: ts_reader.run({... "images": [...] ...})
+      const tsMatch = trimmed.match(/ts_reader\.run\s*\(\s*(\{[\s\S]*?\})\s*\)/i);
+      if (tsMatch) {
+        try {
+          const tsObj = JSON.parse(tsMatch[1]);
+          const imgs = tsObj?.sources?.[0]?.images || tsObj?.images || [];
+          const clean = dedupe(imgs);
+          if (clean.length) {
+            return { title: pageTitle, urls: clean, cms: "MangaThemesia (ts_reader.run)", isMadara };
+          }
+        } catch {
+          const arrMatch = tsMatch[1].match(/"images"\s*:\s*\[([\s\S]*?)\]/i);
+          if (arrMatch) {
+            const rawUrls = arrMatch[1].match(/"(https?:[^"]+)"/g) || [];
+            const clean = dedupe(rawUrls.map((s) => s.slice(1, -1)));
+            if (clean.length) {
+              return { title: pageTitle, urls: clean, cms: "MangaThemesia (ts_reader regex)", isMadara };
+            }
+          }
+        }
+      }
+
+      // 3. Dedicated Manga Reader DOM Containers (Keiyoushi / MangaLoader selectors)
+      const readerSelectors = [
+        ".reading-content img",
+        ".page-break img",
+        "img.wp-manga-chapter-img",
+        "#readerarea img",
+        ".container-chapter-reader img",
+        "#_imageList img",
+        ".vung-doc img",
+        ".chapter-content img",
+        ".chapter_content img",
+        "#chapter-reader img",
+        ".reader-main img",
+        ".chapter-images img",
+        "[class*='chapter-page'] img",
+        "[class*='reader-page'] img",
+        "[data-page] img"
+      ];
+
+      for (const sel of readerSelectors) {
+        const nodes = doc.querySelectorAll(sel);
+        if (nodes.length >= 2) {
+          const urls = dedupe(Array.from(nodes).map(getImgElementUrl));
+          if (urls.length >= 2) {
+            return { title: pageTitle, urls, cms: `Conteneur DOM (${sel})`, isMadara, detectedUrl };
+          }
+        }
+      }
+
+      // 4. Embedded JS Arrays (Bato.to imgHttps, chapter_images, imgList, etc.)
+      const jsArrayPatterns = [
+        /(?:imgHttps|imgHttpLis|chapter_images|chapterImages|chapter_preloaded_images|imageList|imgList|lstImages|pages)\s*[:=]\s*\[([\s\S]{20,}?)\]/gi
+      ];
+      for (const pat of jsArrayPatterns) {
+        let m;
+        while ((m = pat.exec(trimmed)) !== null) {
+          const quoted = m[1].match(/['"](https?:\\?\/\\?\/[^'"]+)['"]/g) || [];
+          const urls = dedupe(quoted.map((s) => s.slice(1, -1)));
+          if (urls.length >= 2) {
+            return { title: pageTitle, urls, cms: "Tableau JS intégré", isMadara };
+          }
+        }
+      }
+
+      // 5. Next.js (__NEXT_DATA__)
+      const nextDataEl = doc.querySelector("script#__NEXT_DATA__");
+      if (nextDataEl && nextDataEl.textContent) {
+        const matches = nextDataEl.textContent.match(/https?:\\?\/\\?\/[^"'\s<>\\]+\.(?:jpe?g|png|webp|avif)(?:\?[^"'\s<>\\]*)?/gi) || [];
+        const urls = dedupe(matches.filter((u) => !AD_ICON_PATTERN.test(u)));
+        if (urls.length >= 2) {
+          return { title: pageTitle, urls, cms: "Next.js (__NEXT_DATA__)", isMadara };
+        }
+      }
+
+      // 6. General Fallback: all <img> + <picture source> + <script> image URLs
+      const fallbackUrls = [];
+      doc.querySelectorAll("img").forEach((img) => {
+        const u = getImgElementUrl(img);
+        if (u) fallbackUrls.push(u);
+      });
+      doc.querySelectorAll("picture source").forEach((src) => {
+        const srcset = src.getAttribute("srcset") || src.getAttribute("data-srcset");
+        if (srcset) {
+          const first = srcset.split(",")[0]?.trim().split(/\s+/)[0];
+          if (first) fallbackUrls.push(first);
+        }
+      });
+      const imgUrlRegex = /https?:\\?\/\\?\/[^"'\s<>\\]+\.(?:jpe?g|png|webp|avif)(?:\?[^"'\s<>\\]*)?/gi;
+      doc.querySelectorAll("script").forEach((script) => {
+        const content = script.textContent || "";
+        if (content.length < 20) return;
+        const matches = content.match(imgUrlRegex);
+        if (matches) matches.forEach((m) => fallbackUrls.push(m));
+      });
+
+      return { title: pageTitle, urls: dedupe(fallbackUrls), cms: "Analyse Générique HTML/JS", isMadara, detectedUrl };
+    }
+
+    /**
+     * Fetches text or JSON through Direct (optional) + Resilient CORS Proxy Waterfall
+     */
+    async function fetchResilient(targetUrl, { engine = "auto", tryDirectFirst = false, expectJson = false } = {}) {
+      const proxies = {
+        corsproxy: {
+          name: "CorsProxy.io",
+          fetch: async (u, sig) => {
+            const r = await fetch(`https://corsproxy.io/?url=${encodeURIComponent(u)}`, { signal: sig });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return await r.text();
+          }
+        },
+        allorigins: {
+          name: "AllOrigins JSON",
+          fetch: async (u, sig) => {
+            const r = await fetch(`https://api.allorigins.win/get?url=${encodeURIComponent(u)}`, { signal: sig });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const j = await r.json();
+            if (!j || typeof j.contents !== "string" || !j.contents.length) throw new Error("Contenu vide");
+            return j.contents;
+          }
+        },
+        allorigins_raw: {
+          name: "AllOrigins Raw",
+          fetch: async (u, sig) => {
+            const r = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`, { signal: sig });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return await r.text();
+          }
+        },
+        corslol: {
+          name: "CORS.lol",
+          fetch: async (u, sig) => {
+            const r = await fetch(`https://api.cors.lol/?url=${encodeURIComponent(u)}`, { signal: sig });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return await r.text();
+          }
+        },
+        x2u: {
+          name: "X2U Proxy",
+          fetch: async (u, sig) => {
+            const r = await fetch(`https://cors.x2u.in/${u}`, { signal: sig });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return await r.text();
+          }
+        }
+      };
+
+      const chain = [];
+      if (tryDirectFirst) {
+        chain.push({
+          name: "Direct Fetch",
+          fetch: async (u, sig) => {
+            const r = await fetch(u, { signal: sig });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            return await r.text();
+          }
+        });
+      }
+
+      if (engine === "auto") {
+        chain.push(proxies.corsproxy, proxies.allorigins, proxies.corslol, proxies.x2u, proxies.allorigins_raw);
+      } else if (proxies[engine]) {
+        chain.push(proxies[engine]);
+      } else {
+        chain.push(proxies.corsproxy, proxies.allorigins);
+      }
+
+      let lastErr = null;
+      let sawCloudflare = false;
+
+      for (const step of chain) {
+        try {
+          setLoading(true, `Requête via ${step.name}...`, targetUrl.slice(0, 42));
+          addLog(`Tentative [${step.name}] → ${targetUrl}`, "info");
+
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), 14000);
+          const text = await step.fetch(targetUrl, ctrl.signal);
+          clearTimeout(tid);
+
+          if (expectJson) {
+            const parsed = JSON.parse(text);
+            addLog(`Succès JSON via ${step.name}`, "success");
+            return parsed;
+          }
+
+          if (isCloudflareChallenge(text)) {
+            sawCloudflare = true;
+            addLog(`${step.name} bloqué par Cloudflare (Just a moment / Turnstile)`, "warn");
+            continue;
+          }
+
+          if (text && text.length > 150) {
+            addLog(`Page HTML récupérée via ${step.name} (${(text.length / 1024).toFixed(1)} Ko)`, "success");
+            return text;
+          }
+          throw new Error("Réponse vide");
+        } catch (err) {
+          lastErr = err;
+          addLog(`Échec [${step.name}] : ${err.name === "AbortError" ? "Timeout (14s)" : err.message}`, "warn");
+        }
+      }
+
+      if (sawCloudflare) {
+        throw new Error("Site protégé par Cloudflare ! Utilisez l'onglet 'Source HTML / Grabber F12' ou le Bridge Python Local.");
+      }
+      throw lastErr || new Error("Tous les proxys ont échoué.");
+    }
+
+    /**
+     * Native MangaDex Extractor (CORS-Resilient via Proxy Fallback)
+     */
+    async function extractMangaDexChapterById(chapterId, engine = "auto") {
+      setLoading(true, "Connexion à l'API MangaDex...", chapterId.slice(0, 8));
+      addLog(`MangaDex API : chargement chapitre ${chapterId}`, "info");
+
+      const metaJson = await fetchResilient(`https://api.mangadex.org/chapter/${chapterId}`, {
+        engine,
+        tryDirectFirst: true,
+        expectJson: true
+      });
+      const attrs = metaJson?.data?.attributes || {};
+      const title = `MangaDex — Ch. ${attrs.chapter || "?"}${attrs.title ? " : " + attrs.title : ""}`;
+
+      const serverJson = await fetchResilient(`https://api.mangadex.org/at-home/server/${chapterId}`, {
+        engine,
+        tryDirectFirst: true,
+        expectJson: true
+      });
+
+      const baseUrl = serverJson.baseUrl;
+      const hash = serverJson.chapter?.hash;
+      const files = serverJson.chapter?.data?.length ? serverJson.chapter.data : (serverJson.chapter?.dataSaver || []);
+      const folder = serverJson.chapter?.data?.length ? "data" : "data-saver";
+
+      if (!baseUrl || !hash || !files.length) {
+        throw new Error("Ce chapitre MangaDex est hébergé sur un site externe (externalUrl) ou ne contient aucune page.");
+      }
+
+      const urls = files.map((file) => `${baseUrl}/${folder}/${hash}/${file}`);
+      addLog(`MangaDex At-Home : ${urls.length} pages trouvées (${folder})`, "success");
+      return { title, urls };
+    }
+
+    async function extractMangaDexFromTitleUrl(mangaId, desiredChapter, engine = "auto") {
+      setLoading(true, "Recherche des chapitres sur MangaDex API...", mangaId.slice(0, 8));
+      addLog(`MangaDex Title détecté (${mangaId}) — recherche du chapitre "${desiredChapter || "premier"}"`, "info");
+
+      const feedUrl = `https://api.mangadex.org/manga/${mangaId}/feed?limit=100&order[chapter]=asc&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica`;
+      const feedJson = await fetchResilient(feedUrl, { engine, tryDirectFirst: true, expectJson: true });
+
+      const chapters = (feedJson?.data || []).filter((c) => !c.attributes?.externalUrl && (c.attributes?.pages || 0) > 0);
+      if (!chapters.length) {
+        throw new Error("Aucun chapitre lisible directement sur MangaDex pour ce titre (possiblement lien externe).");
+      }
+
+      state.mdChaptersCache = chapters;
+      const sel = $("selectMdChapter");
+      sel.innerHTML = "";
+      chapters.forEach((ch) => {
+        const a = ch.attributes || {};
+        const opt = document.createElement("option");
+        opt.value = ch.id;
+        opt.textContent = `Ch. ${a.chapter || "?"} [${(a.translatedLanguage || "?").toUpperCase()}] — ${a.pages}p${a.title ? " — " + a.title : ""}`;
+        sel.appendChild(opt);
+      });
+      $("mdPickerLabel").textContent = `${chapters.length} chapitres MangaDex disponibles :`;
+      $("mdChapterPickerBar").classList.remove("hidden");
+
+      let picked = null;
+      if (desiredChapter) {
+        const matches = chapters.filter((c) => String(c.attributes?.chapter) === String(desiredChapter));
+        if (matches.length) {
+          picked = matches.find((c) => c.attributes?.translatedLanguage === "en")
+            || matches.find((c) => c.attributes?.translatedLanguage === "fr")
+            || matches.find((c) => c.attributes?.translatedLanguage === "ar")
+            || matches[0];
+        }
+      }
+      if (!picked) {
+        picked = chapters.find((c) => c.attributes?.translatedLanguage === "en") || chapters[0];
+      }
+
+      sel.value = picked.id;
+      return await extractMangaDexChapterById(picked.id, engine);
+    }
+
+    /**
+     * Fetches via Local Python Bridge (Playwright + Network Interception)
+     */
+    async function extractViaLocalBridge(targetUrl) {
+      setLoading(true, "Extraction via Bridge Python Local (Playwright + Réseau)...", "localhost:8000");
+      addLog(`Envoi au Bridge Python Local → ${targetUrl}`, "info");
+      const resp = await fetch(`http://127.0.0.1:8000/extract?url=${encodeURIComponent(targetUrl)}`);
+      if (!resp.ok) {
+        const txt = await resp.text();
+        throw new Error(`Bridge Local HTTP ${resp.status} : ${txt.slice(0, 120)}`);
+      }
+      const data = await resp.json();
+
+      if (Array.isArray(data.dom_images) && data.dom_images.length >= 2) {
+        addLog(`Bridge Local : ${data.dom_images.length} images DOM HD capturées !`, "success");
+        return {
+          title: data.title || "Chapitre (Bridge Local)",
+          urls: data.dom_images.map((i) => ({ url: i.url, width: i.w, height: i.h }))
+        };
+      }
+      if (Array.isArray(data.intercepted_images) && data.intercepted_images.length >= 2) {
+        addLog(`Bridge Local : ${data.intercepted_images.length} images interceptées sur le réseau !`, "success");
+        return { title: data.title || "Chapitre (Bridge Local)", urls: data.intercepted_images };
+      }
+      const parsed = parseImagesFromSource(data.html || "", data.url || targetUrl);
+      addLog(`Bridge Local HTML (${parsed.cms}) : ${parsed.urls.length} images trouvées`, "success");
+      return { title: data.title || parsed.title, urls: parsed.urls };
+    }
+
+    /**
+     * Main URL extraction handler
+     */
+    async function extractFromUrl() {
+      const rawInputUrl = $("inputSiteUrl").value.trim();
+      const chInput = $("inputChapter").value.trim();
+      const targetUrl = resolveTargetUrl();
+      if (!targetUrl) {
+        showToast("Veuillez saisir un lien de site ou de chapitre.", "warning");
+        return;
+      }
+
+      $("mdChapterPickerBar").classList.add("hidden");
+      const engine = $("selectEngine").value;
+      setLoading(true, "Analyse du lien en cours...", "");
+      addLog(`=== Nouvelle extraction : ${targetUrl} (Moteur: ${engine}) ===`, "info");
+
+      try {
+        // 1. Native MangaDex Support (/chapter/{id} and /title/{id} + Chapter #)
+        const mdChapMatch = rawInputUrl.match(/mangadex\.org\/chapter\/([a-f0-9-]{36})/i);
+        if (mdChapMatch) {
+          const md = await extractMangaDexChapterById(mdChapMatch[1], engine === "local" ? "auto" : engine);
+          loadExtractedImages(md.urls, md.title, targetUrl);
+          saveToHistory(md.title, targetUrl, md.urls.length);
+          showToast(`${md.urls.length} pages extraites depuis MangaDex !`, "success");
+          return;
+        }
+
+        const mdTitleMatch = rawInputUrl.match(/mangadex\.org\/title\/([a-f0-9-]{36})/i);
+        if (mdTitleMatch) {
+          const md = await extractMangaDexFromTitleUrl(mdTitleMatch[1], chInput, engine === "local" ? "auto" : engine);
+          loadExtractedImages(md.urls, md.title, rawInputUrl);
+          saveToHistory(md.title, rawInputUrl, md.urls.length);
+          showToast(`${md.urls.length} pages extraites depuis MangaDex !`, "success");
+          return;
+        }
+
+        // 2. Local Python Bridge if selected OR active in Auto mode
+        if (engine === "local" || (engine === "auto" && state.bridgeOnline)) {
+          try {
+            const bridgeRes = await extractViaLocalBridge(targetUrl);
+            if (bridgeRes.urls.length) {
+              loadExtractedImages(bridgeRes.urls, bridgeRes.title, targetUrl);
+              saveToHistory(bridgeRes.title, targetUrl, bridgeRes.urls.length);
+              showToast(`${bridgeRes.urls.length} images extraites via Bridge Python Local !`, "success");
+              return;
+            }
+          } catch (bridgeErr) {
+            if (engine === "local") throw bridgeErr;
+            addLog(`Bridge Local indisponible, bascule sur Multi-Proxy... (${bridgeErr.message})`, "warn");
+          }
+        }
+
+        // 3. General website fetch via resilient multi-proxy chain
+        let html = await fetchResilient(targetUrl, { engine, tryDirectFirst: false, expectJson: false });
+        let parsed = parseImagesFromSource(html, targetUrl);
+        addLog(`CMS / Méthode détectée : ${parsed.cms} → ${parsed.urls.length} images`, parsed.urls.length ? "success" : "warn");
+
+        // 4. Madara WP Pagination Trick: retry with ?style=list if <= 1 image
+        if (parsed.isMadara && parsed.urls.length <= 1 && !targetUrl.includes("style=list")) {
+          const sep = targetUrl.includes("?") ? "&" : "?";
+          const listUrl = `${targetUrl}${sep}style=list`;
+          addLog(`Madara paginé détecté (<=1 image) → nouvelle tentative avec ?style=list`, "info");
+          try {
+            html = await fetchResilient(listUrl, { engine, tryDirectFirst: false, expectJson: false });
+            const retryParsed = parseImagesFromSource(html, listUrl);
+            if (retryParsed.urls.length > parsed.urls.length) {
+              parsed = retryParsed;
+              addLog(`Succès ?style=list → ${parsed.urls.length} images !`, "success");
+            }
+          } catch {
+            // Keep initial result
+          }
+        }
+
+        if (!parsed.urls.length) {
+          $("diagnosticPanel").classList.remove("hidden");
+          showToast("0 image trouvée (site JS/Cloudflare ?). Utilisez l'onglet 'Source HTML / Grabber F12' ou le Bridge Python.", "warning");
+          return;
+        }
+
+        loadExtractedImages(parsed.urls, parsed.title || "Chapitre extrait", targetUrl);
+        saveToHistory(parsed.title || "Chapitre extrait", targetUrl, parsed.urls.length);
+        showToast(`${parsed.urls.length} images extraites (${parsed.cms}) !`, "success");
+      } catch (err) {
+        console.error("Extraction error:", err);
+        addLog(`ERREUR : ${err.message}`, "error");
+        $("diagnosticPanel").classList.remove("hidden");
+        showToast(err.message, "error");
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    /**
+     * Loads an array of URLs (or local Blob objects) into workspace state
+     */
+    function loadExtractedImages(items, title, sourceUrl = "", isBlobList = false) {
+      state.images.forEach((img) => {
+        if (img.isBlob && img.url.startsWith("blob:")) {
+          try { URL.revokeObjectURL(img.url); } catch {}
+        }
+      });
+
+      state.chapterTitle = title || "Chapitre";
+      state.sourceUrl = sourceUrl;
+      state.readerIndex = 0;
+
+      state.images = items.map((item, idx) => {
+        const url = typeof item === "string" ? item : item.url;
+        const isBlob = isBlobList || url.startsWith("blob:");
+        const filteredByHeuristic = !isBlob && AD_ICON_PATTERN.test(url);
+        return {
+          id: `img_${Date.now()}_${idx}`,
+          url,
+          referer: sourceUrl,
+          displayUrl: getDisplayUrl(url, isBlob, sourceUrl),
+          selected: !filteredByHeuristic,
+          filteredByHeuristic,
+          width: typeof item === "object" && item.width ? item.width : 0,
+          height: typeof item === "object" && item.height ? item.height : 0,
+          isBlob
+        };
+      });
+
+      renderWorkspace();
+    }
+
+    // ==================== INTERACTIVE DEMO WEBTOON GENERATOR (Blob URLs, NO base64) ====================
+    async function loadDemoWebtoon() {
+      setLoading(true, "Génération d'un chapitre démo Manhwa/Manhua (EN / KR / CN)...", "5 planches");
+      try {
+        const panels = [
+          {
+            bg: ["#0f172a", "#312e81", "#1e1b4b"],
+            accent: "#818cf8",
+            tag: "CHAPTER 42 — EPISODE DEMO",
+            bubbles: [
+              { x: 90, y: 180, w: 340, h: 150, text: ["THE GATE IS OPENING!", "EVERYONE FALL BACK!"] },
+              { x: 370, y: 820, w: 350, h: 170, text: ["NO... I WON'T RUN", "THIS TIME. SYSTEM,", "ACTIVATE AWAKENING!"] }
+            ],
+            sfx: "KRAAAACK!!"
+          },
+          {
+            bg: ["#1e1b4b", "#581c87", "#0f172a"],
+            accent: "#e879f9",
+            tag: "MANHWA — KOREAN SAMPLE",
+            bubbles: [
+              { x: 110, y: 200, w: 340, h: 160, text: ["일찍 나오셨네요?", "아직 출근 시간 전인데..."] },
+              { x: 360, y: 840, w: 340, h: 150, text: ["아, 안녕하세요!", "이틀이나 자리를 비웠으니까요."] }
+            ],
+            sfx: "번쩍!!"
+          },
+          {
+            bg: ["#0c4a6e", "#1e293b", "#090d16"],
+            accent: "#38bdf8",
+            tag: "MANHUA — CHINESE SAMPLE",
+            bubbles: [
+              { x: 100, y: 210, w: 350, h: 160, text: ["很可惜，後來只留下", "四個活口，其他人跑了。"] },
+              { x: 360, y: 860, w: 350, h: 160, text: ["準男爵，您辛苦了！", "幸好凱普爾還活著。"] }
+            ],
+            sfx: "轟隆!!"
+          },
+          {
+            bg: ["#3f0e1c", "#7f1d1d", "#18181b"],
+            accent: "#fb7185",
+            tag: "CLIMAX PANEL — ACTION STRIP",
+            bubbles: [
+              { x: 140, y: 240, w: 460, h: 170, text: ["[SYSTEM NOTIFICATION]", "NEW SKILL UNLOCKED:", "SOVEREIGN'S DOMAIN LV.9"] },
+              { x: 220, y: 900, w: 380, h: 150, text: ["LET'S FINISH THIS", "IN ONE STRIKE!"] }
+            ],
+            sfx: "WHOOOSH!!"
+          },
+          {
+            bg: ["#064e3b", "#0f172a", "#020617"],
+            accent: "#34d399",
+            tag: "END OF CHAPTER 42",
+            bubbles: [
+              { x: 160, y: 420, w: 480, h: 190, text: ["PERFECT FOR PADDLEOCR!", "TEST THE 1800PX SLICER", "OR DOWNLOAD AS ZIP!"] }
+            ],
+            sfx: "FIN."
+          }
+        ];
+
+        const generated = [];
+        for (let i = 0; i < panels.length; i++) {
+          const p = panels[i];
+          const canvas = document.createElement("canvas");
+          canvas.width = 800;
+          canvas.height = 1350;
+          const ctx = canvas.getContext("2d");
+
+          const grad = ctx.createLinearGradient(0, 0, 800, 1350);
+          grad.addColorStop(0, p.bg[0]);
+          grad.addColorStop(0.5, p.bg[1]);
+          grad.addColorStop(1, p.bg[2]);
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, 800, 1350);
+
+          ctx.save();
+          ctx.strokeStyle = p.accent;
+          ctx.globalAlpha = 0.16;
+          ctx.lineWidth = 3;
+          for (let r = 0; r < 40; r++) {
+            const angle = (r / 40) * Math.PI * 2;
+            ctx.beginPath();
+            ctx.moveTo(400 + Math.cos(angle) * 140, 675 + Math.sin(angle) * 140);
+            ctx.lineTo(400 + Math.cos(angle) * 900, 675 + Math.sin(angle) * 900);
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 6;
+          ctx.strokeRect(32, 42, 736, 580);
+          ctx.strokeRect(32, 665, 736, 635);
+
+          const aura = ctx.createRadialGradient(400, 670, 30, 400, 670, 290);
+          aura.addColorStop(0, p.accent);
+          aura.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.globalAlpha = 0.35;
+          ctx.fillStyle = aura;
+          ctx.beginPath();
+          ctx.arc(400, 670, 290, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+
+          ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+          ctx.fillRect(48, 58, 360, 42);
+          ctx.fillStyle = p.accent;
+          ctx.font = "bold 18px Inter, sans-serif";
+          ctx.fillText(`${p.tag}  •  #${i + 1}`, 64, 85);
+
+          ctx.save();
+          ctx.translate(400, 645);
+          ctx.rotate(-0.08);
+          ctx.font = "900 72px Inter, sans-serif";
+          ctx.textAlign = "center";
+          ctx.lineWidth = 10;
+          ctx.strokeStyle = "#020617";
+          ctx.strokeText(p.sfx, 0, 0);
+          ctx.fillStyle = p.accent;
+          ctx.fillText(p.sfx, 0, 0);
+          ctx.restore();
+
+          p.bubbles.forEach((b) => {
+            ctx.save();
+            ctx.fillStyle = "#ffffff";
+            ctx.strokeStyle = "#0f172a";
+            ctx.lineWidth = 5;
+
+            ctx.beginPath();
+            ctx.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w / 2, b.h / 2, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = "#0f172a";
+            ctx.font = "bold 24px Inter, sans-serif";
+            ctx.textAlign = "center";
+            const lineH = 34;
+            const startY = b.y + b.h / 2 - ((b.text.length - 1) * lineH) / 2 + 8;
+            b.text.forEach((line, li) => {
+              ctx.fillText(line, b.x + b.w / 2, startY + li * lineH);
+            });
+            ctx.restore();
+          });
+
+          const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+          const blobUrl = URL.createObjectURL(blob);
+          generated.push({ url: blobUrl, width: 800, height: 1350 });
+        }
+
+        loadExtractedImages(generated, "Démo Webtoon — Ch. 42 (EN/KR/CN)", "demo://webtoon-ch-42", true);
+        showToast("Chapitre démo Webtoon chargé (5 planches HD) !", "success");
+      } catch (err) {
+        showToast("Erreur démo : " + err.message, "error");
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    // ==================== RENDERING WORKSPACE VIEWS ====================
+    function renderWorkspace() {
+      const hasAny = state.images.length > 0;
+      $("emptyState").classList.toggle("hidden", hasAny);
+      $("workspaceBar").classList.toggle("hidden", !hasAny);
+
+      if (!hasAny) {
+        $("view-grid").classList.add("hidden");
+        $("view-webtoon").classList.add("hidden");
+        $("view-reader").classList.add("hidden");
+        stopAutoScroll();
+        return;
+      }
+
+      const visible = getVisibleImages();
+      const filteredCount = state.images.length - state.images.filter((i) => !i.filteredByHeuristic && !(i.width > 0 && i.width < state.minWidth)).length;
+      const selectedCount = visible.filter((i) => i.selected).length;
+
+      $("chapterTitleBadge").textContent = state.chapterTitle;
+      $("statsCount").textContent = `${visible.length} images • ${selectedCount} sél.`;
+      $("statsFiltered").textContent = `${filteredCount} filtrées`;
+      $("statsFiltered").classList.toggle("hidden", filteredCount === 0);
+
+      $("view-grid").classList.toggle("hidden", state.viewMode !== "grid");
+      $("view-webtoon").classList.toggle("hidden", state.viewMode !== "webtoon");
+      $("view-reader").classList.toggle("hidden", state.viewMode !== "reader");
+
+      if (state.viewMode !== "webtoon") stopAutoScroll();
+
+      if (state.viewMode === "grid") renderGridView(visible);
+      else if (state.viewMode === "webtoon") renderWebtoonView(visible);
+      else if (state.viewMode === "reader") renderReaderView(visible);
+
+      lucide.createIcons();
+    }
+
+    /**
+     * Renders the interactive card grid with selection, reorder, zoom, and dimension auto-detection
+     */
+    function renderGridView(visible) {
+      const container = $("view-grid");
+      container.innerHTML = "";
+
+      if (!visible.length) {
+        container.innerHTML = `
+          <div class="col-span-full p-10 text-center rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-500">
+            Toutes les images ont été masquées par les filtres. Baissez la largeur minimale ou cochez "Afficher pubs/icônes".
+          </div>`;
+        return;
+      }
+
+      visible.forEach((imgObj, visIdx) => {
+        const realIdx = state.images.findIndex((x) => x.id === imgObj.id);
+        const pageNum = String(visIdx + 1).padStart(2, "0");
+        const isFiltered = imgObj.filteredByHeuristic || (imgObj.width > 0 && imgObj.width < state.minWidth);
+
+        const card = document.createElement("div");
+        card.className = `group relative rounded-2xl overflow-hidden bg-white dark:bg-slate-900 border-2 transition-all duration-150 shadow-sm hover:shadow-xl ${
+          imgObj.selected
+            ? "border-indigo-500/80 dark:border-indigo-500/70"
+            : "border-slate-200 dark:border-slate-800 opacity-75"
+        }`;
+
+        card.innerHTML = `
+          <div class="absolute top-2 inset-x-2 z-10 flex items-center justify-between gap-1">
+            <label class="inline-flex items-center gap-1.5 px-2 py-1 rounded-xl bg-slate-950/75 backdrop-blur-md text-white text-[11px] font-bold cursor-pointer select-none">
+              <input type="checkbox" data-action="toggle" data-id="${imgObj.id}" ${imgObj.selected ? "checked" : ""} class="w-3.5 h-3.5 accent-indigo-500 cursor-pointer" />
+              <span>#${pageNum}</span>
+            </label>
+            ${isFiltered ? `<span class="px-2 py-0.5 rounded-lg bg-amber-500 text-slate-950 text-[10px] font-extrabold">Filtrée</span>` : ""}
+          </div>
+
+          <div class="aspect-[3/4] bg-slate-100 dark:bg-slate-950 overflow-hidden cursor-zoom-in relative" data-action="lightbox" data-visidx="${visIdx}">
+            <img alt="Page ${pageNum}" loading="lazy" referrerpolicy="no-referrer"
+              class="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-300" />
+            <span class="dims-badge absolute bottom-2 right-2 px-2 py-0.5 rounded-lg bg-slate-950/75 backdrop-blur-md text-[10px] font-mono text-slate-200">
+              ${imgObj.width ? `${imgObj.width}×${imgObj.height}` : "..."}
+            </span>
+          </div>
+
+          <div class="p-2 flex items-center justify-between gap-1 bg-slate-50 dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800">
+            <div class="flex items-center gap-1">
+              <button type="button" data-action="move-up" data-idx="${realIdx}" title="Déplacer avant"
+                class="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer ${realIdx === 0 ? "opacity-30 pointer-events-none" : ""}">
+                <i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>
+              </button>
+              <button type="button" data-action="move-down" data-idx="${realIdx}" title="Déplacer après"
+                class="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer ${realIdx === state.images.length - 1 ? "opacity-30 pointer-events-none" : ""}">
+                <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+            <div class="flex items-center gap-1">
+              <button type="button" data-action="download-one" data-id="${imgObj.id}" data-num="${pageNum}" title="Télécharger cette image"
+                class="p-1.5 rounded-lg hover:bg-emerald-500/15 hover:text-emerald-500 text-slate-500 dark:text-slate-400 cursor-pointer">
+                <i data-lucide="download" class="w-3.5 h-3.5"></i>
+              </button>
+              <button type="button" data-action="delete" data-id="${imgObj.id}" title="Supprimer"
+                class="p-1.5 rounded-lg hover:bg-rose-500/15 hover:text-rose-500 text-slate-500 dark:text-slate-400 cursor-pointer">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </div>
+        `;
+
+        // Attach multi-proxy auto-fallback & detect natural dimensions on load
+        const imgEl = card.querySelector("img");
+        attachImageAutoFallback(imgEl, imgObj);
+        imgEl.addEventListener("load", () => {
+          if (imgEl.src.includes("placehold.co")) return;
+          if (!imgObj.width && imgEl.naturalWidth > 0) {
+            imgObj.width = imgEl.naturalWidth;
+            imgObj.height = imgEl.naturalHeight;
+            const badge = card.querySelector(".dims-badge");
+            if (badge) badge.textContent = `${imgObj.width}×${imgObj.height}`;
+
+            if (imgObj.width < state.minWidth && !state.showFiltered) {
+              imgObj.selected = false;
+              renderWorkspace();
+            }
+          }
+        });
+
+        container.appendChild(card);
+      });
+    }
+
+    /**
+     * Renders seamless vertical Webtoon long-strip reader
+     */
+    function renderWebtoonView(visible) {
+      const container = $("webtoonContainer");
+      container.innerHTML = "";
+      container.style.width = `${state.webtoonWidth}%`;
+      container.className = `flex flex-col items-center rounded-2xl overflow-hidden shadow-2xl bg-slate-950 transition-all ${
+        state.webtoonGap ? "gap-4 bg-transparent shadow-none" : "gap-0"
+      }`;
+
+      if (!visible.length) {
+        container.innerHTML = `<p class="p-10 text-sm text-slate-400">Aucune image visible.</p>`;
+        return;
+      }
+
+      visible.forEach((imgObj, i) => {
+        const img = document.createElement("img");
+        img.alt = `Planche ${i + 1}`;
+        img.loading = "lazy";
+        attachImageAutoFallback(img, imgObj);
+        img.className = `w-full h-auto block select-none ${state.webtoonGap ? "rounded-xl shadow-lg" : ""}`;
+        container.appendChild(img);
+      });
+    }
+
+    /**
+     * Renders single-page reader with zoom & page scrubber
+     */
+    function renderReaderView(visible) {
+      if (!visible.length) return;
+      state.readerIndex = Math.max(0, Math.min(state.readerIndex, visible.length - 1));
+      const current = visible[state.readerIndex];
+
+      const img = $("readerImg");
+      attachImageAutoFallback(img, current);
+      img.style.transform = `scale(${state.readerZoom / 100})`;
+
+      $("readerPageIndicator").textContent = `${state.readerIndex + 1} / ${visible.length}`;
+      $("sliderReaderPage").max = visible.length;
+      $("sliderReaderPage").value = state.readerIndex + 1;
+      $("readerZoomLabel").textContent = `${state.readerZoom}%`;
+    }
+
+    // ==================== WEBTOON AUTO-SCROLL ====================
+    function startAutoScroll() {
+      if (state.autoScrollActive) return;
+      state.autoScrollActive = true;
+      $("autoScrollLabel").textContent = "Pause";
+      const step = () => {
+        if (!state.autoScrollActive) return;
+        const speed = Number($("selectScrollSpeed").value) || 2;
+        window.scrollBy(0, speed);
+        if (window.innerHeight + window.scrollY >= document.body.offsetHeight - 2) {
+          stopAutoScroll();
+          return;
+        }
+        state.autoScrollRaf = requestAnimationFrame(step);
+      };
+      state.autoScrollRaf = requestAnimationFrame(step);
+    }
+
+    function stopAutoScroll() {
+      state.autoScrollActive = false;
+      if (state.autoScrollRaf) cancelAnimationFrame(state.autoScrollRaf);
+      $("autoScrollLabel").textContent = "Auto-Scroll";
+    }
+
+    // ==================== LIGHTBOX ====================
+    function openLightbox(visIdx) {
+      const visible = getVisibleImages();
+      if (!visible.length) return;
+      state.lightboxIndex = Math.max(0, Math.min(visIdx, visible.length - 1));
+      updateLightboxUI(visible);
+      $("modalLightbox").classList.remove("hidden");
+    }
+
+    function updateLightboxUI(visible) {
+      const item = visible[state.lightboxIndex];
+      if (!item) return;
+      $("lightboxBadge").textContent = `#${String(state.lightboxIndex + 1).padStart(2, "0")} / ${visible.length}`;
+      $("lightboxDims").textContent = item.width ? `${item.width}×${item.height}px` : "";
+      $("lightboxUrl").textContent = item.isBlob ? "Image locale / générée" : item.url;
+      const img = $("lightboxImg");
+      attachImageAutoFallback(img, item);
+    }
+
+    // ==================== IMAGE FETCH HELPER FOR ZIP & CANVAS ====================
+    async function fetchImageBlob(imgObj) {
+      const candidates = buildImageCandidates(imgObj.url, imgObj.isBlob, imgObj.referer);
+      if (!imgObj.isBlob) {
+        candidates.push(`https://corsproxy.io/?url=${encodeURIComponent(imgObj.url)}`);
+      }
+
+      for (const u of candidates) {
+        try {
+          const resp = await fetch(u, { mode: "cors" });
+          if (resp.ok) {
+            const blob = await resp.blob();
+            if (blob.size > 0) return blob;
+          }
+        } catch {
+          // Try next candidate
+        }
+      }
+      throw new Error(`CORS bloqué pour ${imgObj.url.slice(0, 40)}`);
+    }
+
+    async function downloadSingleImage(imgObj, pageNum) {
+      try {
+        showToast(`Téléchargement page #${pageNum}...`, "info");
+        const blob = await fetchImageBlob(imgObj);
+        const ext = blob.type.includes("png") ? "png" : blob.type.includes("webp") ? "webp" : "jpg";
+        triggerBlobDownload(blob, `page_${pageNum}.${ext}`);
+      } catch {
+        showToast("Téléchargement direct bloqué par le serveur. Essayez d'activer 'Bypass Anti-Hotlink' ou le Bridge Python.", "warning");
+      }
+    }
+
+    // ==================== BATCH ZIP DOWNLOAD ====================
+    async function downloadSelectedAsZip() {
+      const targets = getVisibleImages().filter((i) => i.selected);
+      if (!targets.length) {
+        showToast("Sélectionnez au moins une image à télécharger.", "warning");
+        return;
+      }
+
+      const btn = $("btnDownloadZip");
+      const label = $("zipBtnLabel");
+      btn.disabled = true;
+
+      try {
+        const zip = new JSZip();
+        let successCount = 0;
+
+        for (let i = 0; i < targets.length; i++) {
+          label.textContent = `ZIP ${i + 1}/${targets.length}...`;
+          try {
+            const blob = await fetchImageBlob(targets[i]);
+            const ext = blob.type.includes("png") ? "png" : blob.type.includes("webp") ? "webp" : "jpg";
+            const name = `${String(i + 1).padStart(3, "0")}.${ext}`;
+            zip.file(name, blob);
+            successCount++;
+          } catch (err) {
+            console.warn("Skipped image for ZIP:", err);
+          }
+        }
+
+        if (successCount === 0) {
+          showToast("Impossible de récupérer les images (CORS). Activez 'Bypass Anti-Hotlink' et réessayez.", "error");
+          return;
+        }
+
+        label.textContent = "Compression...";
+        const content = await zip.generateAsync({ type: "blob" });
+        const safeName = state.chapterTitle.replace(/[^a-z0-9_-]+/gi, "_").slice(0, 40) || "chapitre";
+        triggerBlobDownload(content, `${safeName}.zip`);
+        showToast(`Archive ZIP prête (${successCount}/${targets.length} images) !`, "success");
+      } catch (err) {
+        showToast("Erreur ZIP : " + err.message, "error");
+      } finally {
+        btn.disabled = false;
+        label.textContent = I18N[state.lang].btnZip;
+      }
+    }
+
+    // ==================== WEBTOON STITCH & SMART OCR SLICER ====================
+    async function runStitchAndSlice(mode = "zip") {
+      const targets = getVisibleImages().filter((i) => i.selected);
+      if (!targets.length) {
+        showToast("Sélectionnez au moins une image à découper.", "warning");
+        return;
+      }
+
+      const targetWidth = Math.max(300, Math.min(2400, Number($("sliceTargetWidth").value) || 800));
+      const sliceHeight = Math.max(400, Math.min(5000, Number($("sliceHeight").value) || 1800));
+      const overlap = Math.max(0, Math.min(sliceHeight - 100, Number($("sliceOverlap").value) || 200));
+
+      const statusBox = $("slicerStatus");
+      const statusText = $("slicerStatusText");
+      statusBox.classList.remove("hidden");
+
+      try {
+        const bitmaps = [];
+        let totalHeight = 0;
+
+        for (let i = 0; i < targets.length; i++) {
+          statusText.textContent = `Chargement image ${i + 1}/${targets.length}...`;
+          const blob = await fetchImageBlob(targets[i]);
+          const bmp = await createImageBitmap(blob);
+          const scaledH = Math.round((bmp.height / bmp.width) * targetWidth);
+          bitmaps.push({ bmp, scaledH });
+          totalHeight += scaledH;
+        }
+
+        const step = Math.max(100, sliceHeight - overlap);
+        const slicesMeta = [];
+        let y = 0;
+        while (y < totalHeight) {
+          const yEnd = Math.min(y + sliceHeight, totalHeight);
+          slicesMeta.push({ yStart: y, yEnd, h: yEnd - y });
+          if (yEnd >= totalHeight) break;
+          y += step;
+        }
+
+        const outBlobs = [];
+        const zip = mode === "zip" ? new JSZip() : null;
+
+        for (let sIdx = 0; sIdx < slicesMeta.length; sIdx++) {
+          const sl = slicesMeta[sIdx];
+          statusText.textContent = `Découpage bloc OCR ${sIdx + 1}/${slicesMeta.length} (${targetWidth}×${sl.h}px)...`;
+
+          const canvas = document.createElement("canvas");
+          canvas.width = targetWidth;
+          canvas.height = sl.h;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+          let cursorY = 0;
+          for (const item of bitmaps) {
+            const imgTop = cursorY;
+            const imgBottom = cursorY + item.scaledH;
+            if (imgBottom > sl.yStart && imgTop < sl.yEnd) {
+              const drawY = imgTop - sl.yStart;
+              ctx.drawImage(item.bmp, 0, drawY, targetWidth, item.scaledH);
+            }
+            cursorY = imgBottom;
+          }
+
+          const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+          if (mode === "zip") {
+            zip.file(`slice_${String(sIdx + 1).padStart(3, "0")}.png`, blob);
+          } else {
+            outBlobs.push({ url: URL.createObjectURL(blob), width: targetWidth, height: sl.h });
+          }
+        }
+
+        bitmaps.forEach((b) => b.bmp.close());
+
+        if (mode === "zip") {
+          statusText.textContent = "Création de l'archive ZIP OCR...";
+          const zipBlob = await zip.generateAsync({ type: "blob" });
+          const safeName = state.chapterTitle.replace(/[^a-z0-9_-]+/gi, "_").slice(0, 35) || "webtoon";
+          triggerBlobDownload(zipBlob, `${safeName}_ocr_slices_${sliceHeight}px.zip`);
+          showToast(`${slicesMeta.length} blocs OCR (${sliceHeight}px + ${overlap}px overlap) téléchargés !`, "success");
+        } else {
+          loadExtractedImages(outBlobs, `${state.chapterTitle} (OCR Slices ${sliceHeight}px)`, state.sourceUrl, true);
+          showToast(`${outBlobs.length} blocs OCR chargés dans l'espace !`, "success");
+        }
+
+        $("modalSlicer").classList.add("hidden");
+      } catch (err) {
+        console.error(err);
+        showToast("Erreur Stitch & Slice : " + err.message, "error");
+      } finally {
+        statusBox.classList.add("hidden");
+      }
+    }
+
+    // ==================== EXPORT JSON / TXT ====================
+    function updateExportTextarea() {
+      const selected = getVisibleImages().filter((i) => i.selected);
+      if (state.exportFormat === "json") {
+        const manifest = {
+          title: state.chapterTitle,
+          source_url: state.sourceUrl,
+          exported_at: new Date().toISOString(),
+          total_pages: selected.length,
+          pages: selected.map((img, i) => ({
+            page: i + 1,
+            url: img.url,
+            width: img.width || null,
+            height: img.height || null
+          }))
+        };
+        $("exportTextarea").value = JSON.stringify(manifest, null, 2);
+      } else {
+        $("exportTextarea").value = selected.map((img) => img.url).join("\n");
+      }
+    }
+
+    // ==================== HISTORY (localStorage) ====================
+    function loadHistory() {
+      try {
+        const raw = localStorage.getItem("scanflow_history_v1");
+        state.history = raw ? JSON.parse(raw) : [];
+      } catch {
+        state.history = [];
+      }
+      updateHistoryBadge();
+    }
+
+    function saveToHistory(title, url, count) {
+      if (!url || url.startsWith("demo://")) return;
+      state.history = state.history.filter((h) => h.url !== url);
+      state.history.unshift({
+        title,
+        url,
+        count,
+        date: new Date().toLocaleString()
+      });
+      state.history = state.history.slice(0, 25);
+      try {
+        localStorage.setItem("scanflow_history_v1", JSON.stringify(state.history));
+      } catch {}
+      updateHistoryBadge();
+    }
+
+    function updateHistoryBadge() {
+      const badge = $("historyBadge");
+      badge.textContent = state.history.length;
+      badge.classList.toggle("hidden", state.history.length === 0);
+    }
+
+    function renderHistoryModal() {
+      const list = $("historyList");
+      list.innerHTML = "";
+      if (!state.history.length) {
+        list.innerHTML = `<p class="text-center text-xs text-slate-500 py-8">Aucun chapitre dans l'historique.</p>`;
+        return;
+      }
+
+      state.history.forEach((entry, idx) => {
+        const row = document.createElement("div");
+        row.className = "p-3 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3";
+        row.innerHTML = `
+          <div class="min-w-0">
+            <p class="text-xs font-bold truncate">${escapeHtml(entry.title)}</p>
+            <p class="text-[11px] font-mono text-slate-400 truncate">${escapeHtml(entry.url)}</p>
+            <p class="text-[10px] text-indigo-500 font-semibold mt-0.5">${entry.count} images • ${escapeHtml(entry.date)}</p>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" data-hist-load="${idx}" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer">
+              Charger
+            </button>
+            <button type="button" data-hist-del="${idx}" class="p-1.5 rounded-xl text-slate-400 hover:text-rose-500 cursor-pointer">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+        `;
+        list.appendChild(row);
+      });
+      lucide.createIcons({ nodes: [list] });
+    }
+
+    // ==================== INTERNATIONALIZATION ====================
+    function applyLanguage(lang) {
+      state.lang = I18N[lang] ? lang : "fr";
+      document.documentElement.lang = state.lang;
+      document.documentElement.dir = state.lang === "ar" ? "rtl" : "ltr";
+
+      const dict = I18N[state.lang];
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.getAttribute("data-i18n");
+        if (dict[key]) el.textContent = dict[key];
+      });
+    }
+
+    // ==================== EVENT LISTENERS & INIT ====================
+    function initApp() {
+      $("bridgeCodeBlock").textContent = PYTHON_BRIDGE_SCRIPT;
+      loadHistory();
+      applyLanguage("fr");
+      lucide.createIcons();
+      checkLocalBridgeHealth();
+
+      // Theme toggle
+      $("btnToggleTheme").addEventListener("click", () => {
+        document.documentElement.classList.toggle("dark");
+        lucide.createIcons();
+      });
+
+      // Language switcher
+      $("langSelect").addEventListener("change", (e) => applyLanguage(e.target.value));
+
+      // Tab switcher
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = btn.getAttribute("data-tab");
+          document.querySelectorAll(".tab-btn").forEach((b) => {
+            const active = b.getAttribute("data-tab") === target;
+            b.className = `tab-btn inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer shrink-0 ${
+              active
+                ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/25"
+                : "text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+            }`;
+          });
+          document.querySelectorAll(".tab-panel").forEach((p) => {
+            p.classList.toggle("hidden", p.id !== `panel-${target}`);
+          });
+        });
+      });
+
+      // URL & Chapter inputs
+      $("inputSiteUrl").addEventListener("input", updateResolvedPreview);
+      $("inputChapter").addEventListener("input", updateResolvedPreview);
+      $("inputSiteUrl").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") extractFromUrl();
+      });
+      $("inputChapter").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") extractFromUrl();
+      });
+      $("btnClearUrl").addEventListener("click", () => {
+        $("inputSiteUrl").value = "";
+        updateResolvedPreview();
+        $("inputSiteUrl").focus();
+      });
+      $("btnPrevCh").addEventListener("click", () => stepChapter(-1));
+      $("btnNextCh").addEventListener("click", () => stepChapter(1));
+      $("btnExtractUrl").addEventListener("click", extractFromUrl);
+      $("btnLoadDemo").addEventListener("click", loadDemoWebtoon);
+
+      // Live Real MangaDex Test Button
+      $("btnTestRealMd").addEventListener("click", () => {
+        $("inputSiteUrl").value = "https://mangadex.org/title/a96676e5-8ae2-425e-b549-7f15dd34a6d8";
+        $("inputChapter").value = "1";
+        updateResolvedPreview();
+        extractFromUrl();
+      });
+
+      // MangaDex Chapter Picker open button
+      $("btnLoadMdChapter").addEventListener("click", async () => {
+        const chapId = $("selectMdChapter").value;
+        if (!chapId) return;
+        const engine = $("selectEngine").value;
+        setLoading(true, "Chargement du chapitre MangaDex sélectionné...", "");
+        try {
+          const md = await extractMangaDexChapterById(chapId, engine === "local" ? "auto" : engine);
+          loadExtractedImages(md.urls, md.title, `https://mangadex.org/chapter/${chapId}`);
+          showToast(`${md.urls.length} pages chargées !`, "success");
+        } catch (err) {
+          addLog(`Erreur MangaDex Picker : ${err.message}`, "error");
+          showToast(err.message, "error");
+        } finally {
+          setLoading(false);
+        }
+      });
+
+      // Live Diagnostic Console toggles
+      $("btnToggleLogs").addEventListener("click", () => {
+        $("diagnosticPanel").classList.toggle("hidden");
+      });
+      $("btnClearLogs").addEventListener("click", () => {
+        state.logs = [];
+        $("diagnosticLogList").innerHTML = "";
+        $("logCountBadge").classList.add("hidden");
+      });
+
+      // 1-Click Console Grabber copy button
+      $("btnCopyGrabberSnippet").addEventListener("click", () => {
+        copyToClipboard(CONSOLE_GRABBER_SNIPPET, "Script Grabber copié ! Collez-le dans F12 → Console sur la page du chapitre.");
+      });
+
+      // Hotlink bypass toggle
+      $("chkImageProxy").addEventListener("change", (e) => {
+        state.useImageProxy = e.target.checked;
+        state.images.forEach((img) => {
+          img.displayUrl = getDisplayUrl(img.url, img.isBlob, img.referer);
+        });
+        renderWorkspace();
+        showToast(state.useImageProxy ? "Proxy anti-hotlink (wsrv.nl) activé." : "Proxy anti-hotlink désactivé.", "info");
+      });
+
+      // Raw HTML extractor
+      $("btnExtractHtml").addEventListener("click", () => {
+        const raw = $("inputRawHtml").value.trim();
+        const base = $("inputBaseUrl").value.trim();
+        if (!raw) {
+          showToast("Collez d'abord le code HTML, un JSON ou une liste de liens.", "warning");
+          return;
+        }
+        const parsed = parseImagesFromSource(raw, base);
+        if (!parsed.urls.length) {
+          showToast("Aucune URL d'image trouvée dans le texte collé.", "warning");
+          return;
+        }
+        const resolvedRef = base || parsed.detectedUrl || "";
+        loadExtractedImages(parsed.urls, parsed.title, resolvedRef);
+        showToast(`${parsed.urls.length} images extraites (${parsed.cms}) !`, "success");
+      });
+
+      // Local file dropzone & upload
+      const handleLocalFiles = (fileList) => {
+        const files = Array.from(fileList)
+          .filter((f) => f.type.startsWith("image/"))
+          .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        if (!files.length) {
+          showToast("Aucun fichier image valide sélectionné.", "warning");
+          return;
+        }
+        const urls = files.map((f) => URL.createObjectURL(f));
+        loadExtractedImages(urls, `Import local (${files.length} images)`, "", true);
+        showToast(`${files.length} images locales chargées !`, "success");
+      };
+
+      $("inputLocalFiles").addEventListener("change", (e) => handleLocalFiles(e.target.files));
+      const dropzone = $("dropzone");
+      dropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropzone.classList.add("border-indigo-500", "bg-indigo-500/10");
+      });
+      dropzone.addEventListener("dragleave", () => {
+        dropzone.classList.remove("border-indigo-500", "bg-indigo-500/10");
+      });
+      dropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropzone.classList.remove("border-indigo-500", "bg-indigo-500/10");
+        handleLocalFiles(e.dataTransfer.files);
+      });
+
+      // View mode buttons
+      document.querySelectorAll(".view-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.viewMode = btn.getAttribute("data-view");
+          document.querySelectorAll(".view-btn").forEach((b) => {
+            const active = b.getAttribute("data-view") === state.viewMode;
+            b.className = `view-btn inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+              active
+                ? "bg-white dark:bg-slate-700 text-indigo-600 dark:text-white shadow-sm"
+                : "text-slate-600 dark:text-slate-300"
+            }`;
+          });
+          renderWorkspace();
+        });
+      });
+
+      // Grid delegation for checkboxes, move, zoom, delete, single download
+      $("view-grid").addEventListener("click", (e) => {
+        const el = e.target.closest("[data-action]");
+        if (!el) return;
+        const action = el.getAttribute("data-action");
+        const id = el.getAttribute("data-id");
+
+        if (action === "toggle") {
+          const item = state.images.find((x) => x.id === id);
+          if (item) {
+            item.selected = el.checked;
+            renderWorkspace();
+          }
+        } else if (action === "lightbox") {
+          openLightbox(Number(el.getAttribute("data-visidx")));
+        } else if (action === "move-up") {
+          const idx = Number(el.getAttribute("data-idx"));
+          if (idx > 0) {
+            [state.images[idx - 1], state.images[idx]] = [state.images[idx], state.images[idx - 1]];
+            renderWorkspace();
+          }
+        } else if (action === "move-down") {
+          const idx = Number(el.getAttribute("data-idx"));
+          if (idx < state.images.length - 1) {
+            [state.images[idx + 1], state.images[idx]] = [state.images[idx], state.images[idx + 1]];
+            renderWorkspace();
+          }
+        } else if (action === "delete") {
+          state.images = state.images.filter((x) => x.id !== id);
+          renderWorkspace();
+        } else if (action === "download-one") {
+          const item = state.images.find((x) => x.id === id);
+          if (item) downloadSingleImage(item, el.getAttribute("data-num"));
+        }
+      });
+
+      // Selection & filter controls
+      $("btnSelectAll").addEventListener("click", () => {
+        getVisibleImages().forEach((i) => (i.selected = true));
+        renderWorkspace();
+      });
+      $("btnDeselectAll").addEventListener("click", () => {
+        state.images.forEach((i) => (i.selected = false));
+        renderWorkspace();
+      });
+      $("btnRemoveUnselected").addEventListener("click", () => {
+        const count = state.images.filter((i) => i.selected).length;
+        if (!count) {
+          showToast("Aucune image sélectionnée à supprimer.", "warning");
+          return;
+        }
+        showConfirm("Supprimer les images", `Voulez-vous retirer les ${count} images sélectionnées de l'espace ?`, () => {
+          state.images = state.images.filter((i) => !i.selected);
+          renderWorkspace();
+          showToast(`${count} images retirées.`, "info");
+        });
+      });
+      $("btnReverseOrder").addEventListener("click", () => {
+        state.images.reverse();
+        renderWorkspace();
+        showToast("Ordre des pages inversé !", "info");
+      });
+
+      $("sliderMinWidth").addEventListener("input", (e) => {
+        state.minWidth = Number(e.target.value);
+        $("labelMinWidth").textContent = `${state.minWidth}px`;
+        renderWorkspace();
+      });
+      $("chkShowFiltered").addEventListener("change", (e) => {
+        state.showFiltered = e.target.checked;
+        renderWorkspace();
+      });
+
+      // Webtoon dock controls
+      $("btnAutoScroll").addEventListener("click", () => {
+        if (state.autoScrollActive) stopAutoScroll();
+        else startAutoScroll();
+      });
+      $("sliderWebtoonWidth").addEventListener("input", (e) => {
+        state.webtoonWidth = Number(e.target.value);
+        $("labelWebtoonWidth").textContent = `${state.webtoonWidth}%`;
+        $("webtoonContainer").style.width = `${state.webtoonWidth}%`;
+      });
+      $("btnToggleGap").addEventListener("click", () => {
+        state.webtoonGap = !state.webtoonGap;
+        renderWorkspace();
+      });
+      $("btnScrollTop").addEventListener("click", () => {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+
+      // Single-page reader controls + Keyboard + Touch Swipe
+      const moveReader = (delta) => {
+        const visible = getVisibleImages();
+        if (!visible.length) return;
+        state.readerIndex = Math.max(0, Math.min(state.readerIndex + delta, visible.length - 1));
+        renderReaderView(visible);
+      };
+      $("btnReaderPrev").addEventListener("click", () => moveReader(-1));
+      $("btnReaderNext").addEventListener("click", () => moveReader(1));
+      $("sliderReaderPage").addEventListener("input", (e) => {
+        state.readerIndex = Number(e.target.value) - 1;
+        renderReaderView(getVisibleImages());
+      });
+      $("btnZoomIn").addEventListener("click", () => {
+        state.readerZoom = Math.min(200, state.readerZoom + 20);
+        renderReaderView(getVisibleImages());
+      });
+      $("btnZoomOut").addEventListener("click", () => {
+        state.readerZoom = Math.max(60, state.readerZoom - 20);
+        renderReaderView(getVisibleImages());
+      });
+
+      let touchStartX = 0;
+      $("readerStage").addEventListener("touchstart", (e) => {
+        touchStartX = e.changedTouches[0].screenX;
+      }, { passive: true });
+      $("readerStage").addEventListener("touchend", (e) => {
+        const dx = e.changedTouches[0].screenX - touchStartX;
+        if (Math.abs(dx) > 50) moveReader(dx < 0 ? 1 : -1);
+      }, { passive: true });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.target.matches("input, textarea, select")) return;
+        const lbOpen = !$("modalLightbox").classList.contains("hidden");
+        if (lbOpen) {
+          if (e.key === "Escape") $("modalLightbox").classList.add("hidden");
+          if (e.key === "ArrowLeft") {
+            const v = getVisibleImages();
+            state.lightboxIndex = (state.lightboxIndex - 1 + v.length) % v.length;
+            updateLightboxUI(v);
+          }
+          if (e.key === "ArrowRight") {
+            const v = getVisibleImages();
+            state.lightboxIndex = (state.lightboxIndex + 1) % v.length;
+            updateLightboxUI(v);
+          }
+          return;
+        }
+        if (state.viewMode === "reader" && state.images.length) {
+          if (e.key === "ArrowLeft") moveReader(-1);
+          if (e.key === "ArrowRight") moveReader(1);
+        }
+      });
+
+      // Lightbox controls
+      $("btnCloseLightbox").addEventListener("click", () => $("modalLightbox").classList.add("hidden"));
+      $("btnLightboxPrev").addEventListener("click", () => {
+        const v = getVisibleImages();
+        state.lightboxIndex = (state.lightboxIndex - 1 + v.length) % v.length;
+        updateLightboxUI(v);
+      });
+      $("btnLightboxNext").addEventListener("click", () => {
+        const v = getVisibleImages();
+        state.lightboxIndex = (state.lightboxIndex + 1) % v.length;
+        updateLightboxUI(v);
+      });
+      $("btnLightboxCopy").addEventListener("click", () => {
+        const item = getVisibleImages()[state.lightboxIndex];
+        if (item) copyToClipboard(item.url, "Lien de l'image copié !");
+      });
+      $("btnLightboxDownload").addEventListener("click", () => {
+        const item = getVisibleImages()[state.lightboxIndex];
+        if (item) downloadSingleImage(item, String(state.lightboxIndex + 1).padStart(2, "0"));
+      });
+
+      // ZIP & Slicer & Export Modals
+      $("btnDownloadZip").addEventListener("click", downloadSelectedAsZip);
+      $("btnOpenSlicer").addEventListener("click", () => $("modalSlicer").classList.remove("hidden"));
+      $("btnSliceToZip").addEventListener("click", () => runStitchAndSlice("zip"));
+      $("btnSliceToWorkspace").addEventListener("click", () => runStitchAndSlice("workspace"));
+
+      $("btnExportJson").addEventListener("click", () => {
+        updateExportTextarea();
+        $("modalExport").classList.remove("hidden");
+      });
+      $("btnFormatJson").addEventListener("click", () => {
+        state.exportFormat = "json";
+        $("btnFormatJson").className = "px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 text-white cursor-pointer";
+        $("btnFormatTxt").className = "px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer";
+        updateExportTextarea();
+      });
+      $("btnFormatTxt").addEventListener("click", () => {
+        state.exportFormat = "txt";
+        $("btnFormatTxt").className = "px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 text-white cursor-pointer";
+        $("btnFormatJson").className = "px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer";
+        updateExportTextarea();
+      });
+      $("btnCopyExport").addEventListener("click", () => copyToClipboard($("exportTextarea").value));
+      $("btnDownloadExport").addEventListener("click", () => {
+        const ext = state.exportFormat === "json" ? "json" : "txt";
+        const blob = new Blob([$("exportTextarea").value], { type: "text/plain;charset=utf-8" });
+        triggerBlobDownload(blob, `chapter_images.${ext}`);
+      });
+
+      // Bridge Python modal
+      $("btnOpenBridge").addEventListener("click", () => $("modalBridge").classList.remove("hidden"));
+      $("btnCopyBridgeCode").addEventListener("click", () => copyToClipboard(PYTHON_BRIDGE_SCRIPT, "Code scraper_bridge.py copié !"));
+
+      // History modal
+      $("btnOpenHistory").addEventListener("click", () => {
+        renderHistoryModal();
+        $("modalHistory").classList.remove("hidden");
+      });
+      $("historyList").addEventListener("click", (e) => {
+        const loadBtn = e.target.closest("[data-hist-load]");
+        const delBtn = e.target.closest("[data-hist-del]");
+        if (loadBtn) {
+          const entry = state.history[Number(loadBtn.getAttribute("data-hist-load"))];
+          if (entry) {
+            $("inputSiteUrl").value = entry.url;
+            $("inputChapter").value = "";
+            updateResolvedPreview();
+            $("modalHistory").classList.add("hidden");
+            extractFromUrl();
+          }
+        } else if (delBtn) {
+          const idx = Number(delBtn.getAttribute("data-hist-del"));
+          state.history.splice(idx, 1);
+          localStorage.setItem("scanflow_history_v1", JSON.stringify(state.history));
+          updateHistoryBadge();
+          renderHistoryModal();
+        }
+      });
+      $("btnClearHistory").addEventListener("click", () => {
+        if (!state.history.length) return;
+        showConfirm("Vider l'historique", "Supprimer tous les chapitres enregistrés dans l'historique ?", () => {
+          state.history = [];
+          localStorage.removeItem("scanflow_history_v1");
+          updateHistoryBadge();
+          renderHistoryModal();
+        });
+      });
+
+      // Generic modal close buttons
+      document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          $(btn.getAttribute("data-close-modal")).classList.add("hidden");
+        });
+      });
+
+      // Confirmation dialog buttons
+      $("btnConfirmCancel").addEventListener("click", () => {
+        $("modalConfirm").classList.add("hidden");
+        state.confirmCallback = null;
+      });
+      $("btnConfirmOk").addEventListener("click", () => {
+        $("modalConfirm").classList.add("hidden");
+        if (typeof state.confirmCallback === "function") state.confirmCallback();
+        state.confirmCallback = null;
+      });
+    }
+
+    // Boot application when DOM is ready
+    window.addEventListener("DOMContentLoaded", initApp);
+  </script>
+</body>
+</html>

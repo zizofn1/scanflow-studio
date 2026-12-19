@@ -1,0 +1,521 @@
+"""Shared utilities for site scrapers: HTML chapter parsing, Google Translate synopsis, Playwright fallback."""
+
+import asyncio
+import json
+import re
+from html.parser import HTMLParser
+from typing import Dict, List, Optional, Tuple
+from urllib.parse import parse_qs, urljoin, urlparse
+
+import httpx
+from fastapi import HTTPException
+from playwright.async_api import Browser, Playwright, async_playwright
+
+from core.config import AD_RE, DEFAULT_UA
+
+_pw_instance: Optional[Playwright] = None
+_browser_instance: Optional[Browser] = None
+_browser_lock = asyncio.Lock()
+
+
+async def get_browser() -> Browser:
+    """Reuse one Chromium instance across Playwright calls."""
+    global _pw_instance, _browser_instance
+    async with _browser_lock:
+        if _browser_instance is not None and _browser_instance.is_connected():
+            return _browser_instance
+        if _pw_instance is None:
+            _pw_instance = await async_playwright().start()
+        _browser_instance = await _pw_instance.chromium.launch(headless=True)
+        return _browser_instance
+
+
+async def close_browser() -> None:
+    """Close shared Playwright Chromium instance on shutdown."""
+    global _pw_instance, _browser_instance
+    async with _browser_lock:
+        if _browser_instance is not None:
+            try:
+                await _browser_instance.close()
+            except Exception:
+                pass
+            _browser_instance = None
+        if _pw_instance is not None:
+            try:
+                await _pw_instance.stop()
+            except Exception:
+                pass
+            _pw_instance = None
+
+
+def is_browser_warm() -> bool:
+    return bool(_browser_instance and _browser_instance.is_connected())
+
+
+async def google_translate_text(client: httpx.AsyncClient, text: str, target: str = "ar") -> str:
+    """Translate short synopsis text via Google Translate GTX endpoint."""
+    clean = (text or "").strip()
+    if not clean:
+        return ""
+    if re.search(r"[\u0600-\u06FF]", clean) and not re.search(r"[A-Za-z]{4,}", clean):
+        return clean
+    try:
+        r = await client.get(
+            "https://translate.googleapis.com/translate_a/single",
+            params={"client": "gtx", "sl": "auto", "tl": target, "dt": "t", "q": clean[:1200]},
+            timeout=5.0,
+        )
+        if r.status_code == 200:
+            data = r.json()
+            if isinstance(data, list) and data and isinstance(data[0], list):
+                out = "".join(str(seg[0]) for seg in data[0] if isinstance(seg, list) and seg and seg[0])
+                if out.strip():
+                    return out.strip()
+    except Exception:
+        pass
+    return clean
+
+
+def extract_chapters_from_html(html: str, base_url: str) -> dict:
+    """Parse chapter links and numbers from standard HTML series pages."""
+
+    class _ChapterLinkParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.in_title = False
+            self.title_parts: List[str] = []
+            self.cur_href: Optional[str] = None
+            self.cur_text: List[str] = []
+            self.links: List[Tuple[str, str]] = []
+
+        def handle_starttag(self, tag, attrs):
+            t = tag.lower()
+            if t == "title":
+                self.in_title = True
+            elif t == "a":
+                attr_map = dict(attrs)
+                href = (attr_map.get("href") or "").strip()
+                if href and not href.startswith(("#", "javascript:")):
+                    self.cur_href = href
+                    self.cur_text = []
+
+        def handle_endtag(self, tag):
+            t = tag.lower()
+            if t == "title":
+                self.in_title = False
+            elif t == "a" and self.cur_href is not None:
+                txt = " ".join(" ".join(self.cur_text).split())
+                self.links.append((self.cur_href, txt))
+                self.cur_href = None
+                self.cur_text = []
+
+        def handle_data(self, data):
+            if self.in_title:
+                self.title_parts.append(data)
+            if self.cur_href is not None:
+                self.cur_text.append(data)
+
+    parser = _ChapterLinkParser()
+    parser.feed(html)
+    page_title = " ".join("".join(parser.title_parts).split())
+
+    found = []
+    seen_urls = set()
+    base_parsed = urlparse(base_url)
+
+    for href, txt in parser.links:
+        full_url = urljoin(base_url, href)
+        p = urlparse(full_url)
+        if p.scheme not in ("http", "https") or p.netloc != base_parsed.netloc:
+            continue
+        norm_url = full_url.rstrip("/")
+        if norm_url in seen_urls:
+            continue
+        if not re.search(
+            r"(?:episode_no=\d+|[-_/]chapter[-_/]?\d+|[-_/]ch[-_/]?\d+|[-_/]ep[-_/]?\d+|/manga/[^/]+/\d+|第\d+話|\d+화)",
+            full_url + " " + txt,
+            re.I,
+        ):
+            continue
+        if re.search(r"(/list\?|#comment|facebook|twitter|discord)", full_url, re.I) and "episode_no=" not in full_url:
+            continue
+        label = re.sub(r"^(?:Read\s+(?:Comic|Novel)\s*)", "", txt, flags=re.I).strip() or full_url.rstrip("/").split("/")[-1]
+        label = re.sub(r"\s*(?:\bNew\b|\b\d+\s*(?:days?|hours?|mins?|weeks?|months?)(?:\s+ago)?)\s*$", "", label, flags=re.I).strip()
+        m_num = (
+            re.search(r"episode_no=(\d+(?:\.\d+)?)", full_url, re.I)
+            or re.search(r"/(?:chapter|ch|ep)[-_]?(\d+(?:[.-]\d+)?)", full_url, re.I)
+            or re.search(r"/(\d+(?:\.\d+)?)/?$", p.path)
+            or re.search(r"(?:ch(?:apter)?|ep(?:isode)?|第|화|الفصل)\s*[-_./]?\s*(\d+(?:[.-]\d+)?)", label, re.I)
+        )
+        ch_num = m_num.group(1).replace("-", ".") if m_num else ""
+        if ch_num and not re.search(r"\d", label):
+            label = f"Chapter {ch_num}"
+        seen_urls.add(norm_url)
+        found.append({"url": full_url, "title": label[:120], "chapter": ch_num})
+
+    # VortexScans renders only ~25 latest chapters in HTML; expand sequential range max_ch..1
+    if "vortexscans.org" in base_parsed.netloc.lower() and found:
+        nums = []
+        sample_prefix = ""
+        for item in found:
+            m_v = re.match(r"^(https?://[^/]+/series/[^/]+/chapter-)(\d+)$", item["url"], re.I)
+            if m_v:
+                sample_prefix = m_v.group(1)
+                nums.append(int(m_v.group(2)))
+        if sample_prefix and nums:
+            max_ch = max(nums)
+            if max_ch > len(found) and max_ch <= 1500:
+                existing_by_num = {int(it["chapter"]): it for it in found if str(it.get("chapter", "")).isdigit()}
+                expanded = []
+                for n in range(max_ch, 0, -1):
+                    if n in existing_by_num:
+                        expanded.append(existing_by_num[n])
+                    else:
+                        expanded.append({
+                            "url": f"{sample_prefix}{n}",
+                            "title": f"Chapter {n}",
+                            "chapter": str(n),
+                        })
+                found = expanded
+
+    return {"title": page_title, "chapters": found}
+
+
+def derive_series_url_from_chapter(chapter_url: str) -> str:
+    """Derive a series home/list URL from a single chapter URL."""
+    if not chapter_url or not chapter_url.startswith("http"):
+        return ""
+    p = urlparse(chapter_url)
+    host = (p.hostname or "").lower()
+    qs = parse_qs(p.query)
+    if "webtoons.com" in host:
+        title_no = (qs.get("title_no") or [None])[0]
+        if title_no:
+            parts = [seg for seg in p.path.split("/") if seg]
+            if len(parts) >= 3:
+                return f"https://www.webtoons.com/{parts[0]}/{parts[1]}/{parts[2]}/list?title_no={title_no}"
+    if "comic.naver.com" in host:
+        title_id = (qs.get("titleId") or [None])[0]
+        if title_id:
+            return f"https://comic.naver.com/webtoon/list?titleId={title_id}"
+    m_ch = re.match(r"^/([a-z0-9-]+?)-(?:chapter|ch|ep)-\d+/?$", p.path, re.I)
+    if m_ch:
+        return f"{p.scheme}://{p.netloc}/manga/{m_ch.group(1)}/"
+    m_madara = re.match(r"^(/manga/[^/]+/)", p.path, re.I)
+    if m_madara:
+        return f"{p.scheme}://{p.netloc}{m_madara.group(1)}"
+    return ""
+
+
+async def enrich_latest_items(items: List[dict], headers: dict, limit: int = 24) -> None:
+    """Enrich catalog/search cards with latest_chapter and chapters_count concurrently (2.5s timeout)."""
+    if not items:
+        return
+    sem = asyncio.Semaphore(12)
+
+    async def _one(client: httpx.AsyncClient, item: dict):
+        u = item.get("url") or ""
+        if not u.startswith("http"):
+            return
+        async with sem:
+            try:
+                if "comic.naver.com" in u:
+                    qs = parse_qs(urlparse(u).query)
+                    tid = (qs.get("titleId") or [None])[0]
+                    if tid:
+                        r = await client.get("https://comic.naver.com/api/article/list", params={"titleId": tid, "page": 1})
+                        if r.status_code == 200:
+                            data = r.json()
+                            total_cnt = (data.get("pageInfo") or {}).get("totalRows") or data.get("totalCount")
+                            arts = data.get("articleList") or data.get("chargeList") or []
+                            if arts:
+                                no = arts[0].get("no")
+                                item["chapters_count"] = int(total_cnt or no or len(arts))
+                                item["latest_chapter"] = f"{no}화" if no else arts[0].get("subtitle", "")[:16]
+                            elif total_cnt:
+                                item["chapters_count"] = int(total_cnt)
+                                item["latest_chapter"] = f"{total_cnt}화"
+                    return
+                r = await client.get(u)
+                if r.status_code != 200:
+                    return
+                if "webtoons.com" in u:
+                    eps = [int(x) for x in re.findall(r"episode_no=(\d+)", r.text)]
+                    if eps:
+                        m_ep = max(eps)
+                        item["chapters_count"] = m_ep
+                        item["latest_chapter"] = f"Ep. {m_ep}"
+                elif "mihumh.com" in u:
+                    from sites.mihumh import parse_chapters_from_html
+                    ch_list = parse_chapters_from_html(r.text, str(r.url))
+                    if ch_list:
+                        item["chapters_count"] = len(ch_list)
+                        first_ch = ch_list[0].get("chapter") or ""
+                        item["latest_chapter"] = f"Ch. {first_ch}" if first_ch else (ch_list[0].get("title") or "")[:18]
+                else:
+                    parsed_c = extract_chapters_from_html(r.text, str(r.url))
+                    ch_list = parsed_c.get("chapters") or []
+                    if ch_list:
+                        item["chapters_count"] = len(ch_list)
+                        first_ch = ch_list[0].get("chapter") or ""
+                        item["latest_chapter"] = f"Ch. {first_ch}" if first_ch else (ch_list[0].get("title") or "")[:18]
+            except Exception:
+                pass
+
+    targets = [it for it in items[:limit] if not it.get("latest_chapter")]
+    if not targets:
+        return
+    try:
+        async with httpx.AsyncClient(headers=headers, timeout=2.5, follow_redirects=True) as client:
+            await asyncio.wait_for(
+                asyncio.gather(*(_one(client, it) for it in targets), return_exceptions=True),
+                timeout=3.0,
+            )
+    except Exception:
+        pass
+
+
+async def playwright_list_chapters(url: str, max_pages: int = 30) -> dict:
+    """Fallback Playwright chapter-list scraper for JS-rendered series pages."""
+    context = None
+    try:
+        browser = await get_browser()
+        context = await browser.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
+        page = await context.new_page()
+        extract_js = """() => {
+            const selectors = [
+                "li.wp-manga-chapter a", "#chapterlist li a", ".eplister li a", "#_listUl li a",
+                "a[href*='chapter']", "a[href*='episode_no=']", "a[href*='/ch-']", "a[href*='/ep-']"
+            ];
+            let links = [];
+            for (const sel of selectors) {
+                const found = Array.from(document.querySelectorAll(sel));
+                if (found.length >= 2) { links = found; break; }
+            }
+            const out = [];
+            const seenLocal = new Set();
+            for (const a of links) {
+                const href = a.href;
+                if (!href || !/^https?:/i.test(href) || seenLocal.has(href)) continue;
+                seenLocal.add(href);
+                const text = (a.textContent || "").replace(/\\s+/g, " ").trim();
+                const mExplicit =
+                    text.match(/(?:第|제)\\s*(\\d+(?:\\.\\d+)?)\\s*[話话回화회]?/i) ||
+                    text.match(/(\\d+(?:\\.\\d+)?)\\s*[話话回화회]/i) ||
+                    text.match(/(?:ch(?:apter)?|chapitre|ep(?:isode)?|#)\\s*\\.?\\s*(\\d+(?:\\.\\d+)?)/i) ||
+                    href.match(/(?:chapter|chapitre|ch|ep|episode|episode_no=)[-_\\/]?(\\d+(?:\\.\\d+)?)/i);
+                let chNum = mExplicit ? mExplicit[1] : null;
+                if (!chNum) {
+                    const mAny = text.match(/\\b(\\d{1,3}(?:\\.\\d+)?)\\b/);
+                    if (mAny) chNum = mAny[1];
+                }
+                out.push({ chapter: chNum || String(out.length + 1), title: text || href, url: href });
+            }
+            return out;
+        }"""
+        all_chapters = []
+        seen_urls = set()
+        series_title = ""
+        final_url = url
+        parsed = urlparse(url)
+        is_webtoons = "webtoons.com" in (parsed.hostname or "").lower()
+        has_page_param = bool(re.search(r"([?&]page=)\d+", url, re.I))
+
+        for page_num in range(1, max_pages + 1):
+            if page_num == 1:
+                cur_url = url
+            elif has_page_param:
+                cur_url = re.sub(r"([?&]page=)\d+", rf"\g<1>{page_num}", url, flags=re.I)
+            elif is_webtoons and "/list" in parsed.path:
+                cur_url = f"{url}{'&' if '?' in url else '?'}page={page_num}"
+            else:
+                break
+            await page.goto(cur_url, wait_until="domcontentloaded", timeout=35000)
+            await page.wait_for_timeout(1200)
+            if page_num == 1:
+                series_title = await page.title()
+                final_url = page.url
+            batch = await page.evaluate(extract_js)
+            added_here = 0
+            for ch in batch:
+                if ch["url"] not in seen_urls:
+                    seen_urls.add(ch["url"])
+                    all_chapters.append(ch)
+                    added_here += 1
+            if added_here == 0:
+                break
+        return {"ok": True, "title": series_title, "url": final_url, "chapters": all_chapters}
+    except NotImplementedError:
+        def _sync_chapters():
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as p:
+                b = p.chromium.launch(headless=True)
+                pg = b.new_page()
+                pg.goto(url, wait_until="domcontentloaded", timeout=35000)
+                pg.wait_for_timeout(1500)
+                res = extract_chapters_from_html(pg.content(), pg.url)
+                t = pg.title()
+                u_f = pg.url
+                b.close()
+                return {"ok": True, "title": t or res.get("title") or url, "url": u_f, "chapters": res.get("chapters") or []}
+        return await asyncio.to_thread(_sync_chapters)
+    finally:
+        if context is not None:
+            try:
+                await context.close()
+            except Exception:
+                pass
+
+
+async def playwright_extract_images(url: str) -> dict:
+    """Fallback Playwright chapter image extractor for JS/lazy-loaded chapters."""
+    intercepted_images: List[str] = []
+    seen = set()
+    context = None
+    response_tasks = set()
+    try:
+        browser = await get_browser()
+        context = await browser.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
+        page = await context.new_page()
+
+        async def on_response(resp):
+            try:
+                ct = (resp.headers.get("content-type") or "").lower()
+                if resp.status == 200 and ct.startswith("image/") and "svg" not in ct:
+                    u = resp.url
+                    cl = int(resp.headers.get("content-length") or 0)
+                    if u not in seen and not AD_RE.search(u) and (cl == 0 or cl > 12000):
+                        seen.add(u)
+                        intercepted_images.append(u)
+            except Exception:
+                pass
+
+        def _handle_resp(r):
+            t = asyncio.create_task(on_response(r))
+            response_tasks.add(t)
+            t.add_done_callback(response_tasks.discard)
+
+        page.on("response", _handle_resp)
+        await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        await page.wait_for_timeout(1800)
+        await page.evaluate("""async () => {
+            for (let y = 0; y < document.body.scrollHeight + 1200; y += 700) {
+                window.scrollTo(0, y);
+                await new Promise(r => setTimeout(r, 150));
+            }
+        }""")
+        await page.wait_for_timeout(1200)
+        title = await page.title()
+        final_url = page.url
+        html = await page.content()
+        dom_images = await page.evaluate("""() => {
+            const selectors = [
+                ".reading-content img", "img.wp-manga-chapter-img", "#_imageList img",
+                "#readerarea img", ".container-chapter-reader img", ".chapter-content img", ".viewer_lst img"
+            ];
+            const attrs = ["data-url", "data-src", "data-lazy-src", "data-original", "data-cfsrc"];
+            const getUrl = (i) => {
+                for (const a of attrs) {
+                    const v = (i.getAttribute(a) || "").trim();
+                    if (v && /^https?:/i.test(v) && !/bg_transparency|spinner|loading|blank|pixel/i.test(v)) return v;
+                }
+                const s = (i.currentSrc || i.getAttribute("src") || "").trim();
+                if (s && /^https?:/i.test(s) && !/bg_transparency|spinner|loading|blank|pixel/i.test(s)) return s;
+                return "";
+            };
+            for (const sel of selectors) {
+                const nodes = Array.from(document.querySelectorAll(sel));
+                if (nodes.length >= 2) {
+                    const mapped = nodes
+                        .map(i => ({ url: getUrl(i), w: i.naturalWidth || Number(i.getAttribute("width")) || 0, h: i.naturalHeight || Number(i.getAttribute("height")) || 0 }))
+                        .filter(x => x.url);
+                    if (mapped.length >= 2) return mapped;
+                }
+            }
+            return Array.from(document.querySelectorAll("img"))
+                .filter(i => (i.naturalWidth || i.width) >= 250 && (i.naturalHeight || i.height) >= 180)
+                .map(i => ({ url: getUrl(i), w: i.naturalWidth || i.width, h: i.naturalHeight || i.height }))
+                .filter(x => x.url);
+        }""")
+        flat_imgs = [
+            x["url"] if isinstance(x, dict) and x.get("url") else x
+            for x in (dom_images if len(dom_images) >= len(intercepted_images) else intercepted_images)
+            if (isinstance(x, dict) and x.get("url")) or isinstance(x, str)
+        ]
+        return {
+            "title": title,
+            "url": final_url,
+            "html": html,
+            "images": flat_imgs,
+            "dom_images": dom_images,
+            "intercepted_images": intercepted_images,
+        }
+    except NotImplementedError:
+        def _sync_extract():
+            from playwright.sync_api import sync_playwright
+            img_urls = []
+            seen_u = set()
+            with sync_playwright() as p:
+                b = p.chromium.launch(headless=True)
+                ctx = b.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
+                pg = ctx.new_page()
+
+                def _on_r(resp):
+                    try:
+                        ct = (resp.headers.get("content-type") or "").lower()
+                        if resp.status == 200 and ct.startswith("image/") and "svg" not in ct:
+                            u = resp.url
+                            if u not in seen_u and not AD_RE.search(u):
+                                seen_u.add(u)
+                                img_urls.append(u)
+                    except Exception:
+                        pass
+
+                pg.on("response", _on_r)
+                pg.goto(url, wait_until="domcontentloaded", timeout=35000)
+                pg.wait_for_timeout(2000)
+                pg.evaluate("""async () => {
+                    for (let y = 0; y < document.body.scrollHeight + 1200; y += 800) {
+                        window.scrollTo(0, y);
+                        await new Promise(r => setTimeout(r, 140));
+                    }
+                }""")
+                pg.wait_for_timeout(1200)
+                t = pg.title()
+                u_final = pg.url
+                dom_imgs = pg.evaluate("""() => {
+                    return Array.from(document.querySelectorAll('img'))
+                        .filter(i => (i.naturalWidth || 0) >= 280 || (i.clientWidth || 0) >= 280)
+                        .map(i => i.getAttribute('data-src') || i.getAttribute('data-lazy-src') || i.src || '')
+                        .filter(Boolean);
+                }""")
+                ctx.close()
+                b.close()
+                merged = list(dict.fromkeys([x for x in (dom_imgs + img_urls) if x.startswith("http") and not AD_RE.search(x)]))
+                return t, u_final, merged
+
+        try:
+            t_pw, u_pw, imgs_pw = await asyncio.to_thread(_sync_extract)
+            return {
+                "title": t_pw or url,
+                "url": u_pw,
+                "html": "",
+                "images": imgs_pw,
+                "dom_images": imgs_pw,
+                "intercepted_images": imgs_pw,
+            }
+        except Exception as e2:
+            raise HTTPException(status_code=502, detail=f"Playwright extract error: {e2 or type(e2).__name__}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e) or type(e).__name__)
+    finally:
+        for t in list(response_tasks):
+            if not t.done():
+                t.cancel()
+        if response_tasks:
+            await asyncio.gather(*response_tasks, return_exceptions=True)
+        if context is not None:
+            try:
+                await context.close()
+            except Exception:
+                pass

@@ -1,0 +1,497 @@
+import { useEffect, useState } from 'react';
+import { Check, Download, ExternalLink, Loader2, Play, ShieldAlert, Sparkles, X } from 'lucide-react';
+import type {
+  CaptureSummary,
+  MangaChaptersResponse,
+  MangaSearchResult,
+} from '../types/scanflow';
+import {
+  extractChapterUrl,
+  fetchMangaChapters,
+  importChapterToWorkspace,
+  trackDownloadJob,
+} from '../services/api';
+
+export const TAG_OPTIONS = [
+  { id: 'plan', label: '📌 À lire', badgeClass: 'bg-sky-600 text-white' },
+  { id: 'reading', label: '📖 En cours', badgeClass: 'bg-emerald-600 text-white' },
+  { id: 'completed', label: '✅ Terminé', badgeClass: 'bg-violet-600 text-white' },
+  { id: 'hidden', label: '🚫 Masqué', badgeClass: 'bg-rose-600 text-white' },
+] as const;
+
+export type TagId = (typeof TAG_OPTIONS)[number]['id'];
+export type TagFilterId = 'all' | TagId;
+
+export const getTagKey = (item: Pick<MangaSearchResult, 'url' | 'title'>) =>
+  item.url || item.title.toLowerCase();
+
+interface SeriesChaptersModalProps {
+  series: MangaSearchResult | null;
+  onClose: () => void;
+  onImportedChapter: (capture: CaptureSummary, openNow: boolean, autoTranslate?: boolean) => Promise<void>;
+  onNotify: (title: string, message: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
+}
+
+const toPipelineLang = (lang?: string): 'ch' | 'en' | 'korean' => {
+  const low = (lang || '').toLowerCase();
+  if (low === 'ch' || low === 'zh') return 'ch';
+  if (low === 'en') return 'en';
+  return 'korean';
+};
+
+/** Modal for inspecting chapters of a catalog series and importing them into the workspace. */
+export function SeriesChaptersModal({
+  series,
+  onClose,
+  onImportedChapter,
+  onNotify,
+}: SeriesChaptersModalProps) {
+  const [chaptersData, setChaptersData] = useState<MangaChaptersResponse | null>(null);
+  const [loadingChapters, setLoadingChapters] = useState(false);
+  const [busyChapterUrl, setBusyChapterUrl] = useState<string | null>(null);
+  const [selectedChapterUrls, setSelectedChapterUrls] = useState<string[]>([]);
+  const [importedChapterUrls, setImportedChapterUrls] = useState<string[]>([]);
+  const [batchProgress, setBatchProgress] = useState<{ cur: number; tot: number } | null>(null);
+
+  useEffect(() => {
+    if (!series) {
+      setChaptersData(null);
+      setSelectedChapterUrls([]);
+      return;
+    }
+    let cancelled = false;
+    let extTimeout: ReturnType<typeof setTimeout> | null = null;
+    setChaptersData(null);
+    setSelectedChapterUrls([]);
+    setLoadingChapters(true);
+
+    const onExtMsg = (event: MessageEvent) => {
+      const d = event.data;
+      if (!d || typeof d !== 'object' || d.type !== 'SCANFLOW_EXT_CHAPTERS_RESULT') return;
+      if (cancelled) return;
+      if (extTimeout) clearTimeout(extTimeout);
+      setLoadingChapters(false);
+      if (d.ok && Array.isArray(d.chapters) && d.chapters.length > 0) {
+        setChaptersData({
+          ok: true,
+          title: d.title || series.title,
+          series_url: series.url,
+          chapters: d.chapters,
+          cloudflare_blocked: false,
+        });
+        onNotify('WebtoonSnap', `${d.chapters.length} chapitres récupérés via votre navigateur.`, 'success');
+      } else {
+        setChaptersData({
+          ok: false,
+          title: d.title || series.title,
+          series_url: series.url,
+          chapters: [],
+          cloudflare_blocked: true,
+        });
+        if (d.error) onNotify('WebtoonSnap', String(d.error), 'warning');
+      }
+    };
+    window.addEventListener('message', onExtMsg);
+
+    const triggerExtFetch = (fallbackData?: MangaChaptersResponse) => {
+      window.postMessage(
+        { type: 'SCANFLOW_EXT_FETCH_CHAPTERS', payload: { url: series.url } },
+        '*'
+      );
+      extTimeout = setTimeout(() => {
+        if (!cancelled) {
+          setLoadingChapters(false);
+          setChaptersData(
+            fallbackData
+              ? { ...fallbackData, cloudflare_blocked: true }
+              : { ok: false, title: series.title, series_url: series.url, chapters: [], cloudflare_blocked: true }
+          );
+        }
+      }, 95000);
+    };
+
+    // Fast path for comix.li when WebtoonSnap extension is installed: open visible tab immediately (0s wait)
+    if (/comix\.li/i.test(series.url || '') && document.documentElement.dataset.webtoonsnapInstalled) {
+      triggerExtFetch();
+      return () => {
+        cancelled = true;
+        if (extTimeout) clearTimeout(extTimeout);
+        window.removeEventListener('message', onExtMsg);
+      };
+    }
+
+    fetchMangaChapters(series)
+      .then((data) => {
+        if (cancelled) return;
+        const isCf = Boolean(data.cloudflare_blocked) || (data.chapters.length === 0 && /comix\.li/i.test(series.url || ''));
+        if (isCf && series.url) {
+          triggerExtFetch(data);
+          return;
+        }
+        setChaptersData(data);
+        setLoadingChapters(false);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setLoadingChapters(false);
+          onNotify('Chapters error', err instanceof Error ? err.message : 'Unable to fetch chapters', 'error');
+        }
+      });
+    return () => {
+      cancelled = true;
+      if (extTimeout) clearTimeout(extTimeout);
+      window.removeEventListener('message', onExtMsg);
+    };
+  }, [series, onNotify]);
+
+  if (!series) return null;
+
+  const handleImportChapter = async (
+    ch: { title: string; chapter: string; url: string },
+    openNow: boolean,
+    autoTranslate = false
+  ) => {
+    setBusyChapterUrl(ch.url);
+    const tracked = await trackDownloadJob({
+      series: `${series.title} — ${ch.title}`,
+      status: 'running',
+      current: 0,
+      total: 1,
+      pct: 15,
+      message: `Extraction & téléchargement de ${ch.title}...`,
+    });
+    try {
+      const ext = await extractChapterUrl(ch.url);
+      if (ext.cloudflare_blocked || ext.images.length === 0) {
+        if (tracked.job_id) {
+          trackDownloadJob({
+            job_id: tracked.job_id,
+            status: 'error',
+            pct: 0,
+            message: 'Extraction bloquée (Cloudflare ou 0 images)',
+          });
+        }
+        onNotify('Extraction bloquée', 'Cloudflare ou 0 images trouvées — utilise WebtoonSnap.', 'warning');
+        return;
+      }
+      const pipelineLang = toPipelineLang(series.lang);
+      const imported = await importChapterToWorkspace({
+        title: `${series.title} — ${ch.title}`,
+        url: ch.url,
+        lang: pipelineLang,
+        series: series.title,
+        chapter: ch.chapter,
+        cover_url: series.cover || undefined,
+        images: ext.images.map((u) => ({ url: u })),
+      });
+      onNotify(
+        autoTranslate ? 'Importé + Traduction Turbo lancée' : 'Chapitre importé',
+        `${ch.title} (${ext.images.length} pages) verrouillé dans Vault.`,
+        'success'
+      );
+      if (tracked.job_id) {
+        trackDownloadJob({
+          job_id: tracked.job_id,
+          folder: imported.folder,
+          status: 'done',
+          current: 1,
+          total: 1,
+          pct: 100,
+          message: `Importé: ${ch.title} (${ext.images.length} pages)`,
+        });
+      }
+      setImportedChapterUrls((prev) => (prev.includes(ch.url) ? prev : [...prev, ch.url]));
+      if (openNow || autoTranslate) {
+        onClose();
+      }
+      if (imported.capture) {
+        await onImportedChapter(imported.capture, openNow || autoTranslate, autoTranslate);
+      } else {
+        await onImportedChapter(
+          {
+            folder: imported.folder,
+            title: `${series.title} — ${ch.title}`,
+            series: series.title,
+            chapter: ch.chapter,
+            url: ch.url,
+            lang: pipelineLang,
+            image_count: ext.images.length,
+            has_prepared: false,
+            has_ocr: false,
+            has_translation: false,
+            has_typeset: false,
+            in_dataset: false,
+            cover_url: series.cover || '',
+          },
+          openNow || autoTranslate,
+          autoTranslate
+        );
+      }
+    } catch (err) {
+      if (tracked.job_id) {
+        trackDownloadJob({
+          job_id: tracked.job_id,
+          status: 'error',
+          message: err instanceof Error ? err.message : 'Erreur téléchargement',
+        });
+      }
+      onNotify('Import error', err instanceof Error ? err.message : 'Failed', 'error');
+    } finally {
+      setBusyChapterUrl(null);
+    }
+  };
+
+  const handleBatchImportSelected = async () => {
+    if (!chaptersData || selectedChapterUrls.length === 0) return;
+    const targets = chaptersData.chapters.filter((ch) => selectedChapterUrls.includes(ch.url));
+    if (targets.length === 0) return;
+    setBatchProgress({ cur: 0, tot: targets.length });
+    const tracked = await trackDownloadJob({
+      series: `${series.title} (${targets.length} ch)`,
+      status: 'running',
+      current: 0,
+      total: targets.length,
+      pct: 0,
+      message: `Téléchargement 0/${targets.length} chapitres...`,
+    });
+    let okCount = 0;
+    for (let i = 0; i < targets.length; i++) {
+      const ch = targets[i];
+      setBatchProgress({ cur: i + 1, tot: targets.length });
+      setBusyChapterUrl(ch.url);
+      if (tracked.job_id) {
+        trackDownloadJob({
+          job_id: tracked.job_id,
+          current: i,
+          total: targets.length,
+          pct: Math.round((i / targets.length) * 100),
+          message: `Téléchargement ${i + 1}/${targets.length}: ${ch.title}`,
+        });
+      }
+      try {
+        const ext = await extractChapterUrl(ch.url);
+        if (!ext.cloudflare_blocked && ext.images.length > 0) {
+          const imported = await importChapterToWorkspace({
+            title: `${series.title} — ${ch.title}`,
+            url: ch.url,
+            lang: toPipelineLang(series.lang),
+            series: series.title,
+            chapter: ch.chapter,
+            cover_url: series.cover || undefined,
+            images: ext.images.map((u) => ({ url: u })),
+          });
+          setImportedChapterUrls((prev) => (prev.includes(ch.url) ? prev : [...prev, ch.url]));
+          if (imported.capture) {
+            await onImportedChapter(imported.capture, false);
+          }
+          okCount += 1;
+        }
+      } catch {
+        // continue with next chapter
+      }
+    }
+    setBusyChapterUrl(null);
+    setBatchProgress(null);
+    setSelectedChapterUrls([]);
+    if (tracked.job_id) {
+      trackDownloadJob({
+        job_id: tracked.job_id,
+        status: 'done',
+        current: targets.length,
+        total: targets.length,
+        pct: 100,
+        message: `Terminé: ${okCount}/${targets.length} chapitres importés`,
+      });
+    }
+    onNotify(
+      'Import multiple terminé',
+      `${okCount}/${targets.length} chapitres sauvegardés dans la bibliothèque.`,
+      'success'
+    );
+  };
+
+  const synopsis =
+    (chaptersData as { synopsis?: string; description?: string } | null)?.synopsis ||
+    (chaptersData as { synopsis?: string; description?: string } | null)?.description;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] overflow-hidden shadow-2xl"
+      >
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-[#23293a] flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white truncate">
+              {series.title}
+            </h2>
+            <p className="text-xs text-slate-500 truncate">{series.author || series.source}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          {synopsis && (
+            <div
+              dir="auto"
+              className="p-3 rounded-xl border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] text-xs text-slate-600 dark:text-slate-300 leading-relaxed"
+            >
+              {synopsis}
+            </div>
+          )}
+          {loadingChapters ? (
+            <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
+              <div className="flex items-center gap-2">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Chargement des chapitres...</span>
+              </div>
+              {/comix\.li/i.test(series.url || '') && (
+                <span className="text-[11px] text-amber-500/90">
+                  WebtoonSnap ouvre le site — validez le CAPTCHA si demandé puis patientez...
+                </span>
+              )}
+            </div>
+          ) : !chaptersData || chaptersData.chapters.length === 0 ? (
+            <div className="py-10 text-center space-y-3">
+              {chaptersData?.cloudflare_blocked ? (
+                <>
+                  <ShieldAlert className="h-7 w-7 text-amber-500 mx-auto" />
+                  <p className="text-xs font-semibold text-amber-500">
+                    Cloudflare / CAPTCHA détecté sur ce site.
+                  </p>
+                  <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
+                    Le site a été ouvert dans un nouvel onglet pour que vous puissiez passer la vérification (ou utiliser WebtoonSnap).
+                  </p>
+                  {series.url && (
+                    <a
+                      href={series.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>Ouvrir le site</span>
+                    </a>
+                  )}
+                </>
+              ) : (
+                <p className="text-xs text-slate-500">Aucun chapitre trouvé.</p>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-[#23293a]">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={Boolean(batchProgress)}
+                    onClick={() => {
+                      const allUrls = chaptersData.chapters.map((c) => c.url);
+                      setSelectedChapterUrls(
+                        selectedChapterUrls.length === allUrls.length ? [] : allUrls
+                      );
+                    }}
+                    className="px-2.5 py-1.5 rounded-md text-[11px] font-semibold border border-slate-300 dark:border-[#2a3147] text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-[#1a2030] disabled:opacity-50"
+                  >
+                    {selectedChapterUrls.length === chaptersData.chapters.length
+                      ? 'Tout désélectionner'
+                      : 'Tout sélectionner'}
+                  </button>
+                  <span className="text-[11px] text-slate-500">
+                    {selectedChapterUrls.length} sélectionné(s)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={selectedChapterUrls.length === 0 || Boolean(busyChapterUrl) || Boolean(batchProgress)}
+                  onClick={handleBatchImportSelected}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-45 transition-colors"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>
+                    {batchProgress
+                      ? `Import ${batchProgress.cur}/${batchProgress.tot}...`
+                      : `Importer la sélection (${selectedChapterUrls.length})`}
+                  </span>
+                </button>
+              </div>
+              {chaptersData.chapters.map((ch) => {
+                const busy = busyChapterUrl === ch.url;
+                const checked = selectedChapterUrls.includes(ch.url);
+                const done = importedChapterUrls.includes(ch.url);
+                return (
+                  <div
+                    key={ch.url}
+                    className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f]"
+                  >
+                    <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={Boolean(batchProgress)}
+                        onChange={() =>
+                          setSelectedChapterUrls((prev) =>
+                            prev.includes(ch.url) ? prev.filter((u) => u !== ch.url) : [...prev, ch.url]
+                          )
+                        }
+                        className="h-4 w-4 rounded text-indigo-600 focus:ring-indigo-500 shrink-0"
+                      />
+                      <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                        {ch.title}
+                      </span>
+                      {done && (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 text-[10px] font-semibold shrink-0">
+                          <Check className="h-3 w-3" />
+                          Importé
+                        </span>
+                      )}
+                    </label>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={Boolean(busyChapterUrl) || Boolean(batchProgress)}
+                        onClick={() => handleImportChapter(ch, false, false)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-semibold border border-slate-300 dark:border-[#2a3147] text-slate-700 dark:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-[#1a2030] disabled:opacity-50"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>{busy ? '...' : done ? 'Re-sauver' : 'Sauver'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyChapterUrl) || Boolean(batchProgress)}
+                        onClick={() => handleImportChapter(ch, true, false)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-semibold border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 disabled:opacity-50"
+                      >
+                        <Play className="h-3 w-3 fill-current" />
+                        <span>Lire</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyChapterUrl) || Boolean(batchProgress)}
+                        onClick={() => handleImportChapter(ch, true, true)}
+                        title="Importer et traduire en Arabe directement (Turbo)"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-semibold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white disabled:opacity-50"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        <span>Auto AR</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

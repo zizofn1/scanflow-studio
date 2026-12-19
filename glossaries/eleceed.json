@@ -1,0 +1,241 @@
+{
+  "Awakened One": "المُستيقظ",
+  "Force Control": "التحكم بالقوة",
+  "포스 컨트롤": "التحكم بالقوة",
+  "Shinhwa": "مجموعة شينهوا",
+  "신화": "مجموعة شينهوا",
+  "Baekdu": "مجموعة بايكدو",
+  "백두": "مجموعة بايكدو",
+  "Union": "الاتحاد",
+  "유니온": "الاتحاد",
+  "World Awakened Academy": "أكاديمية المستيقظين العالمية",
+  "세계 각성자 아카데미": "أكاديمية المستيقظين العالمية",
+  "Frame": "منظمة فريم",
+  "프레임": "منظمة فريم",
+  "Top 10": "العشرة الأوائل",
+  "세계 10강": "العشرة الأوائل",
+  "Spatial Isolation": "العزل المكاني",
+  "공간 격리": "العزل المكاني",
+  "Electricity": "البرق",
+  "전격": "البرق",
+  "Jiwoo Seo": {
+    "ar": "جيوو سيو",
+    "gender": "male"
+  },
+  "Seo Jiwoo": {
+    "ar": "جيوو سيو",
+    "gender": "male"
+  },
+  "Jiwoo": {
+    "ar": "جيوو سيو",
+    "gender": "male"
+  },
+  "서지우": {
+    "ar": "جيوو سيو",
+    "gender": "male"
+  },
+  "지우": {
+    "ar": "جيوو سيو",
+    "gender": "male"
+  },
+  "Kayden Break": {
+    "ar": "كايدن",
+    "gender": "male"
+  },
+  "Kayden": {
+    "ar": "كايدن",
+    "gender": "male"
+  },
+  "카이든": {
+    "ar": "كايدن",
+    "gender": "male"
+  },
+  "Curtin": {
+    "ar": "كارتين",
+    "gender": "male"
+  },
+  "Kartein": {
+    "ar": "كارتين",
+    "gender": "male"
+  },
+  "카르테인": {
+    "ar": "كارتين",
+    "gender": "male"
+  },
+  "Jiyoung Yoo": {
+    "ar": "جيونغ يو",
+    "gender": "female"
+  },
+  "Yoo Jiyoung": {
+    "ar": "جيونغ يو",
+    "gender": "female"
+  },
+  "Jiyoung": {
+    "ar": "جيونغ يو",
+    "gender": "female"
+  },
+  "유지영": {
+    "ar": "جيونغ يو",
+    "gender": "female"
+  },
+  "지영": {
+    "ar": "جيونغ يو",
+    "gender": "female"
+  },
+  "Jisuk Yoo": {
+    "ar": "جيسوك يو",
+    "gender": "male"
+  },
+  "Yoo Jisuk": {
+    "ar": "جيسوك يو",
+    "gender": "male"
+  },
+  "Jisuk": {
+    "ar": "جيسوك يو",
+    "gender": "male"
+  },
+  "유지석": {
+    "ar": "جيسوك يو",
+    "gender": "male"
+  },
+  "지석": {
+    "ar": "جيسوك يو",
+    "gender": "male"
+  },
+  "Wooin": {
+    "ar": "وويين",
+    "gender": "male"
+  },
+  "우인": {
+    "ar": "وويين",
+    "gender": "male"
+  },
+  "Subin Lee": {
+    "ar": "سوبين لي",
+    "gender": "female"
+  },
+  "Lee Subin": {
+    "ar": "سوبين لي",
+    "gender": "female"
+  },
+  "Subin": {
+    "ar": "سوبين لي",
+    "gender": "female"
+  },
+  "이수빈": {
+    "ar": "سوبين لي",
+    "gender": "female"
+  },
+  "수빈": {
+    "ar": "سوبين لي",
+    "gender": "female"
+  },
+  "Inhyuk Goo": {
+    "ar": "إنهيوك غو",
+    "gender": "male"
+  },
+  "Goo Inhyuk": {
+    "ar": "إنهيوك غو",
+    "gender": "male"
+  },
+  "Inhyuk": {
+    "ar": "إنهيوك غو",
+    "gender": "male"
+  },
+  "구인혁": {
+    "ar": "إنهيوك غو",
+    "gender": "male"
+  },
+  "인혁": {
+    "ar": "إنهيوك غو",
+    "gender": "male"
+  },
+  "Seongik Han": {
+    "ar": "سونغيك هان",
+    "gender": "male"
+  },
+  "Han Seongik": {
+    "ar": "سونغيك هان",
+    "gender": "male"
+  },
+  "한성익": {
+    "ar": "سونغيك هان",
+    "gender": "male"
+  },
+  "Sucheon Kang": {
+    "ar": "سوتشون كانغ",
+    "gender": "male"
+  },
+  "Kang Sucheon": {
+    "ar": "سوتشون كانغ",
+    "gender": "male"
+  },
+  "Sucheon": {
+    "ar": "سوتشون كانغ",
+    "gender": "male"
+  },
+  "강수천": {
+    "ar": "سوتشون كانغ",
+    "gender": "male"
+  },
+  "수천": {
+    "ar": "سوتشون كانغ",
+    "gender": "male"
+  },
+  "Seongha Park": {
+    "ar": "سونغها بارك",
+    "gender": "male"
+  },
+  "박성하": {
+    "ar": "سونغها بارك",
+    "gender": "male"
+  },
+  "Amyeong": {
+    "ar": "أميونغ",
+    "gender": "male"
+  },
+  "암영": {
+    "ar": "أميونغ",
+    "gender": "male"
+  },
+  "Pluton": {
+    "ar": "بلوتون",
+    "gender": "male"
+  },
+  "플루톤": {
+    "ar": "بلوتون",
+    "gender": "male"
+  },
+  "Gestella": {
+    "ar": "غيستيلا",
+    "gender": "female"
+  },
+  "게스텔라": {
+    "ar": "غيستيلا",
+    "gender": "female"
+  },
+  "Andrei": {
+    "ar": "أندريه",
+    "gender": "male"
+  },
+  "안드레이": {
+    "ar": "أندريه",
+    "gender": "male"
+  },
+  "Arthur Bryan": {
+    "ar": "آرثر",
+    "gender": "male"
+  },
+  "Arthur": {
+    "ar": "آرثر",
+    "gender": "male"
+  },
+  "아서": {
+    "ar": "آرثر",
+    "gender": "male"
+  },
+  "듀크": {
+    "ar": "دوك",
+    "gender": "male"
+  }
+}

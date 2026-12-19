@@ -1,0 +1,102 @@
+[000] SRC: They climbed the north ridge behind Greybell Cathedral through fog that tasted of wet iron and dead hearth-coal.
+      AR : تسلقوا السلسلة الجبلية الشمالية خلف كاتدرائية غريبيل، وسط الضباب الذي كان يحمل رائحة الحديد المبلل وفحم الموقد الميت.
+
+[001] SRC: It was barely half past four on Tuesday morning, yet the lower wards already felt hollowed out.
+      AR : لم يكن الوقت قد تجاوز الساعة الرابعة والنصف صباحًا يوم الثلاثاء بعد، لكن المناطق السفلى بالفعل كانت تبدو خالية تمامًا.
+
+[002] SRC: Half the streetlamps along Chandler’s Steps had died after the Belltower’s underwater thud; the few still burning threw weak, greenish haloes that barely reached the opposite cobbles.
+      AR : نصف أعمدة الإضاءة على طول طريق تشاندلر انطفأت بعد الصوت الهائل الذي صدر تحت الماء من برج الجرس؛ أما القليل منها التي ما زالت تعمل، فكانت تطلق أضواء خافتة ذات لون أخضر باهت، لا تصل حتى إلى الأحجار الموجودة على الجانب الآخر من الطريق.
+
+[003] SRC: No milk-carts rattled up from the canal. Even the stray dogs had crawled under the wharf-steps out of sight.
+      AR : لم تأت أي عربات تحمل الحليب من القناة. حتى الكلاب الضالة اختبأت تحت درجات الرصيف، بحيث لم يعد بالإمكان رؤيتها.
+
+[004] SRC: Silas kept two paces behind Aldous Finch’s dry dark-blue shoulder, left hand tucked loose inside his sleeve against Old Patrick’s iron rule.
+      AR : كان سايلاس يتبع ألدوس فينش على بعد خطوتين، ظهره مائل قليلاً إلى الخلف، ويده اليسرى مخبأة داخل كمه تجنباً لقواعد باتريك الصارمة.
+
+[005] SRC: Every time Finch’s coat brushed wet brick without taking a drop, Silas felt the cold weight of the lead tea-caddy pressing against his left ribs—nine hours and change left on a clock that should have held thirteen.
+      AR : في كل مرة كان فيها ظهر فينش يلامس الطوب الرطب دون أن يتساقط منه قطرة واحدة، كان سيلاس يشعر بالثقل البارد لصندوق الشاي المصنوع من الرصاص وهو يضغط على أضلاعه اليسرى… تبقت تسع ساعات ونصف فقط على الساعة، بينما كان من المفترض أن يكون الوقت ثلاثة عشر ساعة.
+
+[006] SRC: “Keep your boots off the loose grate at the corner,” Finch muttered without turning his head as they slipped through the sagging iron wicket behind Greybell Ossuary.
+      AR : "ابقِ أحذيتك بعيدة عن الشبكة الحديدية الموجودة في الزاوية،" همس فينش دون أن يلتفت، بينما كانوا يمررون خلال البوابة الحديدية المتهالكة التي تقع خلف مقبرة غرايبيل.
+
+[007] SRC: “Mears sleeps through thunder once he’s had his gin, but the Ashcoats put a listening-post on the south vestry roof after Mercer missed midnight.”
+      AR : ميرز ينام بعمق حتى عند سماع دوي الرعد بمجرد أن يشرب الجين، لكن عائلة آشكوتس نصبت مراقبًا على سطح الجزء الجنوبي من الكنيسة بعد أن فات ميرسر منتصف الليل.
+
+[008] SRC: They dropped into the sunken lime-scented yard, skirted the oak mortuary doors, and crouched beside a low granite arch half choked with wet nettles where the Ossuary’s runoff drain cut straight under the Cathedral’s north buttress.
+      AR : هبطوا إلى الفناء المغمور الذي يفوح منه رائحة الجير، مرّوا بجانب أبواب المقبرة المصنوعة من الخشب الدرداري، ثم اتكأوا على قوس من الجرانيت منخفض كاد يكون مغطى بالأعشاب الزائحة؛ حيث كان مجرى المياه الناتج عن تصريف المقبرة يمر مباشرة تحت الدعامة الشمالية للكاتدرائية.
+
+[009] SRC: Finch slipped a flat iron bar from his Gladstone bag, levered the rusted grate clear with zero squeal, and slid feet-first into the dark brick tunnel.
+      AR : أخرج فينش قضيبًا مسطحًا من حقيبته، ثم استخدمه لإزالة الشبكة المتآكلة دون أن يصدر أي صوت، وبعد ذلك دخل إلى النفق المغطى بالطوب في الظلام، مستخدمًا قدميه أولاً.
+
+[010] SRC: Silas followed, pulling the grate neatly back over the mouth behind them.
+      AR : تبعه سايلاس، وأعاد الشبكة إلى مكانها بإتقان فوق الفتحة الموجودة خلفهم.
+
+[011] SRC: Inside the culvert, the air hit freezing and foul—carbolic runoff mixed with wet lime and ancient river silt. Shallow black water slid around their boot-heels.
+      AR : داخل النفق، كان الهواء باردًا للغاية وكريه المظهر؛ حيث امتزج مياه الكاربوليك مع الجير الرطب ورواسب أنهار قديمة. كانت المياه السوداء الضحلة تتدفق حول كعوب أحذيتهم.
+
+[012] SRC: Ahead, the stone tunnel sloped gently upward toward the Cathedral’s East Wing foundations.
+      AR : أمامهم، كان النفق الحجري يميل بشكل خفيف نحو أساسات الجناح الشرقي للكاتدرائية.
+
+[013] SRC: Silas let the cold knot behind his ears open a fraction.
+      AR : سمح سايلاس للعقدة الباردة خلف أذنيه بأن ترتخي قليلاً.
+
+[014] SRC: Ahead in the dark, beneath the steady trickle of drain-water, he caught the faint rhythmic tramp of nailed boots on heavy flagstones—two men pacing a landing thirty feet up, then a deeper, hotter hush behind thick limestone walls that made the ash-scar behind his breastbone itch like dry pepper.
+      AR : في الظلام أمامه، تحت صوت تدفق المياه المستمر، سمع صوت خطى أحذية مثبتة بالمسامير على الأحجار الثقيلة… كان هناك رجلان يتجولان في مكان ما على ارتفاع ثلاثين قدمًا أمامه، ثم ساد صمت أعمق وأشد حرارة خلف الجدران الصخرية السميكة… هذا الصمت جعل المنطقة المتأثرة بالرماد خلف عظام صدره تحك كأنها فلفل أسود جاف.
+
+[015] SRC: He didn’t tell Finch what he heard. He watched the back of the doctor’s coat in the pitch dark, keeping one pace of clean brick between them at every bend.
+      AR : لم يخبر فينش بما سمعه. كان يراقب ظهر معطف الطبيب في الظلام الدامس، وكان يحافظ دائمًا على مسافة ثابتة بينهما في كل منعطف.
+
+[016] SRC: Ten minutes of hunched crawling brought them to an iron-barred ventilation shaft set high in the vaulted ceiling of the East Wing’s lower plate-hall.
+      AR : بعد عشر دقائق من الزحف، وصلوا إلى مجرى تهوية مغطى بالقضبان الحديدية، وكان يقع في مكان مرتفع جدًا في سقف الجناح الشرقي.
+
+[017] SRC: Finch eased up onto a narrow mortar ledge beneath the stone grille and flattened himself against the masonry; Silas took the opposite lip of the recess, peering down through four inches of soot-crusted iron bars.
+      AR : استقر فيتش على حافة ضيّقة تحت الشبكة الحجرية، وضغط جسده بإحكام على الأحجار المستخدمة في البناء؛ أما سيلاس فاستقر في الجانب المقابل من ذلك الفتحة، ونظر إلى الأسفل من خلال قضبان حديدية مغطاة بطبقة من السخام بسمك أربع بوصات تقريبًا.
+
+[018] SRC: Thirty feet below, the flagstone antechamber blazed with hooded brass lamps.
+      AR : على عمق ثلاثين قدمًا، كانت القاعة المُغطاة بالأحجار مضاءة بشكل ساطع بواسطة المصابيح البرونزية.
+
+[019] SRC: Eight Ashcoats in dry grey wool stood at rigid attention along the limestone pillars, carbines across their chests.
+      AR : ثمانية رجال يرتدون ملابس رمادية باهتة واقفون في وضعية استعداد تام، بجانب أعمدة الحجر الجيري، حيث كانت بنادقهم موضوعة على صدورهم.
+
+[020] SRC: Between them waited four taller men wearing heavy charcoal-stained oilskin coats with hoods thrown back—the Cathedral’s own kiln-wardens, smelling faintly even from thirty feet up of scorched lime and slag.
+      AR : كان هناك أربعة رجال أطول قامة يرتدون عباءات مصنوعة من جلد الزيت الملون بلون الفحم، وأكمامهم مرفوعة؛ كانوا حراس الأفران التابعين للكاتدرائية، وكان يمكن شم رائحة الجير المحروق والخبث الناتج عن عمليات الصهر من مسافة ثلاثين قدمًا.
+
+[021] SRC: In the centre of the hall sat a long oak trestle bearing a lead-lined iron coffer strapped with triple clerical chains.
+      AR : في وسط القاعة كان هناك طاولة طويلة مصنوعة من خشب الدردار، تحمل صندوقًا حديديًا مغطى بالرصاص ومربوطًا بسلاسل معدنية ثلاثية.
+
+[022] SRC: The heavy double doors at the far end swung open without a sound.
+      AR : فُتحت الأبواب الثقيلة المزدوجة في الطرف البعيد دون أن يصدر أي صوت.
+
+[023] SRC: A tall, gaunt man in his sixties stepped into the lamplight.
+      AR : رجل طويل القامة ونحيف في الستينات من عمره دخل تحت أضواء المصابيح.
+
+[024] SRC: His silver hair lay brushed flat against a narrow skull; his long black-and-grey Archdeacon’s cassock hung dry and spotless over his boots.
+      AR : كان شعره الفضي ممشطًا بشكل مستوٍ على جمجمته الضيقة؛ وكان رداء الأسقف الطويل، ذو اللونين الأسود والرمادي، معلقًا فوق أحذيته، جافًا تمامًا وخاليًا من أي بقع.
+
+[025] SRC: In his right hand he carried a polished ashwood staff capped with a heavy black-iron seal shaped like a cracked bell.
+      AR : في يده اليمنى كان يحمل عصا مصنوعة من خشب الزان المصقول، وكان طرف هذه العصا مغطى بختم ثقيل مصنوع من الحديد الأسود، يأخذ شكل جرس متشقق.
+
+[026] SRC: Archdeacon Corvus Hale.
+      AR : القس الأعظم كورفوس هييل.
+
+[027] SRC: He didn’t glance at the Ashcoats.
+      AR : لم يلقِ نظرة واحدة على عائلة آشكوتس.
+
+[028] SRC: He walked straight to the trestle, raised the iron butt of his staff, and struck the three red Treasury wax seals locking the coffer one after another.
+      AR : مشى مباشرة نحو الجسر المعدني، رفع طرف عصاه الحديدي وضرب به الأختام الشمعية الحمراء الثلاثة التي كانت تغلق الخزينة، واحدة تلو الأخرى.
+
+[029] SRC: Crack. Crack. Crack.
+      AR : كسر… كسر… كسر.
+
+[030] SRC: “Under-Deacon Mercer will not be attending matins,” Hale said, his voice calm, dry, and utterly unhurried, carrying up the stone vault like a priest reading burial rites.
+      AR : قال هييل بصوت هادئ وجاف، ودون أي عجلة: “لن يحضر القس ميرسر صلاة الصباح.”
+
+[031] SRC: “Warden-Captain Thorne has taken it upon himself to question a pier transfer without diocesan writ. See that Thorne’s squad is kept busy at the harbour lock-up until midday.
+      AR : تولى القائد ثورن مهمة التحقيق في عمليات نقل الأشخاص من المرسى دون الحصول على أمر رسمي من الإدارة الدينية المعنية. اتأكدوا من أن فريق ثورن يظل مشغولًا في سجن الميناء حتى منتصف النهار.
+
+[032] SRC: We move the first piece now.”
+      AR : دعونا نبدأ بتحريك القطعة الأولى الآن.
+
+[033] SRC: Two kiln-wardens stepped forward with heavy leather tongs and lifted the iron lid six inches for inspection.
+      AR : تقدم رجلان مسؤولان عن الأفران وهما يحملان ملعقتين جلديتين ثقيلتين، ورفعا الغطاء الحديدي بمقدار ست بوصات من أجل إجراء الفحص.
+

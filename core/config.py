@@ -1,0 +1,36 @@
+"""Core configuration, paths, and constants for ScanFlow Studio."""
+
+import os
+import re
+from pathlib import Path
+
+import dataset_manager as dm
+
+ARCHIVED_JSON_DIR = Path("data") / "training_data" / "archived_chapters"
+PURGE_AFTER_SECONDS = 3 * 86400  # 3 days after confirmed read
+
+CAPTURES_DIR = Path("data") / "captures"
+AUTO_DATASET_DIR = Path("data") / "auto_dataset"
+DATASET_DIR = dm.DATASET_ROOT
+GLOSSARIES_DIR = Path("glossaries")
+PRIVATE_GLOSSARIES_DIR = GLOSSARIES_DIR / "private"
+FRONTEND_DIR = Path("frontend")
+FRONTEND_DIST_DIR = FRONTEND_DIR / "dist"
+FRONTEND_LEGACY_DIR = Path("frontend2")
+
+DISCOVER_SOURCES_PATH = Path("data") / "discover_sources.json"
+CHAPTERS_INDEX_PATH = Path("data") / "chapters_index.json"
+CATALOG_TAGS_PATH = Path("data") / "catalog_tags.json"
+
+LLAMA_SERVER_URL = os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080")
+VALID_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+
+AD_RE = re.compile(
+    r"(logo|avatar|icon|favicon|banner|discord|patreon|ads|doubleclick|gravatar|emoji|spinner|loading|bg_transparency|blank\.gif|pixel\.gif|\.svg)",
+    re.I,
+)
+
+DEFAULT_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+)

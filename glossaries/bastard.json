@@ -1,0 +1,103 @@
+{
+  "Accomplice": "شريك في الجريمة",
+  "공범": "شريك في الجريمة",
+  "Serial Killer": "قاتل متسلسل",
+  "연쇄살인마": "قاتل متسلسل",
+  "Prosthetic": "طرف اصطناعي",
+  "의수": "طرف اصطناعي",
+  "인공": "طرف اصطناعي",
+  "Pacemaker": "منظم ضربات القلب",
+  "심장박동기": "منظم ضربات القلب",
+  "Jin Seon": {
+    "ar": "جين سون",
+    "gender": "male"
+  },
+  "Seon Jin": {
+    "ar": "جين سون",
+    "gender": "male"
+  },
+  "Jin": {
+    "ar": "جين سون",
+    "gender": "male"
+  },
+  "선우진": {
+    "ar": "جين سون",
+    "gender": "male"
+  },
+  "우진": {
+    "ar": "جين سون",
+    "gender": "male"
+  },
+  "Dongsoo Seon": {
+    "ar": "دونغ سو سون",
+    "gender": "male"
+  },
+  "Seon Dongsoo": {
+    "ar": "دونغ سو سون",
+    "gender": "male"
+  },
+  "Dongsoo": {
+    "ar": "دونغ سو سون",
+    "gender": "male"
+  },
+  "선우동수": {
+    "ar": "دونغ سو سون",
+    "gender": "male"
+  },
+  "동수": {
+    "ar": "دونغ سو سون",
+    "gender": "male"
+  },
+  "Kyun Yoon": {
+    "ar": "كيون يون",
+    "gender": "female"
+  },
+  "Yoon Kyun": {
+    "ar": "كيون يون",
+    "gender": "female"
+  },
+  "Kyun": {
+    "ar": "كيون يون",
+    "gender": "female"
+  },
+  "윤견": {
+    "ar": "كيون يون",
+    "gender": "female"
+  },
+  "견": {
+    "ar": "كيون يون",
+    "gender": "female"
+  },
+  "Manny Kim": {
+    "ar": "ماني كيم",
+    "gender": "male"
+  },
+  "Kim Manny": {
+    "ar": "ماني كيم",
+    "gender": "male"
+  },
+  "Manny": {
+    "ar": "ماني كيم",
+    "gender": "male"
+  },
+  "김재혁": {
+    "ar": "ماني كيم",
+    "gender": "male"
+  },
+  "Seyeon": {
+    "ar": "سي يون",
+    "gender": "female"
+  },
+  "세연": {
+    "ar": "سي يون",
+    "gender": "female"
+  },
+  "Sangchul": {
+    "ar": "سانغ تشول",
+    "gender": "male"
+  },
+  "상철": {
+    "ar": "سانغ تشول",
+    "gender": "male"
+  }
+}

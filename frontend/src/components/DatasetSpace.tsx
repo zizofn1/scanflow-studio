@@ -1,0 +1,332 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Check, CheckCircle2, Database, Download, Loader2, Trash2 } from 'lucide-react';
+import type { DatasetSample, DatasetStats, LangCode } from '../types/scanflow';
+import {
+  deleteDatasetSample,
+  fetchDatasetStats,
+  getDatasetExportUrl,
+  isUsingDemoMode,
+  updateDatasetSample,
+} from '../services/api';
+import { renderDemoBubbleCrop } from '../utils/demoTypesetter';
+
+interface DatasetSpaceProps {
+  onNotify: (title: string, description: string, variant?: 'info' | 'success' | 'warning' | 'error') => void;
+  onLog: (source: string, message: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
+}
+
+export function DatasetSpace({ onNotify, onLog }: DatasetSpaceProps) {
+  const [stats, setStats] = useState<DatasetStats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [langFilter, setLangFilter] = useState<'ALL' | LangCode>('ALL');
+  const [draftTexts, setDraftTexts] = useState<Record<string, string>>({});
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [cropUrls, setCropUrls] = useState<Record<string, string>>({});
+
+  const loadStats = async () => {
+    setLoading(true);
+    try {
+      const data = await fetchDatasetStats();
+      setStats(data);
+      const map: Record<string, string> = {};
+      data.samples.forEach((s) => {
+        map[s.id] = s.ground_truth;
+      });
+      setDraftTexts(map);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadStats();
+  }, []);
+
+  // In Demo Mode, synthesize crisp bubble crop thumbnails from the artwork + bubble_box
+  useEffect(() => {
+    if (!stats || !isUsingDemoMode()) return;
+    let active = true;
+    (async () => {
+      const entries: Record<string, string> = {};
+      for (const sample of stats.samples) {
+        if (sample.bubble_box) {
+          entries[sample.id] = await renderDemoBubbleCrop(sample.crop_url, {
+            bubble_box: sample.bubble_box,
+            text: sample.ocr_text,
+            translation: '',
+          });
+        }
+      }
+      if (active) setCropUrls(entries);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [stats]);
+
+  const visibleSamples = useMemo(() => {
+    if (!stats) return [];
+    if (langFilter === 'ALL') return stats.samples;
+    return stats.samples.filter((s) => s.lang === langFilter);
+  }, [langFilter, stats]);
+
+  const handleSaveGroundTruth = async (sample: DatasetSample) => {
+    const gt = (draftTexts[sample.id] ?? sample.ground_truth).trim();
+    if (!gt) return;
+    setSavingId(sample.id);
+    try {
+      await updateDatasetSample(sample.id, gt);
+      setStats((prev) =>
+        prev
+          ? {
+              ...prev,
+              verified_count: prev.samples.filter((s) => s.id === sample.id || s.verified).length,
+              samples: prev.samples.map((s) =>
+                s.id === sample.id ? { ...s, ground_truth: gt, verified: true } : s
+              ),
+            }
+          : prev
+      );
+      onLog('Dataset', `Sample ${sample.id} Ground Truth vérifié.`, 'success');
+      onNotify('Sample Verified', `Updated ground truth for ${sample.series} (${sample.chapter}).`, 'success');
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleDeleteSample = async (id: string) => {
+    await deleteDatasetSample(id);
+    setStats((prev) => {
+      if (!prev) return prev;
+      const nextSamples = prev.samples.filter((s) => s.id !== id);
+      return {
+        ...prev,
+        total_crops: nextSamples.length,
+        verified_count: nextSamples.filter((s) => s.verified).length,
+        samples: nextSamples,
+      };
+    });
+    onNotify('Sample deleted', 'Removed bubble crop from training dataset.', 'info');
+  };
+
+  const handleExportDataset = () => {
+    if (!stats) return;
+    if (!isUsingDemoMode()) {
+      window.location.href = getDatasetExportUrl();
+      return;
+    }
+    const payload = JSON.stringify(
+      {
+        exported_at: new Date().toISOString(),
+        total_crops: stats.total_crops,
+        samples: stats.samples.map((s) => ({
+          id: s.id,
+          lang: s.lang,
+          series: s.series,
+          chapter: s.chapter,
+          ground_truth: draftTexts[s.id] ?? s.ground_truth,
+          verified: s.verified,
+        })),
+      },
+      null,
+      2
+    );
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'scanflow_ocr_dataset.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify('Dataset Exported', `Exported ${stats.total_crops} OCR training crops.`, 'success');
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            OCR & Training Dataset Studio
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Curate verified bubble crops and ground-truth transcripts to fine-tune local PaddleOCR / MangaOCR models.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleExportDataset}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold whitespace-nowrap self-start sm:self-auto"
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Export Dataset</span>
+        </button>
+      </div>
+
+      {/* Stats Strip */}
+      {stats && (
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-4">
+            <div className="text-xs text-slate-500 dark:text-slate-400">Collected Crops</div>
+            <div className="mt-1 text-2xl font-bold font-mono-tabular text-slate-900 dark:text-white">
+              {stats.total_crops}
+            </div>
+            <div className="mt-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-mono-tabular">
+              {stats.verified_count} verified ground truth
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-4">
+            <div className="text-xs text-slate-500 dark:text-slate-400">Indexed Chapters</div>
+            <div className="mt-1 text-2xl font-bold font-mono-tabular text-slate-900 dark:text-white">
+              {stats.total_chapters}
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              Active workspace folders
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-4">
+            <div className="text-xs text-slate-500 dark:text-slate-400">Korean / Chinese</div>
+            <div className="mt-1 text-2xl font-bold font-mono-tabular text-slate-900 dark:text-white">
+              {stats.by_lang.KR} <span className="text-slate-400 text-base">/</span> {stats.by_lang.CN}
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              KR Manhwa · CN Manhua crops
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-4">
+            <div className="text-xs text-slate-500 dark:text-slate-400">English Crops</div>
+            <div className="mt-1 text-2xl font-bold font-mono-tabular text-slate-900 dark:text-white">
+              {stats.by_lang.EN}
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              Webtoons EN & MangaDex
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Filter Bar */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="inline-flex p-1 rounded-lg bg-slate-200/70 dark:bg-[#131722] border border-slate-200 dark:border-[#23293a]">
+          {(['ALL', 'KR', 'ZH', 'EN'] as const).map((lang) => (
+            <button
+              key={lang}
+              type="button"
+              onClick={() => setLangFilter(lang)}
+              className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors ${
+                langFilter === lang
+                  ? 'bg-white dark:bg-[#22293e] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {lang === 'ALL' ? 'All Languages' : lang}
+            </button>
+          ))}
+        </div>
+
+        <span className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400">
+          Showing {visibleSamples.length} crops
+        </span>
+      </div>
+
+      {/* Visual Grid of Bubble Crops */}
+      {loading ? (
+        <div className="p-12 text-center text-xs text-slate-500">Loading OCR crops...</div>
+      ) : visibleSamples.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-300 dark:border-[#23293a] p-14 text-center">
+          <Database className="h-8 w-8 mx-auto text-slate-400 mb-2" aria-hidden="true" />
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            No crops found for this filter. Use "+ Dataset" on any chapter in your Library to collect training crops.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {visibleSamples.map((sample) => (
+            <article
+              key={sample.id}
+              className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] overflow-hidden flex flex-col"
+            >
+              {/* Crop visual */}
+              <div className="h-36 bg-slate-100 dark:bg-[#0b0d14] border-b border-slate-200 dark:border-[#23293a] flex items-center justify-center p-3 overflow-hidden">
+                <img
+                  src={cropUrls[sample.id] || sample.crop_url}
+                  alt={`OCR crop ${sample.id}`}
+                  referrerPolicy="no-referrer"
+                  className="max-h-full max-w-full object-contain rounded shadow-sm"
+                />
+              </div>
+
+              {/* Ground truth editor */}
+              <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="truncate font-medium">
+                      {sample.series} · {sample.chapter}
+                    </span>
+                    <span className="font-mono-tabular shrink-0 ml-2">
+                      {sample.lang} · {Math.round(sample.confidence * 100)}%
+                    </span>
+                  </div>
+
+                  <label className="block">
+                    <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                      Ground Truth Transcript
+                    </span>
+                    <input
+                      type="text"
+                      value={draftTexts[sample.id] ?? sample.ground_truth}
+                      onChange={(e) =>
+                        setDraftTexts((prev) => ({ ...prev, [sample.id]: e.target.value }))
+                      }
+                      className="mt-1 w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between pt-1">
+                  <span
+                    className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
+                      sample.verified
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{sample.verified ? 'Verified' : 'Needs Check'}</span>
+                  </span>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={savingId === sample.id}
+                      onClick={() => handleSaveGroundTruth(sample)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold disabled:opacity-50"
+                    >
+                      {savingId === sample.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Check className="h-3 w-3" />
+                      )}
+                      <span>Save GT</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSample(sample.id)}
+                      aria-label={`Delete dataset sample ${sample.id}`}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

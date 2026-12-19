@@ -1,0 +1,89 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --sf-canvas: #f6f7fb;
+    --sf-surface: #ffffff;
+    --sf-surface-elevated: #f0f2f8;
+    --sf-border: #e2e6f0;
+    --sf-text: #101423;
+    --sf-text-muted: #5a647a;
+    --sf-accent: #5257f2;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  .dark {
+    --sf-canvas: #0b0d14;
+    --sf-surface: #131722;
+    --sf-surface-elevated: #1a2030;
+    --sf-border: #23293a;
+    --sf-text: #eef2f9;
+    --sf-text-muted: #8a95ad;
+    --sf-accent: #6366f1;
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--sf-canvas);
+    color: var(--sf-text);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  .dark body,
+  html.dark {
+    letter-spacing: 0.005em;
+  }
+}
+
+.font-arabic {
+  font-family: 'Cairo', 'Tajawal', sans-serif;
+}
+
+.font-mono-tabular {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(138, 149, 173, 0.25);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(138, 149, 173, 0.45);
+}
+
+@keyframes progress-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.animate-progress-shimmer {
+  background-size: 200% 100%;
+  animation: progress-shimmer 2.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-progress-shimmer {
+    animation: none;
+  }
+  * {
+    scroll-behavior: auto !important;
+  }
+}

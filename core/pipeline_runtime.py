@@ -1,0 +1,995 @@
+"""Shared OCR, Translation, Typesetting, Drive Sync, Purge & Background Job Runtime."""
+
+import asyncio
+import gc
+import json
+import os
+import queue
+import re
+import shutil
+import tempfile
+import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed, wait as wait_futures
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import HTTPException
+
+import gdrive_sync
+import vault
+from core.config import (
+    ARCHIVED_JSON_DIR,
+    CAPTURES_DIR,
+    LLAMA_SERVER_URL,
+    PURGE_AFTER_SECONDS,
+    VALID_IMG_EXTS,
+)
+from core.models import OCRRequest, PipelineJobRequest, TranslateRequest
+from core.storage import atomic_write_json, read_capture_json
+from routers.glossaries import resolve_series_glossary
+
+_ocr_engines: Dict[Tuple[str, str, str, int], Any] = {}
+_ocr_engine_init_lock = threading.Lock()
+ocr_lock = asyncio.Lock()
+translate_lock = asyncio.Lock()
+series_queue_lock = asyncio.Lock()
+
+jobs: Dict[str, dict] = {}
+JOBS_STATE_PATH = Path("data") / "jobs_state.json"
+_jobs_persist_lock = threading.Lock()
+_last_jobs_save_ts = 0.0
+
+
+def save_jobs_state(force: bool = False) -> None:
+    """Persist all jobs to data/jobs_state.json so progress survives crashes/restarts."""
+    global _last_jobs_save_ts
+    now = time.time()
+    if not force and (now - _last_jobs_save_ts) < 2.0:
+        return
+    with _jobs_persist_lock:
+        _last_jobs_save_ts = now
+        snapshot = {}
+        for jid, j in list(jobs.items())[-80:]:
+            clean = {k: v for k, v in j.items() if not k.startswith("_")}
+            clean.setdefault("category", "translation")
+            clean.setdefault("updated_at", time.strftime("%Y-%m-%d %H:%M:%S"))
+            snapshot[jid] = clean
+        try:
+            atomic_write_json(JOBS_STATE_PATH, snapshot)
+        except Exception:
+            pass
+
+
+def load_jobs_state() -> None:
+    """Load persisted jobs on startup and mark any interrupted running/queued jobs."""
+    if not JOBS_STATE_PATH.exists():
+        return
+    try:
+        data = json.loads(JOBS_STATE_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(data, dict):
+        return
+    changed = False
+    for jid, j in data.items():
+        if not isinstance(j, dict):
+            continue
+        if j.get("status") in ("running", "queued"):
+            j["status"] = "interrupted"
+            j["message"] = "Interrompu (coupure/redémarrage) — cliquez Resume pour reprendre"
+            changed = True
+        j["_alive"] = False
+        jobs[jid] = j
+    if changed:
+        save_jobs_state(force=True)
+
+
+load_jobs_state()
+
+
+def update_job_progress(
+    job: dict,
+    stage: str,
+    cur: int,
+    tot: int,
+    message: str,
+    stage_start_ts: float,
+    pct_offset: int = 0,
+    pct_span: int = 100,
+) -> None:
+    tot = max(1, tot)
+    frac = min(1.0, max(0.0, cur / tot))
+    job["stage"] = stage
+    job["current"] = cur
+    job["total"] = tot
+    job["pct"] = min(100, max(0, int(round(pct_offset + frac * pct_span))))
+    job["message"] = message
+    job["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    elapsed = time.time() - stage_start_ts
+    job["elapsed_sec"] = round(elapsed, 1)
+    if cur > 0 and cur < tot and elapsed > 0.3:
+        job["eta_sec"] = max(1, int(round((elapsed / cur) * (tot - cur))))
+    elif cur >= tot:
+        job["eta_sec"] = 0
+    save_jobs_state(force=False)
+
+
+def get_ocr_engine(
+    ocr_lang: str,
+    slice_height: int = 2500,
+    overlap: int = 200,
+    min_score: float = 0.65,
+    slot_id: int = 0,
+    num_threads: int = 0,
+):
+    from ocr_engine import OCRConfig, WebtoonOCREngine
+
+    key = (ocr_lang, "CPU", "f16", slot_id)
+    with _ocr_engine_init_lock:
+        eng = _ocr_engines.get(key)
+        if eng is None:
+            eng = WebtoonOCREngine(OCRConfig(
+                lang=ocr_lang,
+                device="CPU",
+                precision="f16",
+                slice_height=slice_height,
+                overlap=overlap,
+                min_score=min_score,
+                num_threads=num_threads,
+            ))
+            _ocr_engines[key] = eng
+        else:
+            eng.cfg.slice_height = slice_height
+            eng.cfg.overlap = overlap
+            eng.cfg.min_score = min_score
+    return eng
+
+
+def auto_detect_chapter_lang(target_dir: Path, meta: dict, slot_id: int = 0) -> str:
+    """Fast detection of 'korean' vs 'ch' (CN/EN) from URL/title hints or a single middle-page probe."""
+    saved_lang = (meta.get("lang") or "").strip().lower()
+    if saved_lang in ("ch", "cn", "zh", "en"):
+        return "ch"
+    hint = f"{meta.get('url', '')} {meta.get('title', '')} {target_dir.name}"
+    if re.search(r"[\uAC00-\uD7AF]", hint) or re.search(r"webtoons\.com/ko/|naver\.com|kakaopage|ridibooks", hint, re.I):
+        return "korean"
+    if re.search(r"/zh(?:-hant|-hans)?/|webtoons\.com/zh|ac\.qq\.com|bilibili", hint, re.I):
+        return "ch"
+    if re.search(r"[\u4E00-\u9FFF]", hint) and not re.search(r"[\uAC00-\uD7AF]", hint):
+        return "ch"
+    if re.search(r"webtoons\.com/en/|mangadex\.org|comix\.li|vortexscans|asuracomic|flamecomics|reaperscans", hint, re.I):
+        return "ch"
+
+    all_imgs = sorted(
+        p for p in target_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS
+    )
+    if not all_imgs:
+        return "korean"
+    probe_img = all_imgs[min(len(all_imgs) // 2, len(all_imgs) - 1)]
+
+    eng_kr = get_ocr_engine("korean", slot_id=slot_id)
+    res_kr = eng_kr.process_image(str(probe_img))
+    for b in res_kr.get("bubbles", []):
+        if any("\uac00" <= c <= "\ud7a3" for c in b.get("text", "")):
+            return "korean"
+    return "ch"
+
+
+def cleanup_redundant_raw_images(target_dir: Path) -> int:
+    """Remove redundant root raw images once prepared/ slices exist, and drop debug_ocr/."""
+    prep_dir = target_dir / "prepared"
+    removed = 0
+    if prep_dir.exists() and any(p.is_file() and p.suffix.lower() in VALID_IMG_EXTS for p in prep_dir.iterdir()):
+        for p in target_dir.iterdir():
+            if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS:
+                try:
+                    p.unlink()
+                    removed += 1
+                except Exception:
+                    pass
+    dbg_dir = target_dir / "debug_ocr"
+    if dbg_dir.exists():
+        shutil.rmtree(dbg_dir, ignore_errors=True)
+    return removed
+
+
+def parse_ch_num_simple(chapter_str: str, title_str: str, folder_name: str) -> float:
+    for s in (str(chapter_str or ""), str(title_str or ""), str(folder_name or "")):
+        m = re.search(r"(?:ch(?:apter)?|ep(?:isode)?|第)\s*\.?\s*(\d+(?:\.\d+)?)", s, re.I) or re.search(r"(\d+(?:\.\d+)?)", s)
+        if m:
+            try:
+                return float(m.group(1))
+            except Exception:
+                pass
+    return -1.0
+
+
+def archive_jsons_and_purge_images(target_dir: Path, remove_from_library: bool = False) -> Dict[str, Any]:
+    """Rule 1: Preserve all JSON training data while removing heavy local images & vault."""
+    ARCHIVED_JSON_DIR.mkdir(parents=True, exist_ok=True)
+    arch_dir = ARCHIVED_JSON_DIR / target_dir.name
+    arch_dir.mkdir(parents=True, exist_ok=True)
+
+    archived_jsons: List[str] = []
+    for jf in ("chapter_info.json", "ocr_bubbles.json", "translated_bubbles.json"):
+        src_p = target_dir / jf
+        if src_p.exists():
+            data = read_capture_json(src_p, None)
+            if data is not None:
+                vault.write_json_locked(arch_dir / jf, data)
+                archived_jsons.append(jf)
+
+    cover_bytes = None
+    cover_name = None
+    if not remove_from_library:
+        for cname in ("cover.webp", "cover.jpg", "cover.png"):
+            b = vault.read_vault_file(target_dir, cname)
+            if b:
+                cover_bytes = b
+                cover_name = cname
+                break
+
+    vault_p = target_dir / vault.VAULT_FILENAME
+    if vault_p.exists():
+        try:
+            vault_p.unlink()
+        except Exception:
+            pass
+    for sub in ("prepared", "translated", "debug_ocr"):
+        sub_p = target_dir / sub
+        if sub_p.exists() and sub_p.is_dir():
+            shutil.rmtree(sub_p, ignore_errors=True)
+    for p in list(target_dir.iterdir()):
+        if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS:
+            if not remove_from_library and p.stem == "cover":
+                continue
+            try:
+                p.unlink()
+            except Exception:
+                pass
+
+    if remove_from_library:
+        shutil.rmtree(target_dir, ignore_errors=True)
+    else:
+        if cover_bytes and cover_name and not (target_dir / cover_name).exists():
+            try:
+                (target_dir / cover_name).write_bytes(cover_bytes)
+            except Exception:
+                pass
+        meta_path = target_dir / "chapter_info.json"
+        meta = read_capture_json(meta_path, {}) or {}
+        meta["local_images_purged"] = True
+        meta["purged_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        atomic_write_json(meta_path, meta)
+
+    return {"ok": True, "archived_jsons": archived_jsons, "removed_from_library": remove_from_library}
+
+
+def verify_translated_chapter_for_drive(target_dir: Path) -> Tuple[bool, str]:
+    """Fast verification (JSON + OpenVINO OCR sample on rendered translated images) to ensure genuine AR translation."""
+    import translator as tr
+
+    tr_pages = read_capture_json(target_dir / "translated_bubbles.json", None)
+    if not isinstance(tr_pages, list) or len(tr_pages) == 0:
+        return False, "translated_bubbles.json manquant ou vide"
+
+    all_files = set(vault.list_vault_files(target_dir))
+    tr_files = sorted(f for f in all_files if f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS)
+    if len(tr_files) < len(tr_pages):
+        return False, f"Pages traduites incomplètes ({len(tr_files)}/{len(tr_pages)})"
+
+    total_translatable = 0
+    bad_bubbles = 0
+    pages_with_bubbles: List[int] = []
+    for p_idx, page in enumerate(tr_pages):
+        bubbles = page.get("bubbles") or []
+        if bubbles:
+            pages_with_bubbles.append(p_idx)
+        for b in bubbles:
+            src = (b.get("text") or "").strip()
+            ar = (b.get("translation") or "").strip()
+            if not src or tr.NON_TRANSLATABLE_RE.match(src):
+                continue
+            total_translatable += 1
+            if not ar or tr.arabic_ratio(ar) < 0.45 or tr.has_foreign_leak(ar, src):
+                bad_bubbles += 1
+
+    if total_translatable > 0 and bad_bubbles > max(2, int(total_translatable * 0.12)):
+        return False, f"Traduction incomplète dans JSON ({bad_bubbles}/{total_translatable} bulles non-AR)"
+
+    if pages_with_bubbles and tr_files:
+        sample_indices = sorted({
+            pages_with_bubbles[0],
+            pages_with_bubbles[len(pages_with_bubbles) // 2],
+            pages_with_bubbles[-1],
+        })
+        meta = read_capture_json(target_dir / "chapter_info.json", {}) or {}
+        src_lang = (meta.get("lang") or "ch").lower()
+        ocr_lang = "korean" if src_lang in ("korean", "kr") else "ch"
+        eng = get_ocr_engine(ocr_lang, 2500, 200, 0.72, slot_id=0)
+
+        for p_idx in sample_indices:
+            if p_idx >= len(tr_files):
+                continue
+            rel = tr_files[p_idx]
+            raw_bytes = vault.read_vault_file(target_dir, rel)
+            if not raw_bytes:
+                continue
+            with tempfile.NamedTemporaryFile(suffix=Path(rel).suffix or ".webp", delete=False) as tf:
+                tf.write(raw_bytes)
+                tmp_img = tf.name
+            try:
+                res = eng.process_image(tmp_img, debug_out_path=None)
+            finally:
+                try:
+                    os.unlink(tmp_img)
+                except Exception:
+                    pass
+            foreign_hits = []
+            for b in res.get("bubbles") or []:
+                txt = (b.get("text") or "").strip()
+                score = float(b.get("avg_score") or 0.0)
+                if score < 0.78 or len(txt) < 3:
+                    continue
+                has_latin_word = bool(re.search(r"[A-Za-z]{4,}", txt))
+                has_cjk_or_kr = bool(re.search(r"[\uAC00-\uD7AF]{2,}|[\u4E00-\u9FFF]{2,}", txt))
+                if has_latin_word or has_cjk_or_kr:
+                    foreign_hits.append(txt[:24])
+            if len(foreign_hits) >= 2:
+                return False, f"OCR check: texte non-AR détecté page {p_idx + 1} ({', '.join(foreign_hits[:3])})"
+
+    return True, "AR vérifié (OCR ✓)"
+
+
+def sync_chapter_to_drive_sync(
+    target_dir: Path,
+    expect_translated: bool = False,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """Upload or replace chapter_vault.sflow on Google Drive (with OCR verification for AR)."""
+    meta_path = target_dir / "chapter_info.json"
+    meta = read_capture_json(meta_path, {}) or {}
+
+    if not gdrive_sync.is_authorized():
+        return {"ok": False, "reason": "Google Drive non connecté", "drive_status": meta.get("drive_status", "")}
+
+    vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
+    vault_path = target_dir / vault.VAULT_FILENAME
+    if not vault_path.exists():
+        return {"ok": False, "reason": "Aucun fichier d'images local (vault manquant)"}
+
+    if expect_translated and not force:
+        ok_ver, reason = verify_translated_chapter_for_drive(target_dir)
+        if not ok_ver:
+            meta["drive_status"] = "verify_failed"
+            meta["drive_verify_reason"] = reason
+            atomic_write_json(meta_path, meta)
+            return {"ok": False, "verified": False, "reason": reason, "drive_status": "verify_failed"}
+        verify_msg = reason
+    else:
+        verify_msg = "Forcé manuellement" if force else "Raw synchronisé"
+
+    series_name = meta.get("series") or meta.get("title") or target_dir.name
+    res = gdrive_sync.upload_or_replace_vault(
+        vault_path=vault_path,
+        series_name=series_name,
+        chapter_folder_name=target_dir.name,
+        existing_file_id=meta.get("drive_file_id"),
+    )
+    all_files = vault.list_vault_files(target_dir)
+    has_ar = any(f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS for f in all_files)
+    new_status = "synced_ar" if (expect_translated or has_ar) else "synced_raw"
+    meta["drive_file_id"] = res["file_id"]
+    meta["drive_status"] = new_status
+    meta["drive_verify_reason"] = verify_msg
+    meta["drive_synced_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    atomic_write_json(meta_path, meta)
+    return {
+        "ok": True,
+        "verified": True,
+        "replaced": res["replaced"],
+        "file_id": res["file_id"],
+        "drive_status": new_status,
+        "reason": verify_msg,
+    }
+
+
+def purge_expired_local_images_sync() -> Dict[str, Any]:
+    """Rule 1 background job: purge local images for chapters confirmed read >= 3 days ago (keeping JSONs)."""
+    if not CAPTURES_DIR.exists():
+        return {"ok": True, "purged": []}
+    now = time.time()
+    purged: List[str] = []
+    for d in CAPTURES_DIR.iterdir():
+        if not d.is_dir():
+            continue
+        meta = read_capture_json(d / "chapter_info.json", {}) or {}
+        if meta.get("local_images_purged"):
+            continue
+        confirmed_ts = meta.get("read_confirmed_at")
+        if not isinstance(confirmed_ts, (int, float)) or confirmed_ts <= 0:
+            continue
+        if (now - float(confirmed_ts)) < PURGE_AFTER_SECONDS:
+            continue
+        if gdrive_sync.is_authorized() and not meta.get("drive_file_id"):
+            try:
+                sync_chapter_to_drive_sync(d, expect_translated=False, force=True)
+            except Exception:
+                pass
+        archive_jsons_and_purge_images(d, remove_from_library=False)
+        purged.append(d.name)
+    return {"ok": True, "purged": purged, "count": len(purged)}
+
+
+def run_ocr_sync(target_dir: Path, req: OCRRequest, progress_cb=None, slot_id: int = 0) -> dict:
+    import smart_stitcher as ss
+
+    vault.unpack_chapter_vault(target_dir)
+    meta_path = target_dir / "chapter_info.json"
+    meta = read_capture_json(meta_path, {}) or {}
+
+    if (req.lang or "auto").lower() == "auto":
+        ocr_lang = auto_detect_chapter_lang(target_dir, meta, slot_id=slot_id)
+    else:
+        ocr_lang = "korean" if req.lang in ("korean", "kr") else "ch"
+        hint = f"{meta.get('url', '')} {meta.get('title', '')} {target_dir.name}"
+        if ocr_lang == "korean" and (
+            re.search(r"/zh(?:-hant|-hans)?/|webtoons\.com/zh|ac\.qq\.com|bilibili", hint, re.I)
+            or (re.search(r"[\u4E00-\u9FFF]", hint) and not re.search(r"[\uAC00-\uD7AF]", hint))
+        ):
+            ocr_lang = "ch"
+    eng = get_ocr_engine(ocr_lang, req.slice_height, req.overlap, req.min_score, slot_id=slot_id)
+
+    ocr_input_dir = target_dir
+    stitch_manifest = None
+    if req.auto_stitch:
+        prep_dir = target_dir / "prepared"
+        det_fn = ss.make_rapidocr_text_det_fn(eng)
+        stitch_manifest = ss.stitch_and_slice_chapter(
+            str(target_dir),
+            str(prep_dir),
+            text_det_fn=det_fn,
+            progress_cb=progress_cb,
+        )
+        if stitch_manifest.get("prepared_count", 0) > 0:
+            ocr_input_dir = prep_dir
+
+    meta["lang"] = ocr_lang
+    meta["auto_stitch"] = bool(req.auto_stitch and stitch_manifest)
+    if stitch_manifest:
+        meta["stitch_manifest"] = stitch_manifest
+    atomic_write_json(meta_path, meta)
+
+    files = sorted(
+        p for p in ocr_input_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS
+    )
+    ocr_workers = 2 if len(files) >= 3 else 1
+    per_slot_threads = max(2, (os.cpu_count() or 8) // 3) if ocr_workers > 1 else 0
+    engines = [
+        get_ocr_engine(ocr_lang, req.slice_height, req.overlap, req.min_score, slot_id=s, num_threads=per_slot_threads)
+        for s in range(ocr_workers)
+    ]
+    pages: List[Optional[dict]] = [None] * len(files)
+    if ocr_workers > 1:
+        eng_q: queue.Queue = queue.Queue()
+        for e in engines:
+            eng_q.put(e)
+
+        def _ocr_one(path_str: str) -> dict:
+            eng_item = eng_q.get()
+            try:
+                return eng_item.process_image(path_str, None)
+            finally:
+                eng_q.put(eng_item)
+
+        with ThreadPoolExecutor(max_workers=ocr_workers) as ex:
+            fut_map = {ex.submit(_ocr_one, str(f)): idx for idx, f in enumerate(files)}
+            done_ocr = 0
+            for fut in as_completed(fut_map):
+                idx = fut_map[fut]
+                pages[idx] = fut.result()
+                done_ocr += 1
+                if progress_cb:
+                    progress_cb(done_ocr, len(files), "ocr")
+    else:
+        for idx, f in enumerate(files):
+            if progress_cb:
+                progress_cb(idx + 1, len(files), "ocr")
+            pages[idx] = engines[0].process_image(str(f), debug_out_path=None)
+
+    atomic_write_json(target_dir / "ocr_bubbles.json", pages)
+    if ocr_input_dir != target_dir:
+        cleanup_redundant_raw_images(target_dir)
+    total_bubbles = sum(p.get("num_bubbles", 0) for p in pages)
+    return {
+        "ok": True,
+        "folder": target_dir.name,
+        "lang": ocr_lang,
+        "auto_stitch": meta["auto_stitch"],
+        "stitch_manifest": stitch_manifest,
+        "pages": pages,
+        "total_pages": len(pages),
+        "total_bubbles": total_bubbles,
+    }
+
+
+def run_translate_sync(target_dir: Path, req: TranslateRequest, progress_cb=None, cancel_check=None) -> dict:
+    import pipeline as pl
+    import translator as tr
+
+    ocr_path = target_dir / "ocr_bubbles.json"
+    if not ocr_path.exists():
+        raise FileNotFoundError("ocr_bubbles.json missing — run OCR first.")
+
+    pages = read_capture_json(ocr_path, [])
+    tr_lang = pl.LANG_TO_TR.get(req.lang, "kr")
+    glossary = resolve_series_glossary(req.series, req.glossary_path)
+    out_json = target_dir / "translated_bubbles.json"
+
+    pool = tr.ThreadLocalHTTPPool(req.server)
+    tm_cache_path = "tm_cache.json"
+    tm_cache = tr.load_json_dict(tm_cache_path)
+    tm_lock = threading.Lock()
+
+    tasks = []
+    flat_texts: List[str] = []
+    for p_idx, page in enumerate(pages):
+        for b_idx, bubble in enumerate(page.get("bubbles", [])):
+            txt = (bubble.get("text") or "").strip()
+            b_lang = pl.LANG_TO_TR.get(bubble.get("script", ""), tr_lang)
+            prev_ctx = flat_texts[max(0, len(flat_texts) - req.ctx_window):] if req.ctx_window > 0 else []
+            tasks.append((len(flat_texts), p_idx, b_idx, txt, prev_ctx, b_lang))
+            flat_texts.append(txt)
+
+    if tasks:
+        results: List[Optional[dict]] = [None] * len(tasks)
+        unique_groups: Dict[tuple, List[int]] = {}
+        unique_reps: Dict[tuple, tuple] = {}
+        for g_idx, _p, _b, txt, prev_ctx, b_lang in tasks:
+            eff_ctx = tuple(prev_ctx) if (req.ctx_window > 0 and len(txt.strip()) > 10) else ()
+            key = (b_lang, txt.strip(), eff_ctx)
+            if key not in unique_groups:
+                unique_groups[key] = [g_idx]
+                unique_reps[key] = (g_idx, txt, list(eff_ctx), b_lang)
+            else:
+                unique_groups[key].append(g_idx)
+
+        with ThreadPoolExecutor(max_workers=min(req.workers, max(1, len(unique_reps)))) as ex:
+            fut_map = {
+                ex.submit(
+                    tr.translate_one_instrumented,
+                    pool, rep[0], rep[1], rep[2], rep[3], bool(rep[2]), 120, glossary, tm_cache, tm_lock,
+                ): key
+                for key, rep in unique_reps.items()
+            }
+            done = 0
+            for fut in as_completed(fut_map):
+                if cancel_check and cancel_check():
+                    raise RuntimeError("Job cancelled by user")
+                key = fut_map[fut]
+                base_res = fut.result()
+                for idx_copy in unique_groups[key]:
+                    r_copy = dict(base_res)
+                    r_copy["id"] = idx_copy
+                    results[idx_copy] = r_copy
+                    done += 1
+                if progress_cb:
+                    progress_cb(done, len(tasks))
+
+        if req.ctx_window > 0 and len(results) > 1:
+            bleed_indices = []
+            for i in range(1, len(results)):
+                cur = results[i]
+                if not cur or cur["bypassed"] or cur["cache_hit"] or cur["error"] is not None:
+                    continue
+                for j in range(max(0, i - req.ctx_window), i):
+                    prev = results[j]
+                    if prev and tr.has_context_bleed(prev["ar"], cur["ar"], prev["src"], cur["src"]):
+                        bleed_indices.append(i)
+                        break
+            if bleed_indices:
+                with ThreadPoolExecutor(max_workers=min(req.workers, len(bleed_indices))) as ex:
+                    fix_map = {
+                        ex.submit(
+                            tr.translate_one_instrumented,
+                            pool, i, results[i]["src"], [], tasks[i][5], False, 120, glossary, None, None,
+                        ): i
+                        for i in bleed_indices
+                    }
+                    for fut in as_completed(fix_map):
+                        i = fix_map[fut]
+                        fixed = fut.result()
+                        results[i] = fixed
+                        if fixed["ar"].strip() and not fixed["needs_review"]:
+                            with tm_lock:
+                                tm_cache[tr.tm_key(tasks[i][5], fixed["src"])] = fixed["ar"]
+
+        for g_idx, p_idx, b_idx, _, _, _ in tasks:
+            res = results[g_idx]
+            bubble = pages[p_idx]["bubbles"][b_idx]
+            bubble["translation"] = res["ar"] if res else ""
+            bubble["needs_review"] = bool(res.get("needs_review")) if res else True
+
+    atomic_write_json(out_json, pages)
+    tr.save_json_dict(tm_cache_path, tm_cache)
+    vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
+    return {
+        "ok": True,
+        "folder": target_dir.name,
+        "pages": pages,
+        "total_bubbles": sum(p.get("num_bubbles", 0) for p in pages),
+    }
+
+
+def run_typeset_sync(target_dir: Path, page_idx: Optional[int] = None, progress_cb=None) -> dict:
+    from typesetter import find_arabic_font, render_translated_image
+
+    tr_path = target_dir / "translated_bubbles.json"
+    if not tr_path.exists():
+        raise FileNotFoundError("translated_bubbles.json missing — run Translate first.")
+
+    pages = read_capture_json(tr_path, [])
+    font_path = find_arabic_font()
+    out_dir = target_dir / "translated"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    indices = [page_idx] if page_idx is not None else list(range(len(pages)))
+    rendered = []
+    for step_i, idx in enumerate(indices):
+        if idx < 0 or idx >= len(pages):
+            raise HTTPException(status_code=404, detail=f"Page index out of range: {idx}")
+        page = pages[idx]
+        img_path = page["image"]
+        if not os.path.exists(img_path):
+            try:
+                rel = Path(img_path).resolve().relative_to(target_dir.resolve()).as_posix()
+            except Exception:
+                rel = f"prepared/{Path(img_path).name}" if (target_dir / "prepared").exists() or "prepared" in str(img_path) else Path(img_path).name
+            raw_bytes = vault.read_vault_file(target_dir, rel)
+            if raw_bytes is None:
+                raw_bytes = vault.read_vault_file(target_dir, Path(img_path).name)
+            if raw_bytes is None:
+                raise FileNotFoundError(f"Source image not found: {img_path}")
+            restore_p = Path(img_path)
+            restore_p.parent.mkdir(parents=True, exist_ok=True)
+            restore_p.write_bytes(raw_bytes)
+        out_name = f"{Path(img_path).stem}_ar.webp"
+        out_file = out_dir / out_name
+        dt = render_translated_image(page, str(out_file), font_path)
+        rendered.append({
+            "page_idx": idx,
+            "file": out_name,
+            "url": f"/captures/{target_dir.name}/translated/{out_name}",
+            "time_sec": dt,
+        })
+        if progress_cb:
+            progress_cb(step_i + 1, len(indices))
+
+    vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
+    if page_idx is None and gdrive_sync.is_authorized():
+        try:
+            sync_chapter_to_drive_sync(target_dir, expect_translated=True, force=False)
+        except Exception:
+            pass
+    return {"ok": True, "folder": target_dir.name, "rendered": rendered, "font": font_path}
+
+
+def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: dict) -> dict:
+    """Turbo Overlapped Pipeline: 2-slot OpenVINO OCR overlapped with 6-slot Vulkan LLM & live typesetting."""
+    import pipeline as pl
+    import smart_stitcher as ss
+    import translator as tr
+    from typesetter import find_arabic_font, render_translated_image
+
+    vault.unpack_chapter_vault(target_dir)
+    meta_path = target_dir / "chapter_info.json"
+    meta = read_capture_json(meta_path, {}) or {}
+
+    if (req.lang or "auto").lower() == "auto":
+        ocr_lang = auto_detect_chapter_lang(target_dir, meta, slot_id=0)
+    else:
+        ocr_lang = "korean" if req.lang in ("korean", "kr") else "ch"
+        hint = f"{meta.get('url', '')} {meta.get('title', '')} {target_dir.name}"
+        if ocr_lang == "korean" and (
+            re.search(r"/zh(?:-hant|-hans)?/|webtoons\.com/zh|ac\.qq\.com|bilibili", hint, re.I)
+            or (re.search(r"[\u4E00-\u9FFF]", hint) and not re.search(r"[\uAC00-\uD7AF]", hint))
+        ):
+            ocr_lang = "ch"
+
+    per_slot_threads = max(2, (os.cpu_count() or 8) // 3)
+    eng0 = get_ocr_engine(ocr_lang, 2500, 200, 0.65, slot_id=0, num_threads=per_slot_threads)
+
+    ocr_input_dir = target_dir
+    stitch_manifest = None
+    pct_offset = 0
+    prep_dir = target_dir / "prepared"
+    existing_prep = sorted(
+        p for p in prep_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS
+    ) if prep_dir.exists() else []
+
+    if req.resume and existing_prep:
+        ocr_input_dir = prep_dir
+        pct_offset = 6
+    elif req.auto_stitch:
+        stitch_t0 = time.time()
+        det_fn = ss.make_rapidocr_text_det_fn(eng0)
+
+        def _stitch_cb(cur, tot, phase="stitch"):
+            update_job_progress(job, "stitch", cur, tot, f"Smart Stitch {cur}/{tot}", stitch_t0, 0, 6)
+
+        stitch_manifest = ss.stitch_and_slice_chapter(
+            str(target_dir),
+            str(prep_dir),
+            text_det_fn=det_fn,
+            progress_cb=_stitch_cb,
+        )
+        if stitch_manifest.get("prepared_count", 0) > 0:
+            ocr_input_dir = prep_dir
+        pct_offset = 6
+
+    meta["lang"] = ocr_lang
+    meta["auto_stitch"] = bool(req.auto_stitch and stitch_manifest)
+    if stitch_manifest:
+        meta["stitch_manifest"] = stitch_manifest
+    atomic_write_json(meta_path, meta)
+
+    files = sorted(
+        p for p in ocr_input_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS
+    )
+    total_pages = len(files)
+    if total_pages == 0:
+        return {"ok": True, "total_pages": 0, "total_bubbles": 0}
+
+    out_dir = target_dir / "translated"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    font_path = find_arabic_font()
+    if ocr_input_dir != target_dir:
+        cleanup_redundant_raw_images(target_dir)
+
+    tr_lang = pl.LANG_TO_TR.get(ocr_lang, "kr")
+    glossary = resolve_series_glossary(req.series, None)
+    pool = tr.ThreadLocalHTTPPool(LLAMA_SERVER_URL)
+    srv_info = tr.fetch_server_info(pool)
+    eff_llm_workers = max(req.workers, int(srv_info.get("total_slots") or 6))
+    tm_cache_path = "tm_cache.json"
+    tm_cache = tr.load_json_dict(tm_cache_path)
+    tm_lock = threading.Lock()
+
+    existing_ocr = read_capture_json(target_dir / "ocr_bubbles.json", None) if req.resume else None
+    has_resumed_ocr = bool(req.resume and isinstance(existing_ocr, list) and len(existing_ocr) == total_pages)
+    existing_tr = read_capture_json(target_dir / "translated_bubbles.json", None) if req.resume else None
+
+    stream_t0 = time.time()
+    pct_span = 100 - pct_offset
+
+    ocr_pages_snapshot: List[Optional[dict]] = [None] * total_pages
+    ocr_saved_to_disk = has_resumed_ocr
+    translated_pages: List[dict] = []
+    flat_texts: List[str] = []
+    flat_results: List[dict] = []
+
+    enqueued_pages: Dict[int, tuple] = {}
+    dedup_futs: Dict[tuple, Future] = {}
+    next_enq_idx = 0
+
+    ocr_engines = [eng0]
+    if not has_resumed_ocr and total_pages >= 2:
+        ocr_engines.append(get_ocr_engine(ocr_lang, 2500, 200, 0.65, slot_id=1, num_threads=per_slot_threads))
+
+    ocr_ex = ThreadPoolExecutor(max_workers=len(ocr_engines)) if not has_resumed_ocr else None
+    llm_ex = ThreadPoolExecutor(max_workers=eff_llm_workers)
+
+    try:
+        ocr_futs: List[Optional[Future]] = [None] * total_pages
+        if not has_resumed_ocr and ocr_ex is not None:
+            ocr_q: queue.Queue = queue.Queue()
+            for e in ocr_engines:
+                ocr_q.put(e)
+
+            def _ocr_worker(path_str: str) -> dict:
+                eng_item = ocr_q.get()
+                try:
+                    return eng_item.process_image(path_str, None)
+                finally:
+                    ocr_q.put(eng_item)
+
+            for i, f_path in enumerate(files):
+                ocr_futs[i] = ocr_ex.submit(_ocr_worker, str(f_path))
+
+        def _enqueue_page_for_llm(p_idx: int, page_ocr_raw: dict) -> None:
+            nonlocal ocr_saved_to_disk
+            f_path = files[p_idx]
+            page_ocr = json.loads(json.dumps(page_ocr_raw))
+            page_ocr["image"] = str(f_path)
+            ocr_pages_snapshot[p_idx] = json.loads(json.dumps(page_ocr))
+
+            if not ocr_saved_to_disk and all(x is not None for x in ocr_pages_snapshot):
+                atomic_write_json(target_dir / "ocr_bubbles.json", ocr_pages_snapshot)
+                ocr_saved_to_disk = True
+
+            out_name = f"{f_path.stem}_ar.webp"
+            out_file = out_dir / out_name
+            if (
+                req.resume
+                and isinstance(existing_tr, list)
+                and p_idx < len(existing_tr)
+                and out_file.exists()
+            ):
+                prev_page = existing_tr[p_idx]
+                for pb in prev_page.get("bubbles", []):
+                    flat_texts.append((pb.get("text") or "").strip())
+                enqueued_pages[p_idx] = (f_path, prev_page, True, [], [])
+                return
+
+            bubbles = page_ocr.get("bubbles", [])
+            page_tasks = []
+            bubble_futs: List[Future] = []
+            for b_idx, bubble in enumerate(bubbles):
+                txt = (bubble.get("text") or "").strip()
+                b_lang = pl.LANG_TO_TR.get(bubble.get("script", ""), tr_lang)
+                prev_ctx = flat_texts[max(0, len(flat_texts) - req.ctx_window):] if req.ctx_window > 0 else []
+                use_ctx = bool(prev_ctx) and len(txt) > 12
+                eff_ctx = tuple(prev_ctx) if use_ctx else ()
+                g_idx = len(flat_texts)
+                flat_texts.append(txt)
+
+                dedup_key = (b_lang, txt, eff_ctx)
+                fut = dedup_futs.get(dedup_key)
+                if fut is None:
+                    fut = llm_ex.submit(
+                        tr.translate_one_instrumented,
+                        pool, g_idx, txt, list(eff_ctx), b_lang, use_ctx, 120, glossary, tm_cache, tm_lock,
+                    )
+                    dedup_futs[dedup_key] = fut
+                page_tasks.append((g_idx, b_idx, txt, list(eff_ctx), b_lang, use_ctx))
+                bubble_futs.append(fut)
+
+            enqueued_pages[p_idx] = (f_path, page_ocr, False, page_tasks, bubble_futs)
+
+        def _drain_ready_ocr(block_until_idx: int = -1) -> None:
+            nonlocal next_enq_idx
+            while next_enq_idx < total_pages and not job["cancelled"]:
+                if has_resumed_ocr:
+                    _enqueue_page_for_llm(next_enq_idx, existing_ocr[next_enq_idx])
+                    next_enq_idx += 1
+                    continue
+                fut = ocr_futs[next_enq_idx]
+                if fut is None:
+                    break
+                if next_enq_idx <= block_until_idx or fut.done():
+                    if not fut.done():
+                        update_job_progress(
+                            job, "ocr", next_enq_idx, total_pages,
+                            f"Turbo OCR Page {next_enq_idx + 1}/{total_pages}...",
+                            stream_t0, pct_offset, pct_span,
+                        )
+                    res_ocr = fut.result()
+                    _enqueue_page_for_llm(next_enq_idx, res_ocr)
+                    next_enq_idx += 1
+                else:
+                    break
+
+        _drain_ready_ocr(block_until_idx=0)
+
+        for idx in range(total_pages):
+            while job.get("paused") and not job["cancelled"]:
+                job["status"] = "paused"
+                time.sleep(0.4)
+            if job["cancelled"]:
+                break
+            _drain_ready_ocr(block_until_idx=idx)
+            if idx not in enqueued_pages:
+                break
+
+            f, page_ocr, is_resumed_done, page_tasks, bubble_futs = enqueued_pages.pop(idx)
+            out_name = f"{f.stem}_ar.webp"
+            out_file = out_dir / out_name
+
+            if is_resumed_done:
+                prev_bubbles = page_ocr.get("bubbles", [])
+                for pb in prev_bubbles:
+                    flat_results.append({
+                        "src": (pb.get("text") or "").strip(),
+                        "ar": (pb.get("translation") or "").strip(),
+                    })
+                translated_pages.append(page_ocr)
+                job["completed_pages"].append({
+                    "page_idx": idx,
+                    "file": out_name,
+                    "url": f"/captures/{target_dir.name}/translated/{out_name}",
+                    "bubbles": len(prev_bubbles),
+                })
+                update_job_progress(
+                    job, "stream", idx + 1, total_pages,
+                    f"Reprise: Page {idx + 1}/{total_pages} déjà prête ✓",
+                    stream_t0, pct_offset, pct_span,
+                )
+                continue
+
+            bubbles = page_ocr.get("bubbles", [])
+            n_b = len(bubbles)
+
+            while bubble_futs and not job["cancelled"]:
+                _drain_ready_ocr(block_until_idx=-1)
+                pending = [bf for bf in bubble_futs if not bf.done()]
+                done_b = n_b - len(pending)
+                ocr_tag = f" · OCR {next_enq_idx}/{total_pages}" if next_enq_idx < total_pages else ""
+                update_job_progress(
+                    job, "stream", idx + (done_b / max(1, n_b)) * 0.88, total_pages,
+                    f"Page {idx + 1}/{total_pages} — Bulle {done_b}/{n_b}{ocr_tag}",
+                    stream_t0, pct_offset, pct_span,
+                )
+                if not pending:
+                    break
+                wait_futures(pending, timeout=0.08)
+
+            if job["cancelled"]:
+                break
+
+            for (g_idx, b_idx, txt, _p_ctx, b_lang, use_ctx), bf in zip(page_tasks, bubble_futs):
+                base_res = bf.result()
+                res = dict(base_res) if base_res else None
+                if use_ctx and res and not res.get("bypassed") and not res.get("cache_hit") and res.get("error") is None:
+                    for prev_r in flat_results[max(0, len(flat_results) - req.ctx_window):]:
+                        if prev_r and tr.has_context_bleed(prev_r["ar"], res["ar"], prev_r["src"], res["src"]):
+                            res = tr.translate_one_instrumented(
+                                pool, g_idx, txt, [], b_lang, False, 120, glossary, None, None
+                            )
+                            if res["ar"].strip() and not res.get("needs_review"):
+                                with tm_lock:
+                                    tm_cache[tr.tm_key(b_lang, txt)] = res["ar"]
+                            break
+                bubble = bubbles[b_idx]
+                bubble["translation"] = res["ar"] if res else ""
+                bubble["needs_review"] = bool(res.get("needs_review")) if res else True
+                bubble["is_sfx"] = bool(res.get("is_sfx")) if res else False
+                flat_results.append(res or {"src": txt, "ar": ""})
+
+            _drain_ready_ocr(block_until_idx=-1)
+            render_translated_image(page_ocr, str(out_file), font_path)
+            translated_pages.append(page_ocr)
+
+            atomic_write_json(target_dir / "translated_bubbles.json", translated_pages)
+
+            job["completed_pages"].append({
+                "page_idx": idx,
+                "file": out_name,
+                "url": f"/captures/{target_dir.name}/translated/{out_name}",
+                "bubbles": n_b,
+            })
+            update_job_progress(
+                job, "stream", idx + 1, total_pages,
+                f"Page {idx + 1}/{total_pages} prête (AR ✓)",
+                stream_t0, pct_offset, pct_span,
+            )
+
+        if not ocr_saved_to_disk:
+            ready_ocr = [p for p in ocr_pages_snapshot if p is not None]
+            if ready_ocr:
+                atomic_write_json(target_dir / "ocr_bubbles.json", ready_ocr)
+    finally:
+        if ocr_ex is not None:
+            ocr_ex.shutdown(wait=False, cancel_futures=True)
+        llm_ex.shutdown(wait=False, cancel_futures=True)
+        gc.collect()
+
+    tr.save_json_dict(tm_cache_path, tm_cache)
+    vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
+    if not job["cancelled"] and len(translated_pages) == total_pages and gdrive_sync.is_authorized():
+        try:
+            job["message"] = "Vérification OCR (AR) & envoi Google Drive..."
+            d_res = sync_chapter_to_drive_sync(target_dir, expect_translated=True, force=False)
+            if not d_res.get("ok"):
+                job["message"] = f"Traduction terminée · Drive bloqué ({d_res.get('reason', 'vérif. échouée')})"
+        except Exception:
+            pass
+    return {
+        "ok": True,
+        "total_pages": len(translated_pages),
+        "total_bubbles": sum(p.get("num_bubbles", 0) for p in translated_pages),
+    }

@@ -1,0 +1,736 @@
+"""OCR, Translation, Typesetting, Streaming Pipeline Jobs, SSE, Pause/Resume & Overnight Queue Router."""
+
+import asyncio
+import json
+import re
+import time
+import uuid
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import httpx
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
+
+import dataset_manager as dm
+from core.config import CAPTURES_DIR
+from core.http_images import infer_referer
+from core.models import (
+    OCRBatchRequest,
+    OCRRequest,
+    OvernightQueueRequest,
+    PipelineJobRequest,
+    SeriesPipelineRequest,
+    TranslateRequest,
+    TypesetRequest,
+)
+from core.pipeline_runtime import (
+    jobs,
+    ocr_lock,
+    run_ocr_sync,
+    run_streaming_pipeline_sync,
+    run_translate_sync,
+    run_typeset_sync,
+    save_jobs_state,
+    series_queue_lock,
+    translate_lock,
+    update_job_progress,
+)
+from core.storage import atomic_write_json, resolve_capture_dir, safe_segment
+from routers.catalog import extract_chapter, list_series_chapters
+
+router = APIRouter()
+
+
+@router.post("/api/ocr")
+async def run_ocr_endpoint(req: OCRRequest):
+    target_dir = resolve_capture_dir(req.folder)
+    async with ocr_lock:
+        try:
+            return await asyncio.to_thread(run_ocr_sync, target_dir, req)
+        except ImportError as e:
+            raise HTTPException(status_code=500, detail=f"OCR dependencies missing: {e}")
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"OCR error: {e}")
+
+
+@router.post("/api/translate")
+async def run_translate_endpoint(req: TranslateRequest):
+    target_dir = resolve_capture_dir(req.folder)
+    async with translate_lock:
+        try:
+            return await asyncio.to_thread(run_translate_sync, target_dir, req)
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Translation failed (is llama-server running?): {e}")
+
+
+@router.post("/api/typeset")
+async def run_typeset_endpoint(req: TypesetRequest):
+    target_dir = resolve_capture_dir(req.folder)
+    try:
+        return await asyncio.to_thread(run_typeset_sync, target_dir, None)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Typeset error: {e}")
+
+
+@router.post("/api/typeset/{folder}/page/{page_idx}")
+async def run_typeset_single_page(folder: str, page_idx: int):
+    target_dir = resolve_capture_dir(folder)
+    try:
+        return await asyncio.to_thread(run_typeset_sync, target_dir, page_idx)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Typeset page error: {e}")
+
+
+@router.post("/api/ocr/batch")
+async def start_ocr_batch_job(req: OCRBatchRequest):
+    if not req.folders:
+        raise HTTPException(status_code=400, detail="No folders provided")
+    job_id = uuid.uuid4().hex[:12]
+    job = {
+        "job_id": job_id,
+        "status": "running",
+        "stage": "ocr_batch",
+        "message": f"Batch OCR: 0/{len(req.folders)} chapters",
+        "current": 0,
+        "total": len(req.folders),
+        "cancelled": False,
+        "error": None,
+    }
+    jobs[job_id] = job
+
+    async def _runner():
+        try:
+            workers = min(3, max(1, req.workers), max(1, len(req.folders)))
+            slot_queue: asyncio.Queue = asyncio.Queue()
+            for s_id in range(workers):
+                slot_queue.put_nowait(s_id)
+
+            done_count = 0
+            active_names: Dict[int, str] = {}
+
+            async def _run_one(folder: str):
+                nonlocal done_count
+                if job["cancelled"]:
+                    return
+                slot_id = await slot_queue.get()
+                try:
+                    if job["cancelled"]:
+                        return
+                    active_names[slot_id] = folder[:24]
+                    job["message"] = f"Batch OCR ({workers}x parallel): {done_count}/{len(req.folders)} ({', '.join(active_names.values())})"
+                    target_dir = resolve_capture_dir(folder)
+                    await asyncio.to_thread(
+                        run_ocr_sync,
+                        target_dir,
+                        OCRRequest(folder=folder, lang=req.lang, auto_stitch=req.auto_stitch),
+                        None,
+                        slot_id,
+                    )
+                    done_count += 1
+                    job["current"] = done_count
+                    job["message"] = f"Batch OCR ({workers}x parallel): {done_count}/{len(req.folders)} done"
+                finally:
+                    active_names.pop(slot_id, None)
+                    slot_queue.put_nowait(slot_id)
+
+            await asyncio.gather(*(_run_one(f) for f in req.folders))
+            job["status"] = "cancelled" if job["cancelled"] else "done"
+            job["message"] = "Cancelled" if job["cancelled"] else f"Batch OCR complete ({done_count}/{len(req.folders)} chapters, {workers}x parallel)!"
+        except Exception as e:
+            job["status"] = "error"
+            job["error"] = str(e)
+            job["message"] = f"Error: {e}"
+
+    asyncio.create_task(_runner())
+    return {"ok": True, "job_id": job_id}
+
+
+@router.get("/api/jobs/active")
+async def list_active_jobs(
+    folder: Optional[str] = Query(None),
+    include_recent: bool = Query(False),
+):
+    """Return currently running (and optionally recently finished/paused/interrupted) background pipeline jobs."""
+    all_jobs = [{k: v for k, v in j.items() if not k.startswith("_")} for j in jobs.values()]
+    if folder:
+        matched = [j for j in all_jobs if j.get("status") == "running" and j.get("folder") == folder]
+        return {"ok": True, "jobs": matched}
+    if include_recent:
+        active = [j for j in all_jobs if j.get("status") in ("running", "queued", "paused", "interrupted")]
+        others = [j for j in all_jobs if j.get("status") not in ("running", "queued", "paused", "interrupted")][-20:]
+        return {"ok": True, "jobs": active + list(reversed(others))}
+    active = [j for j in all_jobs if j.get("status") in ("running", "queued", "paused")]
+    return {"ok": True, "jobs": active}
+
+
+@router.post("/api/jobs/series-pipeline")
+async def start_series_pipeline_job(req: SeriesPipelineRequest):
+    """Run Auto All sequentially across multiple chapters of a manhwa (ascending order) in background."""
+    if not req.folders:
+        raise HTTPException(status_code=400, detail="No chapter folders provided")
+    valid_dirs = []
+    for f in req.folders:
+        try:
+            valid_dirs.append(resolve_capture_dir(f))
+        except Exception:
+            continue
+    if not valid_dirs:
+        raise HTTPException(status_code=404, detail="No valid chapter folders found")
+
+    job_id = uuid.uuid4().hex[:12]
+    total_ch = len(valid_dirs)
+    job = {
+        "job_id": job_id,
+        "category": "translation",
+        "kind": "series_auto_all",
+        "series": req.series or valid_dirs[0].name,
+        "folder": valid_dirs[0].name,
+        "folders": [d.name for d in valid_dirs],
+        "chapters_done": [],
+        "queue_index": 0,
+        "queue_total": total_ch,
+        "status": "queued" if series_queue_lock.locked() else "running",
+        "stage": "queued" if series_queue_lock.locked() else "starting",
+        "message": f"En attente dans la file ({total_ch} chapitres)..." if series_queue_lock.locked() else f"Auto All Série: 0/{total_ch} chapitres...",
+        "current": 0,
+        "total": total_ch,
+        "pct": 0,
+        "elapsed_sec": 0.0,
+        "eta_sec": None,
+        "completed_pages": [],
+        "cancelled": False,
+        "paused": False,
+        "_alive": True,
+        "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "error": None,
+    }
+    jobs[job_id] = job
+    save_jobs_state(force=True)
+
+    async def _run_series_inner():
+        t_series = time.time()
+        try:
+            for ch_idx, target_dir in enumerate(valid_dirs):
+                while job.get("paused") and not job["cancelled"]:
+                    job["status"] = "paused"
+                    await asyncio.sleep(0.4)
+                if job["cancelled"]:
+                    break
+                job["status"] = "running"
+                job["queue_index"] = ch_idx + 1
+                job["folder"] = target_dir.name
+                job["completed_pages"] = []
+                ch_req = PipelineJobRequest(
+                    folder=target_dir.name,
+                    lang=req.lang,
+                    series=req.series,
+                    auto_stitch=req.auto_stitch,
+                    run_ocr=True,
+                    run_translate=True,
+                    run_typeset=True,
+                    stream_pages=True,
+                    resume=req.resume,
+                    ctx_window=req.ctx_window,
+                    workers=req.workers,
+                )
+                sub_job = {
+                    "job_id": f"{job_id}_c{ch_idx}",
+                    "folder": target_dir.name,
+                    "status": "running",
+                    "stage": "starting",
+                    "message": "",
+                    "current": 0,
+                    "total": 1,
+                    "pct": 0,
+                    "elapsed_sec": 0.0,
+                    "eta_sec": None,
+                    "completed_pages": [],
+                    "cancelled": False,
+                    "paused": False,
+                    "error": None,
+                }
+
+                async def _sync_progress():
+                    while sub_job["status"] == "running":
+                        if job["cancelled"]:
+                            sub_job["cancelled"] = True
+                        sub_job["paused"] = bool(job.get("paused"))
+                        base_pct = (ch_idx / total_ch) * 100.0
+                        cur_pct = (sub_job.get("pct", 0) / 100.0) * (100.0 / total_ch)
+                        job["pct"] = min(99, int(base_pct + cur_pct))
+                        job["stage"] = f"Ch {ch_idx + 1}/{total_ch} · {sub_job.get('stage', '')}"
+                        job["message"] = f"[{ch_idx + 1}/{total_ch}] {target_dir.name[:32]} — {sub_job.get('message', '')}"
+                        job["elapsed_sec"] = round(time.time() - t_series, 1)
+                        save_jobs_state(force=False)
+                        await asyncio.sleep(0.4)
+
+                sync_task = asyncio.create_task(_sync_progress())
+                try:
+                    async with ocr_lock:
+                        async with translate_lock:
+                            await asyncio.to_thread(run_streaming_pipeline_sync, target_dir, ch_req, sub_job)
+                finally:
+                    sub_job["status"] = "cancelled" if job["cancelled"] else "done"
+                    sync_task.cancel()
+                    try:
+                        await sync_task
+                    except asyncio.CancelledError:
+                        pass
+
+                if not job["cancelled"]:
+                    job["chapters_done"].append(target_dir.name)
+                    save_jobs_state(force=True)
+
+            job["elapsed_sec"] = round(time.time() - t_series, 1)
+            job["pct"] = 100 if not job["cancelled"] else job["pct"]
+            job["eta_sec"] = 0
+            job["status"] = "cancelled" if job["cancelled"] else "done"
+            job["message"] = (
+                f"Annulé ({len(job['chapters_done'])}/{total_ch} chapitres terminés)"
+                if job["cancelled"]
+                else f"Terminé ! {len(job['chapters_done'])}/{total_ch} chapitres traduits (AR ✓)"
+            )
+            save_jobs_state(force=True)
+        except Exception as e:
+            job["elapsed_sec"] = round(time.time() - t_series, 1)
+            job["status"] = "cancelled" if job["cancelled"] else "error"
+            job["error"] = str(e)
+            job["message"] = f"Erreur: {e}"
+            save_jobs_state(force=True)
+
+    async def _runner():
+        async with series_queue_lock:
+            if job["cancelled"]:
+                job["status"] = "cancelled"
+                job["message"] = "Annulé"
+                save_jobs_state(force=True)
+                return
+            job["status"] = "running"
+            job["stage"] = "starting"
+            await _run_series_inner()
+
+    asyncio.create_task(_runner())
+    return {"ok": True, "job_id": job_id, "total_chapters": total_ch}
+
+
+@router.post("/api/jobs/pipeline")
+async def start_pipeline_job(req: PipelineJobRequest):
+    target_dir = resolve_capture_dir(req.folder)
+    for existing in jobs.values():
+        if existing.get("folder") == target_dir.name and existing.get("status") == "running" and existing.get("_alive"):
+            return {"ok": True, "job_id": existing["job_id"], "reattached": True}
+    job_id = uuid.uuid4().hex[:12]
+    job = {
+        "job_id": job_id,
+        "category": "translation",
+        "kind": "chapter_pipeline",
+        "series": req.series or target_dir.name,
+        "folder": target_dir.name,
+        "status": "queued" if series_queue_lock.locked() else "running",
+        "stage": "queued" if series_queue_lock.locked() else "starting",
+        "message": "En attente dans la file..." if series_queue_lock.locked() else "Démarrage...",
+        "current": 0,
+        "total": 1,
+        "pct": 0,
+        "elapsed_sec": 0.0,
+        "eta_sec": None,
+        "completed_pages": [],
+        "cancelled": False,
+        "paused": False,
+        "_alive": True,
+        "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "error": None,
+    }
+    jobs[job_id] = job
+    save_jobs_state(force=True)
+
+    async def _run_inner():
+        try:
+            if req.stream_pages and req.run_ocr and req.run_translate and req.run_typeset:
+                async with ocr_lock:
+                    async with translate_lock:
+                        await asyncio.to_thread(run_streaming_pipeline_sync, target_dir, req, job)
+            else:
+                if req.run_ocr and not job["cancelled"]:
+                    t0 = time.time()
+                    job["stage"] = "ocr"
+                    job["message"] = "Smart Stitching & OCR..."
+
+                    def ocr_cb(cur, tot, phase="stitch"):
+                        label = f"Smart Stitch {cur}/{tot}" if phase == "stitch" else f"OCR {cur}/{tot}"
+                        update_job_progress(job, phase, cur, tot, label, t0)
+
+                    async with ocr_lock:
+                        await asyncio.to_thread(
+                            run_ocr_sync,
+                            target_dir,
+                            OCRRequest(folder=req.folder, lang=req.lang, auto_stitch=req.auto_stitch),
+                            ocr_cb,
+                        )
+
+                if req.run_translate and not job["cancelled"]:
+                    t0 = time.time()
+                    job["stage"] = "translate"
+                    job["message"] = "Traduction des bulles..."
+
+                    def tr_cb(cur, tot):
+                        update_job_progress(job, "translate", cur, tot, f"Traduction {cur}/{tot} bulles", t0)
+
+                    async with translate_lock:
+                        await asyncio.to_thread(
+                            run_translate_sync,
+                            target_dir,
+                            TranslateRequest(folder=req.folder, lang=req.lang, series=req.series, workers=req.workers, ctx_window=req.ctx_window),
+                            tr_cb,
+                            lambda: job["cancelled"],
+                        )
+
+                if req.run_typeset and not job["cancelled"]:
+                    t0 = time.time()
+                    job["stage"] = "typeset"
+                    job["message"] = "Typesetting arabe..."
+
+                    def ts_cb(cur, tot):
+                        update_job_progress(job, "typeset", cur, tot, f"Typeset {cur}/{tot} pages", t0)
+
+                    await asyncio.to_thread(run_typeset_sync, target_dir, None, ts_cb)
+
+            job["pct"] = 100 if not job["cancelled"] else job["pct"]
+            job["eta_sec"] = 0
+            job["status"] = "cancelled" if job["cancelled"] else "done"
+            job["message"] = "Annulé" if job["cancelled"] else "Terminé !"
+            save_jobs_state(force=True)
+        except Exception as e:
+            job["status"] = "cancelled" if job["cancelled"] else "error"
+            job["error"] = str(e)
+            job["message"] = f"Erreur: {e}"
+            save_jobs_state(force=True)
+
+    async def _runner():
+        async with series_queue_lock:
+            if job["cancelled"]:
+                job["status"] = "cancelled"
+                job["message"] = "Annulé"
+                return
+            job["status"] = "running"
+            job["stage"] = "starting"
+            await _run_inner()
+
+    asyncio.create_task(_runner())
+    return {"ok": True, "job_id": job_id}
+
+
+@router.get("/api/jobs/{job_id}/stream")
+async def stream_job(job_id: str):
+    if job_id not in jobs:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    async def _gen():
+        while True:
+            job = jobs.get(job_id)
+            if not job:
+                break
+            yield f"data: {json.dumps(job, ensure_ascii=False)}\n\n"
+            if job["status"] in ("done", "error", "cancelled"):
+                break
+            await asyncio.sleep(0.4)
+
+    return StreamingResponse(_gen(), media_type="text/event-stream")
+
+
+@router.post("/api/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str):
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    job["cancelled"] = True
+    job["paused"] = False
+    if not job.get("_alive"):
+        job["status"] = "cancelled"
+        job["message"] = "Annulé"
+    save_jobs_state(force=True)
+    return {"ok": True}
+
+
+@router.post("/api/jobs/{job_id}/pause")
+async def pause_job(job_id: str):
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.get("status") not in ("running", "queued"):
+        return {"ok": True, "status": job.get("status")}
+    job["paused"] = True
+    job["status"] = "paused"
+    job["message"] = f"En pause — {job.get('message', '')}"
+    job["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    save_jobs_state(force=True)
+    return {"ok": True, "status": "paused"}
+
+
+@router.post("/api/jobs/{job_id}/resume")
+async def resume_job(job_id: str):
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.get("_alive") and job.get("paused"):
+        job["paused"] = False
+        job["status"] = "running"
+        job["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        save_jobs_state(force=True)
+        return {"ok": True, "status": "running", "restarted": False}
+
+    kind = job.get("kind")
+    if kind == "series_auto_all":
+        done_set = set(job.get("chapters_done") or [])
+        remaining = [f for f in (job.get("folders") or []) if f not in done_set]
+        if not remaining:
+            job["status"] = "done"
+            job["pct"] = 100
+            job["message"] = "Terminé !"
+            save_jobs_state(force=True)
+            return {"ok": True, "status": "done", "restarted": False}
+        res = await start_series_pipeline_job(
+            SeriesPipelineRequest(
+                folders=remaining,
+                series=job.get("series"),
+                lang="auto",
+                auto_stitch=True,
+                resume=True,
+            )
+        )
+        jobs.pop(job_id, None)
+        save_jobs_state(force=True)
+        return {"ok": True, "status": "running", "restarted": True, "new_job_id": res["job_id"]}
+
+    folder = job.get("folder")
+    if folder:
+        res = await start_pipeline_job(
+            PipelineJobRequest(
+                folder=folder,
+                lang="auto",
+                series=job.get("series"),
+                auto_stitch=True,
+                run_ocr=True,
+                run_translate=True,
+                run_typeset=True,
+                stream_pages=True,
+                resume=True,
+            )
+        )
+        jobs.pop(job_id, None)
+        save_jobs_state(force=True)
+        return {"ok": True, "status": "running", "restarted": True, "new_job_id": res["job_id"]}
+
+    raise HTTPException(status_code=400, detail="Cannot resume this job")
+
+
+@router.post("/api/jobs/clear-done")
+async def clear_done_jobs():
+    for jid in list(jobs.keys()):
+        if jobs[jid].get("status") in ("done", "error", "cancelled"):
+            jobs.pop(jid, None)
+    save_jobs_state(force=True)
+    return {"ok": True}
+
+
+@router.post("/api/jobs/download-track")
+async def track_download_job(payload: dict):
+    """Create or update a persistent download/installation job for the Jobs tab."""
+    jid = (payload.get("job_id") or "").strip() or uuid.uuid4().hex[:12]
+    now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+    existing = jobs.get(jid)
+    if existing is None:
+        existing = {
+            "job_id": jid,
+            "category": "download",
+            "kind": "download",
+            "series": payload.get("series") or "Téléchargement",
+            "folder": payload.get("folder") or "",
+            "status": payload.get("status") or "running",
+            "stage": "download",
+            "message": payload.get("message") or "Téléchargement en cours...",
+            "current": int(payload.get("current") or 0),
+            "total": max(1, int(payload.get("total") or 1)),
+            "pct": int(payload.get("pct") or 0),
+            "created_at": now_str,
+            "updated_at": now_str,
+            "cancelled": False,
+            "paused": False,
+            "_alive": True,
+        }
+        jobs[jid] = existing
+    else:
+        for k in ("status", "message", "current", "total", "pct", "series", "folder"):
+            if k in payload and payload[k] is not None:
+                existing[k] = payload[k]
+        existing["updated_at"] = now_str
+        if existing.get("status") in ("done", "error", "cancelled"):
+            existing["_alive"] = False
+    save_jobs_state(force=True)
+    return {"ok": True, "job_id": jid, "job": {k: v for k, v in existing.items() if not k.startswith("_")}}
+
+
+@router.post("/api/jobs/overnight")
+async def start_overnight_job(req: OvernightQueueRequest):
+    """Overnight multi-series auto-pipeline: discover chapters -> download -> 3x parallel OCR -> collect dataset."""
+    urls = [u.strip() for u in req.series_urls if u and u.strip()]
+    if not urls:
+        raise HTTPException(status_code=400, detail="No series URLs provided")
+
+    job_id = uuid.uuid4().hex[:12]
+    job = {
+        "job_id": job_id,
+        "folder": "overnight_queue",
+        "status": "running",
+        "stage": "discover",
+        "message": f"Discovering chapters for {len(urls)} series...",
+        "current": 0,
+        "total": len(urls),
+        "cancelled": False,
+        "error": None,
+    }
+    jobs[job_id] = job
+
+    async def _runner():
+        try:
+            existing_by_url: Dict[str, Path] = {}
+            if CAPTURES_DIR.exists():
+                for d in CAPTURES_DIR.iterdir():
+                    if not d.is_dir():
+                        continue
+                    mp = d / "chapter_info.json"
+                    if mp.exists():
+                        try:
+                            m = json.loads(mp.read_text(encoding="utf-8"))
+                            if m.get("url"):
+                                existing_by_url[m["url"]] = d
+                        except Exception:
+                            pass
+
+            chapter_tasks: List[dict] = []
+            for s_idx, s_url in enumerate(urls):
+                if job["cancelled"]:
+                    break
+                job["message"] = f"Discovering {s_idx + 1}/{len(urls)}: {s_url[:45]}"
+                try:
+                    res = await list_series_chapters(s_url)
+                    chs = res.get("chapters") or []
+                    if req.chapters_per_series > 0:
+                        chs = chs[:req.chapters_per_series]
+                    for ch in chs:
+                        chapter_tasks.append({"url": ch["url"], "title": ch.get("title") or "Chapter"})
+                except Exception:
+                    chapter_tasks.append({"url": s_url, "title": "Chapter"})
+
+            if not chapter_tasks:
+                job["status"] = "error"
+                job["message"] = "No chapters found from provided URLs."
+                return
+
+            job["total"] = len(chapter_tasks)
+            job["current"] = 0
+            job["stage"] = "download_ocr"
+
+            workers = min(3, max(1, req.ocr_workers), len(chapter_tasks))
+            slot_queue: asyncio.Queue = asyncio.Queue()
+            for s_id in range(workers):
+                slot_queue.put_nowait(s_id)
+
+            done_count = 0
+            dl_sem = asyncio.Semaphore(2)
+
+            async def _process_chapter(ch_item: dict):
+                nonlocal done_count
+                if job["cancelled"]:
+                    return
+                ch_url = ch_item["url"]
+                ch_title = ch_item["title"]
+
+                target_dir = existing_by_url.get(ch_url)
+                if target_dir and req.skip_existing and (target_dir / "ocr_bubbles.json").exists():
+                    if req.collect_dataset:
+                        try:
+                            pages = json.loads((target_dir / "ocr_bubbles.json").read_text(encoding="utf-8"))
+                            await asyncio.to_thread(dm.collect_from_chapter, target_dir, pages)
+                        except Exception:
+                            pass
+                    done_count += 1
+                    job["current"] = done_count
+                    job["message"] = f"Overnight: {done_count}/{len(chapter_tasks)} (skipped existing)"
+                    return
+
+                if not target_dir:
+                    async with dl_sem:
+                        if job["cancelled"]:
+                            return
+                        ext = await extract_chapter(ch_url)
+                        img_urls = ext.get("images") or []
+                        if not img_urls:
+                            done_count += 1
+                            job["current"] = done_count
+                            return
+                        slug = safe_segment(re.sub(r"\s+", "_", ch_title)[:60], "chapter")
+                        ts = time.strftime("%Y-%m-%d-%H-%M")
+                        folder_name = f"{slug}_{ts}_{uuid.uuid4().hex[:4]}"
+                        target_dir = CAPTURES_DIR / folder_name
+                        target_dir.mkdir(parents=True, exist_ok=True)
+                        async with httpx.AsyncClient(follow_redirects=True, timeout=25.0) as client:
+                            for idx, im_u in enumerate(img_urls):
+                                if job["cancelled"]:
+                                    return
+                                hdrs = {"Referer": infer_referer(im_u, ch_url)} if infer_referer(im_u, ch_url) else {}
+                                try:
+                                    r = await client.get(im_u, headers=hdrs)
+                                    if r.status_code == 200 and r.content:
+                                        (target_dir / f"{idx + 1:03d}.jpg").write_bytes(r.content)
+                                except Exception:
+                                    pass
+                        atomic_write_json(target_dir / "chapter_info.json", {
+                            "title": ch_title,
+                            "url": ch_url,
+                            "lang": req.lang,
+                            "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                        })
+
+                slot_id = await slot_queue.get()
+                try:
+                    if job["cancelled"]:
+                        return
+                    job["message"] = f"Overnight ({workers}x OCR): {done_count}/{len(chapter_tasks)} — {target_dir.name[:28]}"
+                    await asyncio.to_thread(
+                        run_ocr_sync,
+                        target_dir,
+                        OCRRequest(folder=target_dir.name, lang=req.lang, auto_stitch=req.auto_stitch),
+                        None,
+                        slot_id,
+                    )
+                    if req.collect_dataset and (target_dir / "ocr_bubbles.json").exists():
+                        pages = json.loads((target_dir / "ocr_bubbles.json").read_text(encoding="utf-8"))
+                        await asyncio.to_thread(dm.collect_from_chapter, target_dir, pages)
+                    done_count += 1
+                    job["current"] = done_count
+                    job["message"] = f"Overnight ({workers}x OCR): {done_count}/{len(chapter_tasks)} done"
+                finally:
+                    slot_queue.put_nowait(slot_id)
+
+            await asyncio.gather(*(_process_chapter(c) for c in chapter_tasks))
+            job["status"] = "cancelled" if job["cancelled"] else "done"
+            job["message"] = "Cancelled" if job["cancelled"] else f"Overnight queue complete ({done_count}/{len(chapter_tasks)} chapters)!"
+        except Exception as e:
+            job["status"] = "error"
+            job["error"] = str(e)
+            job["message"] = f"Error: {e}"
+
+    asyncio.create_task(_runner())
+    return {"ok": True, "job_id": job_id}

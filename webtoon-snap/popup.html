@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WebtoonSnap v2</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div>
+        <h1>WebtoonSnap <span class="ver">v2</span></h1>
+        <span class="subtitle">Direct Images + Background Capture</span>
+      </div>
+      <span id="badgeStatus" class="pill idle">Ready</span>
+    </header>
+
+    <section class="card">
+      <div class="section-head">
+        <span class="section-title">Target Tabs (Background Queue)</span>
+        <div class="mini-actions">
+          <button id="btnScanTabs" class="link-btn" type="button">Scan</button>
+          <button id="btnRefreshTabs" class="link-btn" type="button">Refresh</button>
+        </div>
+      </div>
+      <div id="tabList" class="tab-list"></div>
+    </section>
+
+    <section class="card">
+      <div class="grid-2">
+        <div class="field">
+          <label for="strategy">Capture Method</label>
+          <select id="strategy">
+            <option value="auto">Auto (Links -> BG Snap)</option>
+            <option value="direct">Direct Image Links Only</option>
+            <option value="screenshot">BG Screenshot Only (CDP)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="outputMode">Output Mode</label>
+          <select id="outputMode">
+            <option value="original">Original Images (Direct)</option>
+            <option value="ocr">OCR Slices (Overlap)</option>
+            <option value="clean">Clean Slices (No Overlap)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid-2" id="sliceSettings">
+        <div class="field">
+          <label for="sliceHeight">Slice Height (px)</label>
+          <input type="number" id="sliceHeight" value="1800" min="600" max="14000" step="100" />
+        </div>
+        <div class="field">
+          <label for="overlap">Overlap (px)</label>
+          <input type="number" id="overlap" value="180" min="0" max="600" step="10" />
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="format">Slice/Snap Format</label>
+          <select id="format">
+            <option value="png">PNG (Lossless)</option>
+            <option value="webp">WEBP (Lighter)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="lang">Source Lang</label>
+          <select id="lang">
+            <option value="korean">Korean (Manhwa)</option>
+            <option value="ch">Chinese (Manhua)</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label for="delayMs">BG Scroll Delay (ms)</label>
+          <input type="number" id="delayMs" value="550" min="250" max="3000" step="50" />
+        </div>
+        <div class="field">
+          <label for="maxFrames">Max Scrolls (Snap)</label>
+          <input type="number" id="maxFrames" value="140" min="5" max="500" step="5" />
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-head">
+        <span class="section-title">Screenshot Crop & Options</span>
+        <span id="cropInfo" class="muted">Auto-detect</span>
+      </div>
+      <div class="btn-row">
+        <button id="btnAutoCrop" class="btn secondary small" type="button">Auto-Detect</button>
+        <button id="btnPickCrop" class="btn secondary small" type="button">Pick Active</button>
+        <button id="btnFullWidth" class="btn secondary small" type="button">Full Width</button>
+      </div>
+
+      <div class="checks">
+        <label class="check">
+          <input type="checkbox" id="hideSticky" checked />
+          <span>Hide sticky headers & scrollbars (Snap)</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="saveMetadata" checked />
+          <span>Save chapter_info.json metadata</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="sendToLocal" />
+          <span>Send images to Local Python Server</span>
+        </label>
+      </div>
+      <input
+        type="text"
+        id="localEndpoint"
+        class="endpoint-input"
+        value="http://127.0.0.1:8000/api/capture"
+        placeholder="http://127.0.0.1:8000/api/capture"
+      />
+    </section>
+
+    <div id="progressBox" class="progress-box hidden">
+      <div class="progress-top">
+        <span id="statusText">Working in background...</span>
+        <span id="progressPct">0%</span>
+      </div>
+      <div class="bar-bg">
+        <div id="barFill" class="bar-fill"></div>
+      </div>
+      <div id="subStatus" class="hint">You can freely switch tabs or close this popup.</div>
+    </div>
+
+    <div class="actions">
+      <button id="btnStart" class="btn primary" type="button">Start Selected Tab(s)</button>
+      <button id="btnStop" class="btn danger hidden" type="button">Stop Queue</button>
+      <button id="btnOpenStudio" class="btn secondary small" type="button">Open Studio</button>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

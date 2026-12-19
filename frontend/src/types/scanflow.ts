@@ -1,0 +1,226 @@
+export type SpaceId = 'library' | 'browse' | 'tagged' | 'jobs' | 'discover' | 'studio' | 'glossaries' | 'dataset';
+
+export interface CatalogTagEntry {
+  tag: string;
+  title?: string;
+  url?: string;
+  cover?: string;
+  source?: string;
+  author?: string;
+  lang?: string;
+  chapters_count?: number;
+  latest_chapter?: string;
+  updated_at?: string;
+}
+
+export type LangCode = 'KR' | 'ZH' | 'EN';
+export type PipelineLang = 'auto' | 'korean' | 'ch' | 'en';
+export type SearchSource = 'all' | 'webtoons_en' | 'webtoons_zh' | 'naver_kr' | 'mangadex';
+export type StudioViewMode = 'webtoon' | 'lecture' | 'editor' | 'grid' | 'single';
+
+export interface HealthStatus {
+  online: boolean;
+  bridgeOnline: boolean;
+  llamaOnline: boolean;
+  llamaModel?: string;
+  llamaSlots?: number;
+  capturesCount: number;
+  demoMode: boolean;
+  lastChecked: number;
+}
+
+export interface CaptureSummary {
+  folder: string;
+  title: string;
+  series: string;
+  chapter: string;
+  url: string;
+  lang: string; // 'korean' | 'ch' | 'en' | 'KR' | 'ZH' | 'EN'
+  image_count: number;
+  has_prepared: boolean;
+  has_ocr: boolean;
+  has_translation: boolean;
+  has_typeset: boolean;
+  in_dataset: boolean;
+  cover_url: string;
+  updated_at?: string;
+  drive_status?: string;
+  drive_file_id?: string;
+  drive_verify_reason?: string;
+  drive_synced_at?: string;
+  read_confirmed_at?: number | null;
+  local_images_purged?: boolean;
+}
+
+export interface SeriesGroup {
+  id: string;
+  name: string;
+  lang: LangCode;
+  coverUrl: string;
+  chapters: CaptureSummary[];
+  latestChapters: CaptureSummary[];
+  totalChapters: number;
+  inDatasetCount: number;
+  translatedCount: number;
+}
+
+export interface CaptureImageItem {
+  filename: string;
+  url: string;
+  debug_url?: string;
+  translated_url?: string;
+  width?: number;
+  height?: number;
+  isSmallAd?: boolean;
+}
+
+export interface OcrBubble {
+  id?: string;
+  bubble_box: [number, number, number, number]; // [x1, y1, x2, y2] in natural image pixels
+  text: string;
+  translation: string;
+  needs_review?: boolean;
+  skip?: boolean;
+  is_sfx?: boolean;
+  confidence?: number;
+}
+
+export interface CapturePageData {
+  page_idx: number;
+  filename: string;
+  bubbles: OcrBubble[];
+}
+
+export interface CaptureDetail {
+  ok: boolean;
+  folder: string;
+  title: string;
+  series?: string;
+  chapter?: string;
+  url: string;
+  lang: string;
+  using_prepared: boolean;
+  images: CaptureImageItem[];
+  ocr_pages: CapturePageData[];
+  translated_pages: CapturePageData[];
+}
+
+export interface MangaSearchResult {
+  title: string;
+  url: string;
+  cover: string;
+  source: Exclude<SearchSource, 'all'>;
+  source_label: string;
+  lang: LangCode;
+  author?: string;
+  chapters_count?: number;
+  latest_chapter?: string;
+  description?: string;
+}
+
+export interface MangaChapterListing {
+  title: string;
+  chapter: string;
+  url: string;
+  date?: string;
+}
+
+export interface MangaChaptersResponse {
+  ok: boolean;
+  title: string;
+  series_url: string;
+  total: number;
+  chapters: MangaChapterListing[];
+}
+
+export interface CompletedStreamPage {
+  page_idx: number;
+  file: string;
+  url: string;
+  bubbles?: OcrBubble[];
+}
+
+export interface PipelineJobEvent {
+  job_id: string;
+  folder: string;
+  status: 'running' | 'done' | 'error' | 'cancelled';
+  stage: string;
+  message: string;
+  current: number;
+  total: number;
+  pct: number;
+  elapsed_sec: number;
+  eta_sec: number | null;
+  completed_pages: CompletedStreamPage[];
+  error?: string | null;
+}
+
+export interface PipelineRequest {
+  folder: string;
+  lang: PipelineLang;
+  series: string | null;
+  auto_stitch: boolean;
+  run_ocr: boolean;
+  run_translate: boolean;
+  run_typeset: boolean;
+  stream_pages: boolean;
+  resume?: boolean;
+  ctx_window?: number;
+  workers?: number;
+}
+
+export type GlossaryGender = 'male' | 'female' | 'neutral';
+
+export interface GlossaryEntryObject {
+  ar: string;
+  gender?: GlossaryGender;
+}
+
+export type GlossaryEntryValue = string | GlossaryEntryObject;
+
+export interface GlossaryData {
+  series: string;
+  entries: Record<string, GlossaryEntryValue>;
+}
+
+export interface DatasetSample {
+  id: string;
+  folder: string;
+  series: string;
+  chapter: string;
+  lang: LangCode;
+  page_idx: number;
+  crop_url: string;
+  ocr_text: string;
+  ground_truth: string;
+  confidence: number;
+  verified: boolean;
+  bubble_box?: [number, number, number, number];
+}
+
+export interface DatasetStats {
+  total_crops: number;
+  total_chapters: number;
+  verified_count: number;
+  by_lang: {
+    KR: number;
+    CN: number;
+    EN: number;
+  };
+  samples: DatasetSample[];
+}
+
+export interface ToastItem {
+  id: string;
+  title: string;
+  description?: string;
+  variant: 'info' | 'success' | 'warning' | 'error';
+}
+
+export interface ActivityLogEntry {
+  id: string;
+  timestamp: string;
+  level: 'info' | 'success' | 'warn' | 'error';
+  source: string;
+  message: string;
+}
