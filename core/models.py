@@ -265,3 +265,23 @@ class ChapterCacheWriteRequest(BaseModel):
     description: str = ""
     chapters: List[dict]
     source: str = "extension"
+
+
+class ReadingProgressUpdateRequest(BaseModel):
+    pct: float
+    series: str = ""
+    title: str = ""
+    updated_at: Optional[str] = None
+
+
+class LegacyRecentReadItem(BaseModel):
+    folder: str
+    series: str = ""
+    title: str = ""
+    pct: float = 0.0
+    updated_at: Optional[str] = None
+
+
+class LegacyReadingStateImportRequest(BaseModel):
+    progress: dict = {}
+    recent_reads: List[dict] = []

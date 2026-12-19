@@ -1,61 +1,49 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Play, X } from 'lucide-react';
-import type { CaptureSummary, StudioViewMode } from '../../types/scanflow';
+import type { CaptureSummary, RecentReadItem, StudioViewMode } from '../../types/scanflow';
 import { formatChapterLabel } from '../../utils/grouping';
 import { CoverImage } from '../CoverImage';
 
 export interface ContinueShelfProps {
   captures: CaptureSummary[];
+  recentReads: RecentReadItem[];
+  onDismissRecentSeries?: (folders: string[]) => void;
   onOpenChapter: (capture: CaptureSummary, autoRun?: boolean, openMode?: StudioViewMode) => void;
 }
 
-export function ContinueShelf({ captures, onOpenChapter }: ContinueShelfProps) {
-  const [recentReadsTick, setRecentReadsTick] = useState(0);
-
+export function ContinueShelf({
+  captures,
+  recentReads,
+  onDismissRecentSeries,
+  onOpenChapter,
+}: ContinueShelfProps) {
   const removeFromRecentReads = (seriesKey: string) => {
-    try {
-      const recent = JSON.parse(localStorage.getItem('scanflow_recent_reads') || '[]') as Array<{
-        folder: string;
-        pct?: number;
-        updatedAt?: number;
-      }>;
-      const byFolder = new Map(captures.map((c) => [c.folder, c]));
-      const next = recent.filter((r) => {
+    const byFolder = new Map(captures.map((c) => [c.folder, c]));
+    const matchingFolders = recentReads
+      .filter((r) => {
         const cap = byFolder.get(r.folder);
-        if (!cap) return false;
-        return (cap.series || cap.title).toLowerCase() !== seriesKey;
-      });
-      localStorage.setItem('scanflow_recent_reads', JSON.stringify(next));
-      setRecentReadsTick((t) => t + 1);
-    } catch {
-      // ignore
-    }
+        const key = cap ? (cap.series || cap.title).toLowerCase() : (r.series || r.title).toLowerCase();
+        return key === seriesKey;
+      })
+      .map((r) => r.folder);
+    onDismissRecentSeries?.(matchingFolders);
   };
 
   const continueReadingItems = useMemo(() => {
-    try {
-      const recent = JSON.parse(localStorage.getItem('scanflow_recent_reads') || '[]') as Array<{
-        folder: string;
-        pct?: number;
-        updatedAt?: number;
-      }>;
-      if (!Array.isArray(recent) || recent.length === 0) return [];
-      const byFolder = new Map(captures.map((c) => [c.folder, c]));
-      const seenSeries = new Set<string>();
-      const out: Array<{ chapter: CaptureSummary; pct: number; seriesKey: string }> = [];
-      for (const item of recent) {
-        const cap = byFolder.get(item.folder);
-        if (!cap) continue;
-        const sKey = (cap.series || cap.title).toLowerCase();
-        if (seenSeries.has(sKey)) continue;
-        seenSeries.add(sKey);
-        out.push({ chapter: cap, pct: Math.min(100, Math.max(0, Number(item.pct || 0))), seriesKey: sKey });
-      }
-      return out;
-    } catch {
-      return [];
+    if (!Array.isArray(recentReads) || recentReads.length === 0) return [];
+    const byFolder = new Map(captures.map((c) => [c.folder, c]));
+    const seenSeries = new Set<string>();
+    const out: Array<{ chapter: CaptureSummary; pct: number; seriesKey: string }> = [];
+    for (const item of recentReads) {
+      const cap = byFolder.get(item.folder);
+      if (!cap) continue;
+      const sKey = (cap.series || cap.title).toLowerCase();
+      if (seenSeries.has(sKey)) continue;
+      seenSeries.add(sKey);
+      out.push({ chapter: cap, pct: Math.min(100, Math.max(0, Number(item.pct || 0))), seriesKey: sKey });
     }
-  }, [captures, recentReadsTick]);
+    return out;
+  }, [captures, recentReads]);
 
   if (continueReadingItems.length === 0) return null;
 
@@ -92,7 +80,7 @@ export function ContinueShelf({ captures, onOpenChapter }: ContinueShelfProps) {
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
                   <span className="font-mono-tabular truncate">{formatChapterLabel(chapter)}</span>
-                  <span className="font-mono-tabular text-indigo-500 font-semibold">{pct}%</span>
+                  <span className="font-mono-tabular text-indigo-500 font-semibold">{Math.round(pct)}%</span>
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-[#1e2436] overflow-hidden">
                   <div

@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   ArrowLeft,
   Pause,
@@ -39,7 +39,15 @@ export interface LectureViewProps {
   onSelectChapter: (chapter: CaptureSummary) => void;
   onExitLecture: () => void;
   onMarkChapterRead?: () => void;
+  savedPct?: number;
+  onSaveReadingProgress?: (
+    folder: string,
+    payload: { pct: number; series?: string; title?: string; updated_at?: string }
+  ) => void | Promise<void>;
+  onRefreshCaptures?: () => Promise<void>;
 }
+
+const PROGRESS_DEBOUNCE_MS = 1500;
 
 export function LectureView({
   chapter,
@@ -65,31 +73,125 @@ export function LectureView({
   onSelectChapter,
   onExitLecture,
   onMarkChapterRead,
+  savedPct,
+  onSaveReadingProgress,
+  onRefreshCaptures,
 }: LectureViewProps) {
   const [lectureHudPinned, setLectureHudPinned] = useState(false);
   const [readProgress, setReadProgress] = useState(0);
 
-  // Restore saved Lecture scroll position (e.g. image 10) when entering Lecture mode
+  const savedPctRef = useRef<number | undefined>(savedPct);
+  const restoredForFolderRef = useRef<string | null>(null);
+  const confirmedRef = useRef<string | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSaveRef = useRef<{
+    folder: string;
+    pct: number;
+    series: string;
+    title: string;
+    updated_at: string;
+  } | null>(null);
+  const onSaveRef = useRef(onSaveReadingProgress);
+
   useEffect(() => {
+    savedPctRef.current = savedPct;
+  }, [savedPct]);
+
+  useEffect(() => {
+    onSaveRef.current = onSaveReadingProgress;
+  }, [onSaveReadingProgress]);
+
+  const flushPendingSave = useCallback(() => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingSaveRef.current;
+    if (!pending) return;
+    pendingSaveRef.current = null;
+    void onSaveRef.current?.(pending.folder, {
+      pct: pending.pct,
+      series: pending.series,
+      title: pending.title,
+      updated_at: pending.updated_at,
+    });
+  }, []);
+
+  const scheduleProgressSave = useCallback(
+    (pct: number) => {
+      if (!chapter.folder) return;
+      pendingSaveRef.current = {
+        folder: chapter.folder,
+        pct,
+        series: chapter.series || '',
+        title: chapter.title || chapter.folder,
+        updated_at: new Date().toISOString(),
+      };
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
+      saveTimerRef.current = setTimeout(() => {
+        saveTimerRef.current = null;
+        flushPendingSave();
+      }, PROGRESS_DEBOUNCE_MS);
+    },
+    [chapter.folder, chapter.series, chapter.title, flushPendingSave]
+  );
+
+  // Flush pending progress on visibilitychange (hidden), beforeunload, and unmount/chapter switch
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingSave();
+      }
+    };
+    const onBeforeUnload = () => {
+      flushPendingSave();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      flushPendingSave();
+    };
+  }, [chapter.folder, flushPendingSave]);
+
+  // Reset per-chapter guards and restore saved scroll position from backend pct
+  useEffect(() => {
+    confirmedRef.current = null;
+    restoredForFolderRef.current = null;
     setReadProgress(0);
     if (!chapter.folder || !detail.images?.length) return;
     const timer = setTimeout(() => {
       const el = scrollContainerRef.current;
-      if (!el) return;
-      try {
-        const map = JSON.parse(localStorage.getItem('scanflow_lecture_progress') || '{}') as Record<string, number>;
-        const savedTop = map[chapter.folder];
-        if (typeof savedTop === 'number' && savedTop > 0) {
-          el.scrollTop = savedTop;
-        } else {
-          el.scrollTop = 0;
+      if (!el || restoredForFolderRef.current === chapter.folder) return;
+      restoredForFolderRef.current = chapter.folder;
+      const pct = savedPctRef.current;
+      if (typeof pct === 'number' && pct > 0) {
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+        if (maxScroll > 0) {
+          el.scrollTop = Math.round((Math.min(100, pct) / 100) * maxScroll);
+          setReadProgress(Math.min(100, Math.round(pct)));
         }
-      } catch {
-        // ignore
+      } else {
+        el.scrollTop = 0;
       }
     }, 120);
     return () => clearTimeout(timer);
   }, [chapter.folder, detail.images.length, scrollContainerRef]);
+
+  const handleConfirmAndNext = (target: CaptureSummary) => {
+    flushPendingSave();
+    onMarkChapterRead?.();
+    if (confirmedRef.current !== chapter.folder) {
+      confirmedRef.current = chapter.folder;
+      void confirmChapterRead(chapter.folder, false).then(() => {
+        void onRefreshCaptures?.();
+      });
+    }
+    onSelectChapter(target);
+  };
 
   return (
     /* Pure Distraction-Free Lecture Mode: Eye-Care Themes, Brightness, Auto-Hide HUD & Live Turbo AR */
@@ -101,27 +203,18 @@ export function LectureView({
         const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
         const pct = Math.min(100, Math.round((el.scrollTop / maxScroll) * 100));
         setReadProgress(pct);
-        try {
-          const map = JSON.parse(localStorage.getItem('scanflow_lecture_progress') || '{}') as Record<string, number>;
-          map[chapter.folder] = Math.round(el.scrollTop);
-          localStorage.setItem('scanflow_lecture_progress', JSON.stringify(map));
-          const recent = JSON.parse(localStorage.getItem('scanflow_recent_reads') || '[]') as Array<{
-            folder: string;
-            pct: number;
-            updatedAt: number;
-          }>;
-          const nextRecent = [
-            { folder: chapter.folder, pct, updatedAt: Date.now() },
-            ...recent.filter((r) => r.folder !== chapter.folder),
-          ].slice(0, 12);
-          localStorage.setItem('scanflow_recent_reads', JSON.stringify(nextRecent));
-        } catch {
-          // ignore
-        }
+        scheduleProgressSave(pct);
         // Count as read ONLY when user reaches the end of all images in Lecture mode
-        if (el.scrollHeight > el.clientHeight + 80 && el.scrollTop + el.clientHeight >= el.scrollHeight - 120) {
+        if (
+          el.scrollHeight > el.clientHeight + 80 &&
+          el.scrollTop + el.clientHeight >= el.scrollHeight - 120 &&
+          confirmedRef.current !== chapter.folder
+        ) {
+          confirmedRef.current = chapter.folder;
           onMarkChapterRead?.();
-          confirmChapterRead(chapter.folder, true);
+          void confirmChapterRead(chapter.folder, true).then(() => {
+            void onRefreshCaptures?.();
+          });
         }
       }}
       className={`fixed inset-0 z-50 overflow-y-auto transition-colors duration-200 ${
@@ -145,7 +238,10 @@ export function LectureView({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={onExitLecture}
+            onClick={() => {
+              flushPendingSave();
+              onExitLecture();
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -261,7 +357,10 @@ export function LectureView({
           {prevChapter && (
             <button
               type="button"
-              onClick={() => onSelectChapter(prevChapter)}
+              onClick={() => {
+                flushPendingSave();
+                onSelectChapter(prevChapter);
+              }}
               className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold"
             >
               ← Préc.
@@ -270,10 +369,7 @@ export function LectureView({
           {nextChapter && (
             <button
               type="button"
-              onClick={() => {
-                confirmChapterRead(chapter.folder, false);
-                onSelectChapter(nextChapter);
-              }}
+              onClick={() => handleConfirmAndNext(nextChapter)}
               className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
             >
               Suiv. →
@@ -310,8 +406,7 @@ export function LectureView({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                confirmChapterRead(chapter.folder, false);
-                onSelectChapter(nextChapter);
+                handleConfirmAndNext(nextChapter);
               }}
               className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold"
             >

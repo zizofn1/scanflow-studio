@@ -30,6 +30,24 @@ export interface HealthStatus {
   lastChecked: number;
 }
 
+export interface ReadingProgressEntry {
+  pct: number;
+  updated_at: string;
+}
+
+export interface RecentReadItem {
+  folder: string;
+  series: string;
+  title: string;
+  pct: number;
+  updated_at: string;
+}
+
+export interface ReadingState {
+  progress: Record<string, ReadingProgressEntry>;
+  recent_reads: RecentReadItem[];
+}
+
 export interface CaptureSummary {
   folder: string;
   title: string;

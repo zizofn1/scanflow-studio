@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Cloud, Eye, EyeOff, Lock, Search } from 'lucide-react';
-import type { CaptureSummary, LangCode, SeriesGroup, StudioViewMode } from '../../types/scanflow';
+import type {
+  CaptureSummary,
+  LangCode,
+  RecentReadItem,
+  SeriesGroup,
+  StudioViewMode,
+} from '../../types/scanflow';
 import { LANG_FILTER_OPTIONS } from '../../utils/lang';
 import {
   filterSeriesGroups,
@@ -40,6 +46,8 @@ interface LibrarySpaceProps {
   onGoToDiscover: () => void;
   onOpenSettings?: () => void;
   onRefreshCaptures?: () => void | Promise<void>;
+  recentReads?: RecentReadItem[];
+  onDismissRecentSeries?: (folders: string[]) => void;
 }
 
 export function LibrarySpace({
@@ -59,6 +67,8 @@ export function LibrarySpace({
   onGoToDiscover,
   onOpenSettings,
   onRefreshCaptures,
+  recentReads = [],
+  onDismissRecentSeries,
 }: LibrarySpaceProps) {
   const [query, setQuery] = useState('');
   const [langFilter, setLangFilter] = useState<'ALL' | LangCode>('ALL');
@@ -369,7 +379,12 @@ export function LibrarySpace({
 
       {/* Continue Reading Shelf */}
       {!loading && !error && (
-        <ContinueShelf captures={captures} onOpenChapter={onOpenChapter} />
+        <ContinueShelf
+          captures={captures}
+          recentReads={recentReads}
+          onDismissRecentSeries={onDismissRecentSeries}
+          onOpenChapter={onOpenChapter}
+        />
       )}
 
       {/* Poster Grid / Skeleton / Error / Empty */}

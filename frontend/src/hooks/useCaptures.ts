@@ -91,6 +91,24 @@ export function useCaptures({ addLog, notify }: UseCapturesOptions) {
       setCaptures(list);
       setCapturesError(null);
       setActiveChapter((prev) => (prev ? list.find((c) => c.folder === prev.folder) || prev : null));
+      // Sync backend-confirmed read status across devices
+      setReadChapters((prev) => {
+        let changed = false;
+        const next = new Set(prev);
+        for (const c of list) {
+          if (c.read_confirmed_at && !next.has(c.folder)) {
+            next.add(c.folder);
+            changed = true;
+          }
+        }
+        if (!changed) return prev;
+        try {
+          localStorage.setItem('scanflow_read_chapters', JSON.stringify(Array.from(next)));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
     } catch (err) {
       if (!mountedRef.current || controller.signal.aborted) return;
       const msg = err instanceof Error ? err.message : 'Impossible de contacter le backend local (127.0.0.1:8000).';

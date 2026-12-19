@@ -7,6 +7,7 @@ import type {
   PendingGlossaryDraft,
   PipelineJobEvent,
   PipelineLang,
+  ReadingProgressEntry,
   StudioViewMode,
 } from '../../types/scanflow';
 import { normalizePipelineLang } from '../../utils/lang';
@@ -35,6 +36,11 @@ interface StudioSpaceProps {
   glossarySeriesList: string[];
   autoTriggerToken: number;
   initialViewMode?: StudioViewMode;
+  readingProgress?: Record<string, ReadingProgressEntry>;
+  onSaveReadingProgress?: (
+    folder: string,
+    payload: { pct: number; series?: string; title?: string; updated_at?: string }
+  ) => void | Promise<void>;
   onMarkChapterRead?: () => void;
   onUnsavedChangesChange?: (dirty: boolean) => void;
   onOpenGlossaryDraft?: (draft: PendingGlossaryDraft) => void;
@@ -54,6 +60,8 @@ export function StudioSpace({
   glossarySeriesList,
   autoTriggerToken,
   initialViewMode = 'webtoon',
+  readingProgress,
+  onSaveReadingProgress,
   onMarkChapterRead,
   onUnsavedChangesChange,
   onOpenGlossaryDraft,
@@ -627,6 +635,9 @@ export function StudioSpace({
               setViewMode('webtoon');
             }
           }}
+          savedPct={readingProgress?.[chapter.folder]?.pct}
+          onSaveReadingProgress={onSaveReadingProgress}
+          onRefreshCaptures={onRefreshCaptures}
           onMarkChapterRead={onMarkChapterRead}
         />
       ) : viewMode === 'webtoon' ? (

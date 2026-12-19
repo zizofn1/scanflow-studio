@@ -28,6 +28,7 @@ import { useCaptures } from './hooks/useCaptures';
 import { REQUIRED_EXTENSION_VERSION, useExtensionVersion } from './hooks/useExtensionVersion';
 import { useHealth } from './hooks/useHealth';
 import { useJobs } from './hooks/useJobs';
+import { useReadingState } from './hooks/useReadingState';
 import { useToasts } from './hooks/useToasts';
 import { LibrarySpace } from './components/library/LibrarySpace';
 import { BrowseSpace } from './components/BrowseSpace';
@@ -223,6 +224,32 @@ export default function App() {
     addChapterToDataset,
     batchOcrChapters,
   } = useCaptures({ addLog, notify });
+  const {
+    readingState,
+    refreshReadingState,
+    saveProgress: saveReadingProgress,
+    dismissRecentSeries,
+  } = useReadingState();
+
+  const handleDeleteChapter = useCallback(
+    async (folder: string) => {
+      await deleteChapter(folder);
+      void refreshReadingState();
+    },
+    [deleteChapter, refreshReadingState]
+  );
+
+  // Refresh reading state and captures when switching back to this tab/device
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshReadingState();
+        void refreshCaptures();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [refreshReadingState, refreshCaptures]);
 
   useEffect(() => {
     if (!studioHasUnsavedEdits) return;
@@ -620,12 +647,14 @@ export default function App() {
                 setActiveSpace('library', null, sid);
               }}
               onOpenChapter={handleOpenChapter}
-              onDeleteChapter={deleteChapter}
+              onDeleteChapter={handleDeleteChapter}
               onAddToDataset={addChapterToDataset}
               onBatchOcr={batchOcrChapters}
               readChapters={readChapters}
               onUnmarkChapterRead={unmarkChapterRead}
               onRefreshCaptures={refreshCaptures}
+              recentReads={readingState.recent_reads}
+              onDismissRecentSeries={dismissRecentSeries}
               onSeriesAutoAll={async (folders, seriesName, resume = true) => {
                 try {
                   const res = await startSeriesPipelineJob({
@@ -695,6 +724,8 @@ export default function App() {
               glossarySeriesList={glossarySeriesList}
               autoTriggerToken={autoTriggerToken}
               initialViewMode={studioInitialView}
+              readingProgress={readingState.progress}
+              onSaveReadingProgress={saveReadingProgress}
               onMarkChapterRead={() => activeChapter && markChapterRead(activeChapter.folder)}
               onUnsavedChangesChange={setStudioHasUnsavedEdits}
               onOpenGlossaryDraft={(draft) => {

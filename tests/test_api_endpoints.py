@@ -11,6 +11,7 @@ from PIL import Image
 
 import core.config as core_config
 import core.pipeline.typeset_stage as typeset_stage
+import core.reading_state as core_reading_state
 import core.settings as core_settings
 import core.storage as core_storage
 import dataset_manager as dm
@@ -37,6 +38,7 @@ def api_env(tmp_path, monkeypatch):
     discover_path = tmp_path / "discover_sources.json"
     chapters_idx_path = tmp_path / "chapters_index.json"
     settings_path = tmp_path / "settings.json"
+    reading_state_path = tmp_path / "reading_state.json"
     vault_key_path = tmp_path / ".vault_key"
 
     for mod in (core_config, core_storage, captures_router, typeset_stage, vault):
@@ -48,6 +50,8 @@ def api_env(tmp_path, monkeypatch):
         monkeypatch.setattr(mod, "CHAPTERS_INDEX_PATH", chapters_idx_path)
     for mod in (core_config, core_settings):
         monkeypatch.setattr(mod, "SETTINGS_PATH", settings_path)
+    for mod in (core_config, core_reading_state):
+        monkeypatch.setattr(mod, "READING_STATE_PATH", reading_state_path)
 
     monkeypatch.setattr(vault, "VAULT_KEY_PATH", vault_key_path)
     monkeypatch.setattr(vault, "_CACHED_KEY", None)

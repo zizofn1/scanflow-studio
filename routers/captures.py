@@ -31,6 +31,7 @@ from core.pipeline_runtime import (
     purge_expired_local_images_sync,
     sync_chapter_to_drive_sync,
 )
+from core.reading_state import remove_reading_state_entry
 from core.settings import load_settings
 from core.storage import (
     StorageReadError,
@@ -372,6 +373,7 @@ def delete_capture(folder: str):
     """Rule 1: Archive all JSONs for model training and delete only the heavy images."""
     target_dir = resolve_capture_dir(folder)
     res = archive_jsons_and_purge_images(target_dir, True)
+    remove_reading_state_entry(target_dir.name)
     invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
     return {"ok": True, "deleted": target_dir.name, "archived_jsons": res.get("archived_jsons", [])}
 

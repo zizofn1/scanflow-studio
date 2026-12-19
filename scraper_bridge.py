@@ -20,7 +20,7 @@ from core.config import (
     LLAMA_SERVER_URL,
 )
 from core.pipeline_runtime import purge_expired_local_images_sync
-from routers import captures, catalog, dataset, gdrive, glossaries, pipeline_jobs, settings
+from routers import captures, catalog, dataset, gdrive, glossaries, pipeline_jobs, reading, settings
 from sites.utils import close_browser, is_browser_warm
 
 
@@ -109,6 +109,7 @@ async def health_check():
 
 
 app.include_router(captures.router)
+app.include_router(reading.router)
 app.include_router(gdrive.router)
 app.include_router(pipeline_jobs.router)
 app.include_router(catalog.router)
