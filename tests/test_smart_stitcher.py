@@ -62,8 +62,8 @@ class TestSmartStitcherAndTypesetter(unittest.TestCase):
             gutter_min_band=10,
         )
         self.assertGreaterEqual(manifest["prepared_count"], 1)
-        first_slice = ss.load_image_safe(str(prep_dir / "001.png"))
-        # The entire speech bubble (y=1180..1420) must be intact inside 001.png
+        first_slice = ss.load_image_safe(str(prep_dir / "001.webp"))
+        # The entire speech bubble (y=1180..1420) must be intact inside 001.webp
         self.assertGreaterEqual(first_slice.shape[0], 1500)
         self.assertEqual(manifest["slices"][0]["cut_reason"], "gutter")
 
