@@ -32,7 +32,7 @@ import { useToasts } from './hooks/useToasts';
 import { LibrarySpace } from './components/LibrarySpace';
 import { BrowseSpace } from './components/BrowseSpace';
 import { JobsSpace } from './components/JobsSpace';
-import { StudioSpace } from './components/StudioSpace';
+import { StudioSpace } from './components/studio/StudioSpace';
 import { GlossariesSpace } from './components/GlossariesSpace';
 import { DatasetSpace } from './components/DatasetSpace';
 import { SettingsSpace } from './components/SettingsSpace';

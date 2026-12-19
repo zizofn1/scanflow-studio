@@ -1,0 +1,330 @@
+import { useEffect, useState, type RefObject } from 'react';
+import {
+  ArrowLeft,
+  Pause,
+  Play,
+  SlidersHorizontal,
+  Sparkles,
+} from 'lucide-react';
+import type {
+  CaptureDetail,
+  CaptureSummary,
+  PipelineJobEvent,
+} from '../../types/scanflow';
+import { confirmChapterRead } from '../../services/api';
+import { formatChapterLabel } from '../../utils/grouping';
+import type { PipelineRunOptions } from './PipelineBar';
+
+export interface LectureViewProps {
+  chapter: CaptureSummary;
+  detail: CaptureDetail;
+  scrollContainerRef: RefObject<HTMLDivElement | null>;
+  readingWidthPct: number;
+  onChangeReadingWidthPct: (val: number) => void;
+  readerBrightness: number;
+  onChangeReaderBrightness: (val: number) => void;
+  readerBg: 'oled' | 'slate' | 'warm';
+  onChangeReaderBg: (val: 'oled' | 'slate' | 'warm') => void;
+  autoScroll: boolean;
+  onToggleAutoScroll: () => void;
+  autoScrollSpeed: number;
+  onChangeAutoScrollSpeed: (val: number) => void;
+  showArabic: boolean;
+  effectiveArabic: boolean;
+  onToggleArabic: () => void;
+  activeJob: PipelineJobEvent | null;
+  onRunPipeline: (opts: PipelineRunOptions) => void;
+  prevChapter: CaptureSummary | null;
+  nextChapter: CaptureSummary | null;
+  onSelectChapter: (chapter: CaptureSummary) => void;
+  onExitLecture: () => void;
+  onMarkChapterRead?: () => void;
+}
+
+export function LectureView({
+  chapter,
+  detail,
+  scrollContainerRef,
+  readingWidthPct,
+  onChangeReadingWidthPct,
+  readerBrightness,
+  onChangeReaderBrightness,
+  readerBg,
+  onChangeReaderBg,
+  autoScroll,
+  onToggleAutoScroll,
+  autoScrollSpeed,
+  onChangeAutoScrollSpeed,
+  showArabic,
+  effectiveArabic,
+  onToggleArabic,
+  activeJob,
+  onRunPipeline,
+  prevChapter,
+  nextChapter,
+  onSelectChapter,
+  onExitLecture,
+  onMarkChapterRead,
+}: LectureViewProps) {
+  const [lectureHudPinned, setLectureHudPinned] = useState(false);
+  const [readProgress, setReadProgress] = useState(0);
+
+  // Restore saved Lecture scroll position (e.g. image 10) when entering Lecture mode
+  useEffect(() => {
+    setReadProgress(0);
+    if (!chapter.folder || !detail.images?.length) return;
+    const timer = setTimeout(() => {
+      const el = scrollContainerRef.current;
+      if (!el) return;
+      try {
+        const map = JSON.parse(localStorage.getItem('scanflow_lecture_progress') || '{}') as Record<string, number>;
+        const savedTop = map[chapter.folder];
+        if (typeof savedTop === 'number' && savedTop > 0) {
+          el.scrollTop = savedTop;
+        } else {
+          el.scrollTop = 0;
+        }
+      } catch {
+        // ignore
+      }
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [chapter.folder, detail.images.length, scrollContainerRef]);
+
+  return (
+    /* Pure Distraction-Free Lecture Mode: Eye-Care Themes, Brightness, Auto-Hide HUD & Live Turbo AR */
+    <div
+      ref={scrollContainerRef}
+      onScroll={(e) => {
+        if (!chapter?.folder) return;
+        const el = e.currentTarget;
+        const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
+        const pct = Math.min(100, Math.round((el.scrollTop / maxScroll) * 100));
+        setReadProgress(pct);
+        try {
+          const map = JSON.parse(localStorage.getItem('scanflow_lecture_progress') || '{}') as Record<string, number>;
+          map[chapter.folder] = Math.round(el.scrollTop);
+          localStorage.setItem('scanflow_lecture_progress', JSON.stringify(map));
+          const recent = JSON.parse(localStorage.getItem('scanflow_recent_reads') || '[]') as Array<{
+            folder: string;
+            pct: number;
+            updatedAt: number;
+          }>;
+          const nextRecent = [
+            { folder: chapter.folder, pct, updatedAt: Date.now() },
+            ...recent.filter((r) => r.folder !== chapter.folder),
+          ].slice(0, 12);
+          localStorage.setItem('scanflow_recent_reads', JSON.stringify(nextRecent));
+        } catch {
+          // ignore
+        }
+        // Count as read ONLY when user reaches the end of all images in Lecture mode
+        if (el.scrollHeight > el.clientHeight + 80 && el.scrollTop + el.clientHeight >= el.scrollHeight - 120) {
+          onMarkChapterRead?.();
+          confirmChapterRead(chapter.folder, true);
+        }
+      }}
+      className={`fixed inset-0 z-50 overflow-y-auto transition-colors duration-200 ${
+        readerBg === 'warm'
+          ? 'bg-[#17130f]'
+          : readerBg === 'slate'
+            ? 'bg-[#0c0f17]'
+            : 'bg-black'
+      }`}
+    >
+      <div className="fixed top-0 left-0 right-0 h-0.5 z-30 bg-white/5 pointer-events-none">
+        <div className="h-full bg-indigo-500 transition-[width] duration-150" style={{ width: `${readProgress}%` }} />
+      </div>
+      <div
+        className={`sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2.5 px-4 py-2 bg-black/85 backdrop-blur-md border-b border-white/10 transition-opacity duration-200 ${
+          lectureHudPinned || activeJob?.status === 'running'
+            ? 'opacity-100'
+            : 'opacity-10 hover:opacity-100 focus-within:opacity-100'
+        }`}
+      >
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onExitLecture}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Quitter</span>
+          </button>
+          <span className="hidden lg:inline text-xs font-semibold text-slate-300 truncate max-w-[180px]">
+            {chapter.title}
+          </span>
+          <span className="px-2 py-0.5 rounded bg-white/10 font-mono-tabular text-[11px] text-slate-300">
+            {readProgress}%
+          </span>
+        </div>
+
+        {/* Width + Eye-Care Bg + Brightness + Auto-Scroll + AR/Original + Live Turbo AR */}
+        <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-200">
+          <label className="inline-flex items-center gap-1.5" title="Largeur des images (+/-)">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
+            <input
+              type="range"
+              min={25}
+              max={100}
+              value={readingWidthPct}
+              onChange={(e) => onChangeReadingWidthPct(Number(e.target.value))}
+              className="w-20 accent-indigo-500"
+            />
+            <span className="font-mono-tabular text-[11px] w-8">{readingWidthPct}%</span>
+          </label>
+
+          <label className="inline-flex items-center gap-1" title="Luminosité Confort Nuit">
+            <span className="text-[11px] text-slate-400">☀</span>
+            <input
+              type="range"
+              min={60}
+              max={100}
+              value={readerBrightness}
+              onChange={(e) => onChangeReaderBrightness(Number(e.target.value))}
+              className="w-14 accent-amber-400"
+            />
+          </label>
+
+          <div className="inline-flex items-center rounded-md bg-white/10 p-0.5" title="Ambiance de lecture">
+            {([
+              { id: 'oled', label: 'OLED' },
+              { id: 'slate', label: 'Nuit' },
+              { id: 'warm', label: 'Chaud' },
+            ] as const).map((bg) => (
+              <button
+                key={bg.id}
+                type="button"
+                onClick={() => onChangeReaderBg(bg.id)}
+                className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                  readerBg === bg.id ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {bg.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={onToggleAutoScroll}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+              autoScroll
+                ? 'bg-emerald-600 text-white'
+                : 'bg-white/10 hover:bg-white/20 text-slate-200'
+            }`}
+          >
+            {autoScroll ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            <span className="hidden sm:inline">Scroll</span>
+          </button>
+
+          {autoScroll && (
+            <input
+              type="range"
+              min={1}
+              max={8}
+              value={autoScrollSpeed}
+              onChange={(e) => onChangeAutoScrollSpeed(Number(e.target.value))}
+              aria-label="Vitesse Auto-Scroll"
+              className="w-14 accent-emerald-500"
+            />
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleArabic}
+            className="px-2.5 py-1 rounded-md bg-emerald-600/85 hover:bg-emerald-500 text-white font-semibold"
+          >
+            {showArabic ? 'AR' : 'RAW'}
+          </button>
+
+          {!chapter.has_typeset && activeJob?.status !== 'running' && (
+            <button
+              type="button"
+              onClick={() =>
+                onRunPipeline({ run_ocr: true, run_translate: true, run_typeset: true, resume: true, label: 'Turbo AR' })
+              }
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-bold"
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>Turbo AR</span>
+            </button>
+          )}
+          {activeJob?.status === 'running' && (
+            <span className="px-2 py-1 rounded-md bg-indigo-500/25 text-indigo-200 font-mono-tabular text-[11px] font-semibold">
+              AR {activeJob.pct}%
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {prevChapter && (
+            <button
+              type="button"
+              onClick={() => onSelectChapter(prevChapter)}
+              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold"
+            >
+              ← Préc.
+            </button>
+          )}
+          {nextChapter && (
+            <button
+              type="button"
+              onClick={() => {
+                confirmChapterRead(chapter.folder, false);
+                onSelectChapter(nextChapter);
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+            >
+              Suiv. →
+            </button>
+          )}
+        </div>
+      </div>
+      <div
+        onClick={() => setLectureHudPinned((v) => !v)}
+        className="mx-auto flex flex-col items-center pb-20 transition-[width] duration-150 cursor-pointer"
+        style={{
+          width: `${readingWidthPct}%`,
+          maxWidth: '100%',
+          filter: `${readerBrightness < 100 ? `brightness(${readerBrightness}%)` : ''} ${readerBg === 'warm' ? 'sepia(12%)' : ''}`.trim() || undefined,
+        }}
+      >
+        {detail.images.map((img, idx) => {
+          const displaySrc = effectiveArabic && img.translated_url ? img.translated_url : img.url;
+          return (
+            <img
+              key={`${img.filename}-${idx}`}
+              src={displaySrc}
+              alt={`Page ${idx + 1}`}
+              loading={idx < 4 ? 'eager' : 'lazy'}
+              decoding="async"
+              className="w-full block select-none"
+            />
+          );
+        })}
+        <div className="w-full py-10 flex flex-col items-center gap-3 text-slate-300">
+          <span className="text-xs">Fin du chapitre · {chapter.title}</span>
+          {nextChapter ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                confirmChapterRead(chapter.folder, false);
+                onSelectChapter(nextChapter);
+              }}
+              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold"
+            >
+              Chapitre suivant → ({formatChapterLabel(nextChapter)})
+            </button>
+          ) : (
+            <span className="text-[11px] text-slate-500">Dernier chapitre disponible</span>
+          )}
+          <span className="text-[10px] text-slate-500">
+            Raccourcis: J/K défiler · A arabe/original · S auto-scroll · F plein écran · N/P chapitre · +/- taille
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,729 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, HelpCircle, Layers, X } from 'lucide-react';
+import type {
+  CaptureDetail,
+  CapturePageData,
+  CaptureSummary,
+  PendingGlossaryDraft,
+  PipelineJobEvent,
+  PipelineLang,
+  StudioViewMode,
+} from '../../types/scanflow';
+import { normalizePipelineLang } from '../../utils/lang';
+import {
+  cancelPipelineJob,
+  confirmChapterRead,
+  fetchActiveJobs,
+  reTypesetSinglePage,
+  saveBubbles,
+  startPipelineJob,
+  subscribeToPipelineJob,
+} from '../../services/api';
+import { withCacheBuster } from '../../utils/bubbleCanvas';
+import { BubbleEditorView } from '../BubbleEditorView';
+import { GridView } from './GridView';
+import { LectureView } from './LectureView';
+import { PipelineBar, type PipelineRunOptions } from './PipelineBar';
+import { SingleView } from './SingleView';
+import { WebtoonView } from './WebtoonView';
+
+interface StudioSpaceProps {
+  chapter: CaptureSummary | null;
+  detail: CaptureDetail | null;
+  loadingDetail: boolean;
+  seriesChapters: CaptureSummary[];
+  glossarySeriesList: string[];
+  autoTriggerToken: number;
+  initialViewMode?: StudioViewMode;
+  onMarkChapterRead?: () => void;
+  onUnsavedChangesChange?: (dirty: boolean) => void;
+  onOpenGlossaryDraft?: (draft: PendingGlossaryDraft) => void;
+  onUpdateDetail: (updater: (prev: CaptureDetail | null) => CaptureDetail | null) => void;
+  onRefreshCaptures: () => Promise<void>;
+  onSelectChapter: (chapter: CaptureSummary) => void;
+  onBackToLibrary: () => void;
+  onNotify: (title: string, description: string, variant?: 'info' | 'success' | 'warning' | 'error') => void;
+  onLog: (source: string, message: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
+}
+
+export function StudioSpace({
+  chapter,
+  detail,
+  loadingDetail,
+  seriesChapters,
+  glossarySeriesList,
+  autoTriggerToken,
+  initialViewMode = 'webtoon',
+  onMarkChapterRead,
+  onUnsavedChangesChange,
+  onOpenGlossaryDraft,
+  onUpdateDetail,
+  onRefreshCaptures,
+  onSelectChapter,
+  onBackToLibrary,
+  onNotify,
+  onLog,
+}: StudioSpaceProps) {
+  const savedPrefs = useMemo(() => {
+    try {
+      return JSON.parse(localStorage.getItem('scanflow_studio_prefs') || '{}') as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }, []);
+
+  const [viewMode, setViewMode] = useState<StudioViewMode>(initialViewMode);
+  const [pipelineLang, setPipelineLang] = useState<PipelineLang>(normalizePipelineLang(savedPrefs.pipelineLang, 'auto'));
+  const [selectedGlossary, setSelectedGlossary] = useState<string>('');
+  const [smartStitch, setSmartStitch] = useState<boolean>(savedPrefs.smartStitch !== undefined ? Boolean(savedPrefs.smartStitch) : true);
+  const [overwriteManualEdits, setOverwriteManualEdits] = useState<boolean>(false);
+  const [editorFlaggedOnly, setEditorFlaggedOnly] = useState<boolean>(false);
+  const [hasUnsavedEdits, setHasUnsavedEdits] = useState<boolean>(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
+  const [showArabic, setShowArabic] = useState<boolean>(savedPrefs.showArabic !== undefined ? Boolean(savedPrefs.showArabic) : true);
+  const [peekingOriginal, setPeekingOriginal] = useState(false);
+
+  // SSE job state
+  const [activeJob, setActiveJob] = useState<PipelineJobEvent | null>(null);
+  const unsubscribeRef = useRef<(() => void) | null>(null);
+  const lastAutoTokenRef = useRef(0);
+
+  // Sync initialViewMode when opening a chapter (e.g., Lecture by default vs Open in Studio)
+  useEffect(() => {
+    setViewMode(initialViewMode);
+    setHasUnsavedEdits(false);
+  }, [chapter?.folder, initialViewMode]);
+
+  useEffect(() => {
+    onUnsavedChangesChange?.(hasUnsavedEdits);
+  }, [hasUnsavedEdits, onUnsavedChangesChange]);
+
+  const confirmDiscardIfDirty = useCallback(
+    (actionLabel = 'leave this view') => {
+      if (!hasUnsavedEdits) return true;
+      return window.confirm(`You have unsaved bubble edits. Discard them and ${actionLabel}?`);
+    },
+    [hasUnsavedEdits]
+  );
+
+  const { totalNeedsReview, firstFlaggedPageIdx, totalManualEdits } = useMemo(() => {
+    const pages =
+      detail && detail.translated_pages.length > 0
+        ? detail.translated_pages
+        : detail?.ocr_pages || [];
+    let reviewCount = 0;
+    let firstIdx = -1;
+    let manualCount = 0;
+    pages.forEach((p, idx) => {
+      (p.bubbles || []).forEach((b) => {
+        if (b.needs_review) {
+          reviewCount += 1;
+          if (firstIdx === -1) firstIdx = idx;
+        }
+        if (b.edited_by === 'user') {
+          manualCount += 1;
+        }
+      });
+    });
+    return { totalNeedsReview: reviewCount, firstFlaggedPageIdx: firstIdx, totalManualEdits: manualCount };
+  }, [detail]);
+
+  // Webtoon & Lecture comfort controls (persisted in localStorage)
+  const [readingWidthPct, setReadingWidthPct] = useState<number>(typeof savedPrefs.readingWidthPct === 'number' ? savedPrefs.readingWidthPct : 68);
+  const [gapless, setGapless] = useState<boolean>(savedPrefs.gapless !== undefined ? Boolean(savedPrefs.gapless) : true);
+  const [autoScroll, setAutoScroll] = useState(false);
+  const [autoScrollSpeed, setAutoScrollSpeed] = useState<number>(typeof savedPrefs.autoScrollSpeed === 'number' ? savedPrefs.autoScrollSpeed : 2);
+  const [readerBg, setReaderBg] = useState<'oled' | 'slate' | 'warm'>(
+    (savedPrefs.readerBg as 'oled' | 'slate' | 'warm') || 'oled'
+  );
+  const [readerBrightness, setReaderBrightness] = useState<number>(
+    typeof savedPrefs.readerBrightness === 'number' ? savedPrefs.readerBrightness : 100
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'scanflow_studio_prefs',
+        JSON.stringify({
+          pipelineLang,
+          smartStitch,
+          showArabic,
+          readingWidthPct,
+          gapless,
+          autoScrollSpeed,
+          readerBg,
+          readerBrightness,
+        })
+      );
+    } catch {
+      // ignore quota errors
+    }
+  }, [pipelineLang, smartStitch, showArabic, readingWidthPct, gapless, autoScrollSpeed, readerBg, readerBrightness]);
+
+  // Single-page, editor page cursor, and lightbox cursor
+  const [activePageIdx, setActivePageIdx] = useState(0);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const nextChapterRef = useRef<CaptureSummary | null>(null);
+  const prevChapterRef = useRef<CaptureSummary | null>(null);
+
+  // Sync glossary selector when chapter changes
+  useEffect(() => {
+    if (chapter?.series && glossarySeriesList.includes(chapter.series)) {
+      setSelectedGlossary(chapter.series);
+    } else if (glossarySeriesList.length > 0 && !selectedGlossary) {
+      setSelectedGlossary(glossarySeriesList[0]);
+    }
+    setActivePageIdx(0);
+    setLightboxIdx(null);
+    setAutoScroll(false);
+  }, [chapter?.folder, chapter?.series, glossarySeriesList]);
+
+  // Cleanup SSE subscription on unmount
+  useEffect(() => {
+    return () => {
+      unsubscribeRef.current?.();
+    };
+  }, []);
+
+  // Keyboard shortcuts: Hold Space to peek Original; Left/Right arrows in Single-Page mode
+  useEffect(() => {
+    const isTypingTarget = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (e.key === 'Escape' && shortcutsOpen) {
+        setShortcutsOpen(false);
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setPeekingOriginal(true);
+      } else if (e.key === 'Escape' && viewMode === 'lecture') {
+        setAutoScroll(false);
+        if (initialViewMode === 'lecture') {
+          onBackToLibrary();
+        } else {
+          setViewMode('webtoon');
+        }
+      } else if ((viewMode === 'lecture' || viewMode === 'webtoon') && scrollContainerRef.current) {
+        const el = scrollContainerRef.current;
+        const k = e.key.toLowerCase();
+        if (k === 'j' || e.key === 'ArrowDown' || e.key === 'PageDown') {
+          e.preventDefault();
+          el.scrollBy({ top: el.clientHeight * 0.85, behavior: 'smooth' });
+        } else if (k === 'k' || e.key === 'ArrowUp' || e.key === 'PageUp') {
+          e.preventDefault();
+          el.scrollBy({ top: -el.clientHeight * 0.85, behavior: 'smooth' });
+        } else if (k === 'a') {
+          setShowArabic((v) => !v);
+        } else if (k === 's') {
+          setAutoScroll((v) => !v);
+        } else if (k === 'f') {
+          if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+          else el.requestFullscreen?.().catch(() => {});
+        } else if (k === 'n' && nextChapterRef.current) {
+          if (!confirmDiscardIfDirty('switch chapters')) return;
+          if (chapter?.folder) confirmChapterRead(chapter.folder, false);
+          onSelectChapter(nextChapterRef.current);
+        } else if (k === 'p' && prevChapterRef.current) {
+          if (!confirmDiscardIfDirty('switch chapters')) return;
+          onSelectChapter(prevChapterRef.current);
+        } else if (e.key === '+' || e.key === '=') {
+          setReadingWidthPct((w) => Math.min(100, w + 5));
+        } else if (e.key === '-') {
+          setReadingWidthPct((w) => Math.max(25, w - 5));
+        }
+      } else if (viewMode === 'single' && detail) {
+        if (e.key === 'ArrowRight') {
+          setActivePageIdx((p) => Math.min(detail.images.length - 1, p + 1));
+        } else if (e.key === 'ArrowLeft') {
+          setActivePageIdx((p) => Math.max(0, p - 1));
+        }
+      } else if (e.key === 'Escape' && lightboxIdx !== null) {
+        setLightboxIdx(null);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        setPeekingOriginal(false);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [detail, lightboxIdx, viewMode, shortcutsOpen, confirmDiscardIfDirty, initialViewMode, onBackToLibrary, onSelectChapter, chapter?.folder]);
+
+  // Smooth Webtoon Auto-Scroll loop
+  useEffect(() => {
+    if (!autoScroll || (viewMode !== 'webtoon' && viewMode !== 'lecture')) return;
+    let rafId = 0;
+    const step = () => {
+      const target = scrollContainerRef.current;
+      if (target) {
+        target.scrollTop += autoScrollSpeed * 0.9;
+      } else {
+        window.scrollBy(0, autoScrollSpeed * 0.9);
+      }
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [autoScroll, autoScrollSpeed, viewMode]);
+
+  const runPipeline = useCallback(
+    async (opts: PipelineRunOptions) => {
+      if (!chapter) return;
+      if (!confirmDiscardIfDirty(`run ${opts.label}`)) return;
+      unsubscribeRef.current?.();
+
+      const req = {
+        folder: chapter.folder,
+        lang: pipelineLang,
+        series: selectedGlossary || chapter.series || null,
+        auto_stitch: smartStitch,
+        run_ocr: opts.run_ocr,
+        run_translate: opts.run_translate,
+        run_typeset: opts.run_typeset,
+        stream_pages: true,
+        resume: Boolean(opts.resume),
+        ctx_window: 1,
+        workers: 4,
+        overwrite_manual_edits: overwriteManualEdits,
+      };
+
+      try {
+        onLog('Pipeline', `Démarrage ${opts.label} sur ${chapter.folder}...`, 'info');
+        const started = await startPipelineJob(req);
+
+        setActiveJob({
+          job_id: started.job_id,
+          folder: chapter.folder,
+          status: 'running',
+          stage: opts.label,
+          message: 'Initialisation du pipeline...',
+          current: 0,
+          total: detail?.images.length || chapter.image_count,
+          pct: 2,
+          elapsed_sec: 0,
+          eta_sec: null,
+          completed_pages: [],
+        });
+
+        unsubscribeRef.current = subscribeToPipelineJob(
+          started.job_id,
+          req,
+          (event) => {
+            setActiveJob(event);
+
+            // Live page-by-page DOM swap as completed_pages grows without losing scroll position
+            if (event.completed_pages && event.completed_pages.length > 0) {
+              const stamp = Date.now();
+              onUpdateDetail((prev) => {
+                if (!prev || prev.folder !== event.folder) return prev;
+                const nextImages = [...(prev.images || [])];
+                const nextTranslated = [...(prev.translated_pages || [])];
+                for (const cp of event.completed_pages) {
+                  if (nextImages[cp.page_idx]) {
+                    nextImages[cp.page_idx] = {
+                      ...nextImages[cp.page_idx],
+                      translated_url: opts.run_typeset
+                        ? withCacheBuster(cp.url, stamp)
+                        : nextImages[cp.page_idx].translated_url,
+                    };
+                  }
+                  if (cp.bubbles && nextTranslated[cp.page_idx]) {
+                    nextTranslated[cp.page_idx] = {
+                      ...nextTranslated[cp.page_idx],
+                      bubbles: cp.bubbles,
+                    };
+                  }
+                }
+                return { ...prev, images: nextImages, translated_pages: nextTranslated };
+              });
+              if (opts.run_typeset) {
+                setShowArabic(true);
+              }
+            }
+
+            if (event.status === 'done') {
+              onLog('Pipeline', `${opts.label} terminé en ${event.elapsed_sec}s.`, 'success');
+              onNotify(`${opts.label} terminé`, event.message, 'success');
+              onRefreshCaptures();
+            } else if (event.status === 'cancelled') {
+              onLog('Pipeline', `${opts.label} annulé.`, 'warn');
+              onNotify('Pipeline annulé', 'Le traitement en cours a été arrêté.', 'warning');
+            } else if (event.status === 'error') {
+              onLog('Pipeline', `Erreur: ${event.error || event.message}`, 'error');
+              onNotify('Pipeline error', event.error || event.message, 'error');
+            }
+          },
+          (errMsg) => {
+            onNotify('Stream error', errMsg, 'error');
+            setActiveJob((prev) => (prev ? { ...prev, status: 'error', message: errMsg } : null));
+          }
+        );
+      } catch (err) {
+        onNotify('Failed to start pipeline', err instanceof Error ? err.message : 'Unknown error', 'error');
+      }
+    },
+    [chapter, confirmDiscardIfDirty, detail?.images.length, onLog, onNotify, onRefreshCaptures, onUpdateDetail, overwriteManualEdits, pipelineLang, selectedGlossary, smartStitch]
+  );
+
+  // Handle "Auto All" one-click trigger coming from Library or Command Palette
+  useEffect(() => {
+    if (autoTriggerToken > 0 && autoTriggerToken !== lastAutoTokenRef.current && chapter && detail) {
+      lastAutoTokenRef.current = autoTriggerToken;
+      runPipeline({ run_ocr: true, run_translate: true, run_typeset: true, label: 'Auto All' });
+    }
+  }, [autoTriggerToken, chapter, detail, runPipeline]);
+
+  // Re-attach to any running background Auto All job when returning to this chapter or refreshing
+  useEffect(() => {
+    if (!chapter?.folder) return;
+    let cancelled = false;
+    fetchActiveJobs(chapter.folder).then((jobs) => {
+      if (cancelled || !jobs || jobs.length === 0) return;
+      const running = jobs[0];
+      unsubscribeRef.current?.();
+      setActiveJob(running);
+      const dummyReq = {
+        folder: chapter.folder,
+        lang: pipelineLang,
+        series: selectedGlossary || chapter.series || null,
+        auto_stitch: smartStitch,
+        run_ocr: true,
+        run_translate: true,
+        run_typeset: true,
+        stream_pages: true,
+      };
+      unsubscribeRef.current = subscribeToPipelineJob(
+        running.job_id,
+        dummyReq,
+        (event) => {
+          setActiveJob(event);
+          if (event.completed_pages && event.completed_pages.length > 0) {
+            const stamp = Date.now();
+            onUpdateDetail((prev) => {
+              if (!prev || prev.folder !== event.folder) return prev;
+              const nextImages = [...(prev.images || [])];
+              for (const cp of event.completed_pages) {
+                if (nextImages[cp.page_idx]) {
+                  nextImages[cp.page_idx] = {
+                    ...nextImages[cp.page_idx],
+                    translated_url: withCacheBuster(cp.url, stamp),
+                  };
+                }
+              }
+              return { ...prev, images: nextImages };
+            });
+            setShowArabic(true);
+          }
+          if (event.status === 'done') {
+            onNotify('Auto All terminé', event.message, 'success');
+            onRefreshCaptures();
+          }
+        },
+        () => {}
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [chapter?.folder]);
+
+  const handleCancelJob = async () => {
+    if (!activeJob) return;
+    const jobId = activeJob.job_id;
+    unsubscribeRef.current?.();
+    unsubscribeRef.current = null;
+    setActiveJob((prev) =>
+      prev ? { ...prev, status: 'cancelled', message: 'Annulé par l’utilisateur.' } : null
+    );
+    try {
+      await cancelPipelineJob(jobId);
+    } catch {
+      // Backend may already have stopped
+    }
+    onLog('Pipeline', 'Traitement annulé par l’utilisateur.', 'warn');
+  };
+
+  const handleSaveAndReTypesetPage = async (pages: CapturePageData[], pageIdx: number) => {
+    if (!chapter) return;
+    await saveBubbles(chapter.folder, pages);
+    const res = await reTypesetSinglePage(chapter.folder, pageIdx);
+    const rendered = res.rendered[0];
+    const stamp = Date.now();
+    onUpdateDetail((prev) => {
+      if (!prev) return prev;
+      const nextImages = prev.images.map((img, idx) =>
+        idx === pageIdx && rendered
+          ? { ...img, translated_url: withCacheBuster(rendered.url, stamp) }
+          : img
+      );
+      return {
+        ...prev,
+        images: nextImages,
+        ocr_pages: pages,
+        translated_pages: pages,
+      };
+    });
+    setShowArabic(true);
+    onLog(
+      'Typeset',
+      `Page ${pageIdx + 1} re-rendue en ${rendered?.time_sec ?? 0.22}s (cache-bust ?t=${stamp}).`,
+      'success'
+    );
+    onNotify(
+      'Page Re-Typeset',
+      `Page ${pageIdx + 1} updated in ${rendered?.time_sec ?? 0.22}s.`,
+      'success'
+    );
+    await onRefreshCaptures();
+  };
+
+  // Prev/Next chapter navigation within the same series
+  const { prevChapter, nextChapter } = useMemo(() => {
+    if (!chapter || seriesChapters.length <= 1) return { prevChapter: null, nextChapter: null };
+    const idx = seriesChapters.findIndex((c) => c.folder === chapter.folder);
+    if (idx === -1) return { prevChapter: null, nextChapter: null };
+    // seriesChapters is sorted newest -> oldest
+    return {
+      nextChapter: idx > 0 ? seriesChapters[idx - 1] : null,
+      prevChapter: idx < seriesChapters.length - 1 ? seriesChapters[idx + 1] : null,
+    };
+  }, [chapter, seriesChapters]);
+  nextChapterRef.current = nextChapter;
+  prevChapterRef.current = prevChapter;
+
+  if (!chapter) {
+    return (
+      <div className="rounded-xl border border-dashed border-slate-300 dark:border-[#23293a] bg-white/60 dark:bg-[#131722]/60 py-20 px-6 text-center">
+        <Layers className="h-10 w-10 mx-auto text-indigo-500/70 mb-3" aria-hidden="true" />
+        <h1 className="text-lg font-bold text-slate-900 dark:text-white">No Chapter Selected</h1>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
+          Open any chapter from your Manhwa Library to start reading, running Auto All Arabic translation, or editing OCR bubbles.
+        </p>
+        <button
+          type="button"
+          onClick={onBackToLibrary}
+          className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>Go to Library</span>
+        </button>
+      </div>
+    );
+  }
+
+  const effectiveArabic = showArabic && !peekingOriginal;
+
+  return (
+    <div className="space-y-4">
+      <PipelineBar
+        chapter={chapter}
+        detail={detail}
+        viewMode={viewMode}
+        onSelectViewMode={(mode) => {
+          if (viewMode === 'editor' && mode !== 'editor' && !confirmDiscardIfDirty('switch view modes')) {
+            return;
+          }
+          setViewMode(mode);
+        }}
+        onBackToLibrary={onBackToLibrary}
+        pipelineLang={pipelineLang}
+        onChangePipelineLang={setPipelineLang}
+        selectedGlossary={selectedGlossary}
+        onChangeSelectedGlossary={setSelectedGlossary}
+        glossarySeriesList={glossarySeriesList}
+        smartStitch={smartStitch}
+        onChangeSmartStitch={setSmartStitch}
+        overwriteManualEdits={overwriteManualEdits}
+        onChangeOverwriteManualEdits={setOverwriteManualEdits}
+        totalManualEdits={totalManualEdits}
+        totalNeedsReview={totalNeedsReview}
+        onOpenFlaggedEditor={() => {
+          if (firstFlaggedPageIdx >= 0) {
+            setActivePageIdx(firstFlaggedPageIdx);
+            setEditorFlaggedOnly(true);
+          }
+          setViewMode('editor');
+        }}
+        hasUnsavedEdits={hasUnsavedEdits}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+        activeJob={activeJob}
+        onRunPipeline={runPipeline}
+        onCancelJob={handleCancelJob}
+        onDismissJob={() => setActiveJob(null)}
+        effectiveArabic={effectiveArabic}
+        onSetShowArabic={setShowArabic}
+        peekingOriginal={peekingOriginal}
+        onSetPeekingOriginal={setPeekingOriginal}
+        onOpenGlossaryDraft={onOpenGlossaryDraft}
+        onRefreshCaptures={onRefreshCaptures}
+        onNotify={onNotify}
+        onLog={onLog}
+      />
+
+      {/* Main Content Area by View Mode */}
+      {loadingDetail || !detail ? (
+        <div className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-16 text-center text-xs text-slate-500 dark:text-slate-400">
+          Loading chapter pages & OCR bubbles...
+        </div>
+      ) : viewMode === 'lecture' ? (
+        <LectureView
+          chapter={chapter}
+          detail={detail}
+          scrollContainerRef={scrollContainerRef}
+          readingWidthPct={readingWidthPct}
+          onChangeReadingWidthPct={setReadingWidthPct}
+          readerBrightness={readerBrightness}
+          onChangeReaderBrightness={setReaderBrightness}
+          readerBg={readerBg}
+          onChangeReaderBg={setReaderBg}
+          autoScroll={autoScroll}
+          onToggleAutoScroll={() => setAutoScroll((v) => !v)}
+          autoScrollSpeed={autoScrollSpeed}
+          onChangeAutoScrollSpeed={setAutoScrollSpeed}
+          showArabic={showArabic}
+          effectiveArabic={effectiveArabic}
+          onToggleArabic={() => setShowArabic((v) => !v)}
+          activeJob={activeJob}
+          onRunPipeline={runPipeline}
+          prevChapter={prevChapter}
+          nextChapter={nextChapter}
+          onSelectChapter={onSelectChapter}
+          onExitLecture={() => {
+            setAutoScroll(false);
+            if (initialViewMode === 'lecture') {
+              onBackToLibrary();
+            } else {
+              setViewMode('webtoon');
+            }
+          }}
+          onMarkChapterRead={onMarkChapterRead}
+        />
+      ) : viewMode === 'webtoon' ? (
+        <WebtoonView
+          chapter={chapter}
+          detail={detail}
+          scrollContainerRef={scrollContainerRef}
+          readingWidthPct={readingWidthPct}
+          onChangeReadingWidthPct={setReadingWidthPct}
+          gapless={gapless}
+          onToggleGapless={() => setGapless((g) => !g)}
+          autoScroll={autoScroll}
+          onToggleAutoScroll={() => setAutoScroll((a) => !a)}
+          autoScrollSpeed={autoScrollSpeed}
+          onChangeAutoScrollSpeed={setAutoScrollSpeed}
+          effectiveArabic={effectiveArabic}
+          prevChapter={prevChapter}
+          nextChapter={nextChapter}
+          onSelectChapter={onSelectChapter}
+          onEditPage={(pageIdx) => {
+            setActivePageIdx(pageIdx);
+            setViewMode('editor');
+          }}
+        />
+      ) : viewMode === 'editor' ? (
+        /* Mode 2: Interactive Bubble Editor (Split Screen) */
+        <BubbleEditorView
+          detail={detail}
+          activePageIdx={activePageIdx}
+          onChangePageIdx={setActivePageIdx}
+          showArabic={effectiveArabic}
+          flaggedOnly={editorFlaggedOnly}
+          onFlaggedOnlyChange={setEditorFlaggedOnly}
+          onDirtyChange={setHasUnsavedEdits}
+          onSaveAndReTypeset={handleSaveAndReTypesetPage}
+        />
+      ) : viewMode === 'grid' ? (
+        <GridView
+          detail={detail}
+          effectiveArabic={effectiveArabic}
+          lightboxIdx={lightboxIdx}
+          onChangeLightboxIdx={setLightboxIdx}
+          onEditPage={(pageIdx) => {
+            setActivePageIdx(pageIdx);
+            setViewMode('editor');
+          }}
+        />
+      ) : (
+        <SingleView
+          detail={detail}
+          activePageIdx={activePageIdx}
+          onChangePageIdx={setActivePageIdx}
+          effectiveArabic={effectiveArabic}
+        />
+      )}
+
+      {/* Compact Keyboard Shortcuts Modal (?) */}
+      {shortcutsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Keyboard shortcuts"
+          onClick={() => setShortcutsOpen(false)}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-[#23293a] flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <HelpCircle className="h-4 w-4 text-indigo-500" aria-hidden="true" />
+                <span>Studio Keyboard Shortcuts</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                aria-label="Close shortcuts modal"
+                className="p-1 rounded-md text-slate-500 hover:bg-slate-100 dark:hover:bg-[#1a2030]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-4 divide-y divide-slate-200/70 dark:divide-[#1f2536] text-xs">
+              {[
+                { keys: 'Space (hold)', desc: 'Peek original untranslated page' },
+                { keys: 'J / ↓ / PgDn', desc: 'Scroll down (Webtoon / Lecture)' },
+                { keys: 'K / ↑ / PgUp', desc: 'Scroll up (Webtoon / Lecture)' },
+                { keys: 'A', desc: 'Toggle Arabic / Original' },
+                { keys: 'S', desc: 'Toggle Auto-Scroll' },
+                { keys: 'F', desc: 'Toggle Fullscreen' },
+                { keys: 'N / P', desc: 'Next / Previous chapter' },
+                { keys: '+ / -', desc: 'Increase / Decrease reading width' },
+                { keys: '← / →', desc: 'Previous / Next page (Single Page)' },
+                { keys: 'Esc', desc: 'Exit Lecture / Close modal or lightbox' },
+                { keys: '?', desc: 'Show / Hide this shortcuts dialog' },
+              ].map((s) => (
+                <div key={s.keys} className="py-2 flex items-center justify-between gap-3">
+                  <span className="text-slate-600 dark:text-slate-300">{s.desc}</span>
+                  <kbd className="px-2 py-0.5 rounded bg-slate-100 dark:bg-[#0b0d14] border border-slate-200 dark:border-[#23293a] font-mono-tabular text-[11px] font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                    {s.keys}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
