@@ -10,6 +10,7 @@ class CapturePayload(BaseModel):
     chapter_folder: str
     title: str = ""
     url: str = ""
+    source_url: str = ""
     lang: str = "korean"
     slice_index: int = 1
     filename: str

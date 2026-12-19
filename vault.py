@@ -15,6 +15,7 @@ import hmac
 import io
 import json
 import os
+import shutil
 import threading
 import zipfile
 from pathlib import Path
@@ -31,11 +32,41 @@ except Exception:
     cv2 = None
 
 VAULT_KEY_PATH = Path("data") / ".vault_key"
+CAPTURES_DIR = Path("data") / "captures"
 VAULT_FILENAME = "chapter_vault.sflow"
 MAGIC_VAULT = b"SFLW_V1\x00"
 
 _KEY_LOCK = threading.Lock()
 _CACHED_KEY: Optional[bytes] = None
+
+
+def _has_locked_vault_data(captures_dir: Path = CAPTURES_DIR) -> bool:
+    """Return True if any `.sflow` archive or `_sflow_locked` JSON exists in `data/captures/`."""
+    if not captures_dir.exists():
+        return False
+    for path in captures_dir.rglob("*"):
+        if not path.is_file():
+            continue
+        if path.suffix == ".sflow":
+            return True
+        if path.suffix == ".json":
+            try:
+                head = path.read_bytes()[:256]
+                if b'"_sflow_locked"' in head or b"_sflow_locked" in head:
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def backup_vault_key(backup_path: Optional[Path] = None) -> Path:
+    """Create a backup copy of `.vault_key` and return the destination path."""
+    if not VAULT_KEY_PATH.exists():
+        raise FileNotFoundError(f"Vault key not found at {VAULT_KEY_PATH}")
+    dest = Path(backup_path) if backup_path is not None else VAULT_KEY_PATH.with_name(".vault_key.bak")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(VAULT_KEY_PATH, dest)
+    return dest
 
 
 def _get_vault_key() -> bytes:
@@ -51,6 +82,18 @@ def _get_vault_key() -> bytes:
             if len(raw) >= 32:
                 _CACHED_KEY = hashlib.sha256(raw).digest()
                 return _CACHED_KEY
+            if _has_locked_vault_data():
+                raise RuntimeError(
+                    f"Vault key at '{VAULT_KEY_PATH}' is invalid/corrupted while encrypted vault data "
+                    f"(.sflow or _sflow_locked) exists in '{CAPTURES_DIR}'. Refusing to regenerate key "
+                    "to prevent permanent data loss. Restore your backed-up '.vault_key'."
+                )
+        elif _has_locked_vault_data():
+            raise RuntimeError(
+                f"Vault key at '{VAULT_KEY_PATH}' is missing while encrypted vault data "
+                f"(.sflow or _sflow_locked) exists in '{CAPTURES_DIR}'. Refusing to generate a new key "
+                "to prevent permanent data loss. Restore your backed-up '.vault_key'."
+            )
         secret = os.urandom(32)
         VAULT_KEY_PATH.write_bytes(base64.urlsafe_b64encode(secret))
         _CACHED_KEY = hashlib.sha256(VAULT_KEY_PATH.read_bytes().strip()).digest()
@@ -286,7 +329,7 @@ def read_vault_file(chapter_dir: Path, rel_path: str) -> Optional[bytes]:
     """Read a single file from disk or decrypt ONLY that single entry from `chapter_vault.sflow` (<2ms)."""
     rel_clean = rel_path.lstrip("/").replace("\\", "/")
     disk_path = (chapter_dir / rel_clean).resolve()
-    if disk_path.exists() and disk_path.is_file() and str(disk_path).startswith(str(chapter_dir.resolve())):
+    if disk_path.exists() and disk_path.is_file() and disk_path.is_relative_to(chapter_dir.resolve()):
         return disk_path.read_bytes()
 
     vault_path = chapter_dir / VAULT_FILENAME
@@ -311,7 +354,7 @@ def unpack_chapter_vault(chapter_dir: Path) -> int:
         with zipfile.ZipFile(vault_path, "r") as zf:
             for name in zf.namelist():
                 dest = (chapter_dir / name).resolve()
-                if not str(dest).startswith(str(chapter_dir.resolve())):
+                if not dest.is_relative_to(chapter_dir.resolve()):
                     continue
                 if not dest.exists():
                     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -322,7 +365,7 @@ def unpack_chapter_vault(chapter_dir: Path) -> int:
         with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
             for name in zf.namelist():
                 dest = (chapter_dir / name).resolve()
-                if not str(dest).startswith(str(chapter_dir.resolve())):
+                if not dest.is_relative_to(chapter_dir.resolve()):
                     continue
                 if not dest.exists():
                     dest.parent.mkdir(parents=True, exist_ok=True)

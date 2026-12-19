@@ -46,8 +46,9 @@ router = APIRouter()
 @router.post("/api/capture")
 async def receive_capture(payload: CapturePayload):
     """Receives images/slices from WebtoonSnap extension safely with per-folder lock."""
-    if payload.source_url:
-        record_discover_source(payload.source_url)
+    effective_source_url = payload.source_url or payload.url
+    if effective_source_url:
+        record_discover_source(effective_source_url)
     data_url = payload.image_data_url
     if "," not in data_url or not data_url.startswith("data:"):
         raise HTTPException(status_code=400, detail="Invalid image_data_url")
