@@ -25,7 +25,6 @@ export interface HealthStatus {
   llamaModel?: string;
   llamaSlots?: number;
   capturesCount: number;
-  demoMode: boolean;
   lastChecked: number;
 }
 

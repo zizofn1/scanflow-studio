@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
   Check,
@@ -15,6 +16,7 @@ import {
   Loader2,
   Lock,
   Play,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
@@ -55,6 +57,8 @@ const isAdultSeries = (g: SeriesGroup) => {
 interface LibrarySpaceProps {
   captures: CaptureSummary[];
   loading: boolean;
+  error?: string | null;
+  onRetry?: () => void | Promise<void>;
   selectedSeriesId: string | null;
   onSelectSeries: (seriesId: string | null) => void;
   onOpenChapter: (capture: CaptureSummary, autoRun?: boolean, openMode?: StudioViewMode) => void;
@@ -78,6 +82,8 @@ function getChapterShortStatus(c: CaptureSummary): { label: string; tone: 'emera
 export function LibrarySpace({
   captures,
   loading,
+  error,
+  onRetry,
   selectedSeriesId,
   onSelectSeries,
   onOpenChapter,
@@ -1207,7 +1213,7 @@ export function LibrarySpace({
       </div>
 
       {/* Continue Reading Shelf */}
-      {!loading && continueReadingItems.length > 0 && (
+      {!loading && !error && continueReadingItems.length > 0 && (
         <section className="space-y-2.5">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
@@ -1279,14 +1285,37 @@ export function LibrarySpace({
             </div>
           ))}
         </div>
+      ) : error ? (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 py-16 px-6 text-center">
+          <AlertTriangle className="h-9 w-9 mx-auto text-rose-500 mb-3" aria-hidden="true" />
+          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+            Backend local inaccessible
+          </h2>
+          <p className="text-xs text-rose-700 dark:text-rose-300 mt-1 max-w-md mx-auto">
+            {error}
+          </p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
+            Démarrez le serveur FastAPI sur <code className="font-mono-tabular">http://127.0.0.1:8000</code> puis réessayez.
+          </p>
+          <button
+            type="button"
+            onClick={() => onRetry?.()}
+            className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        </div>
       ) : filteredGroups.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 dark:border-[#23293a] bg-white/50 dark:bg-[#131722]/50 py-16 px-6 text-center">
           <BookOpen className="h-9 w-9 mx-auto text-slate-400 dark:text-slate-500 mb-3" aria-hidden="true" />
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-            No matching Manhwa found
+            {captures.length === 0 ? 'Your library is empty' : 'No matching Manhwa found'}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
-            Try clearing your filters or discover and extract new chapters from Webtoons, Naver KR, or MangaDex.
+            {captures.length === 0
+              ? 'Discover and extract chapters from Webtoons, Naver KR, or MangaDex to start your library.'
+              : 'Try clearing your filters or discover and extract new chapters from Webtoons, Naver KR, or MangaDex.'}
           </p>
           <button
             type="button"

@@ -5,10 +5,8 @@ import {
   deleteDatasetSample,
   fetchDatasetStats,
   getDatasetExportUrl,
-  isUsingDemoMode,
   updateDatasetSample,
 } from '../services/api';
-import { renderDemoBubbleCrop } from '../utils/demoTypesetter';
 
 interface DatasetSpaceProps {
   onNotify: (title: string, description: string, variant?: 'info' | 'success' | 'warning' | 'error') => void;
@@ -21,7 +19,6 @@ export function DatasetSpace({ onNotify, onLog }: DatasetSpaceProps) {
   const [langFilter, setLangFilter] = useState<'ALL' | LangCode>('ALL');
   const [draftTexts, setDraftTexts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [cropUrls, setCropUrls] = useState<Record<string, string>>({});
 
   const loadStats = async () => {
     setLoading(true);
@@ -33,6 +30,10 @@ export function DatasetSpace({ onNotify, onLog }: DatasetSpaceProps) {
         map[s.id] = s.ground_truth;
       });
       setDraftTexts(map);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load OCR dataset stats.';
+      onLog('Dataset', msg, 'error');
+      onNotify('Dataset Error', msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -41,28 +42,6 @@ export function DatasetSpace({ onNotify, onLog }: DatasetSpaceProps) {
   useEffect(() => {
     loadStats();
   }, []);
-
-  // In Demo Mode, synthesize crisp bubble crop thumbnails from the artwork + bubble_box
-  useEffect(() => {
-    if (!stats || !isUsingDemoMode()) return;
-    let active = true;
-    (async () => {
-      const entries: Record<string, string> = {};
-      for (const sample of stats.samples) {
-        if (sample.bubble_box) {
-          entries[sample.id] = await renderDemoBubbleCrop(sample.crop_url, {
-            bubble_box: sample.bubble_box,
-            text: sample.ocr_text,
-            translation: '',
-          });
-        }
-      }
-      if (active) setCropUrls(entries);
-    })();
-    return () => {
-      active = false;
-    };
-  }, [stats]);
 
   const visibleSamples = useMemo(() => {
     if (!stats) return [];
@@ -111,34 +90,7 @@ export function DatasetSpace({ onNotify, onLog }: DatasetSpaceProps) {
 
   const handleExportDataset = () => {
     if (!stats) return;
-    if (!isUsingDemoMode()) {
-      window.location.href = getDatasetExportUrl();
-      return;
-    }
-    const payload = JSON.stringify(
-      {
-        exported_at: new Date().toISOString(),
-        total_crops: stats.total_crops,
-        samples: stats.samples.map((s) => ({
-          id: s.id,
-          lang: s.lang,
-          series: s.series,
-          chapter: s.chapter,
-          ground_truth: draftTexts[s.id] ?? s.ground_truth,
-          verified: s.verified,
-        })),
-      },
-      null,
-      2
-    );
-    const blob = new Blob([payload], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'scanflow_ocr_dataset.json';
-    a.click();
-    URL.revokeObjectURL(url);
-    onNotify('Dataset Exported', `Exported ${stats.total_crops} OCR training crops.`, 'success');
+    window.location.href = getDatasetExportUrl();
   };
 
   return (
@@ -252,7 +204,7 @@ export function DatasetSpace({ onNotify, onLog }: DatasetSpaceProps) {
               {/* Crop visual */}
               <div className="h-36 bg-slate-100 dark:bg-[#0b0d14] border-b border-slate-200 dark:border-[#23293a] flex items-center justify-center p-3 overflow-hidden">
                 <img
-                  src={cropUrls[sample.id] || sample.crop_url}
+                  src={sample.crop_url}
                   alt={`OCR crop ${sample.id}`}
                   referrerPolicy="no-referrer"
                   className="max-h-full max-w-full object-contain rounded shadow-sm"

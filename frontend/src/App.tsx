@@ -226,18 +226,18 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Health & Demo Mode
+  // Health
   const [health, setHealth] = useState<HealthStatus>({
     online: false,
     bridgeOnline: false,
     llamaOnline: false,
     capturesCount: 0,
-    demoMode: true,
     lastChecked: 0,
   });
 
   // Core workspace state
   const [captures, setCaptures] = useState<CaptureSummary[]>([]);
+  const [capturesError, setCapturesError] = useState<string | null>(null);
   const [loadingCaptures, setLoadingCaptures] = useState(true);
   const [selectedSeriesId, setSelectedSeriesId] = useState<string | null>(initialRoute.seriesId);
   const [activeChapter, setActiveChapter] = useState<CaptureSummary | null>(null);
@@ -329,15 +329,38 @@ export default function App() {
   }, []);
 
   const refreshCaptures = useCallback(async () => {
-    const list = await fetchCaptures();
-    setCaptures(list);
-    setActiveChapter((prev) => (prev ? list.find((c) => c.folder === prev.folder) || prev : null));
-  }, []);
+    try {
+      const list = await fetchCaptures();
+      setCaptures(list);
+      setCapturesError(null);
+      setActiveChapter((prev) => (prev ? list.find((c) => c.folder === prev.folder) || prev : null));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Impossible de contacter le backend local (127.0.0.1:8000).';
+      setCapturesError(msg);
+      addLog('Library', msg, 'error');
+    }
+  }, [addLog]);
 
   const refreshGlossaries = useCallback(async () => {
-    const list = await fetchGlossarySeries();
-    setGlossarySeriesList(list);
-  }, []);
+    try {
+      const list = await fetchGlossarySeries();
+      setGlossarySeriesList(list);
+    } catch (err) {
+      addLog('Glossaries', err instanceof Error ? err.message : 'Erreur chargement glossaires.', 'warn');
+    }
+  }, [addLog]);
+
+  const retryLibraryConnection = useCallback(async () => {
+    setLoadingCaptures(true);
+    try {
+      const h = await checkHealth();
+      setHealth(h);
+      await Promise.all([refreshCaptures(), refreshGlossaries()]);
+      return h;
+    } finally {
+      setLoadingCaptures(false);
+    }
+  }, [refreshCaptures, refreshGlossaries]);
 
   // Poll health & initial data bootstrap
   useEffect(() => {
@@ -345,16 +368,19 @@ export default function App() {
 
     const bootstrap = async () => {
       setLoadingCaptures(true);
-      const h = await checkHealth();
-      if (!active) return;
-      setHealth(h);
-      if (h.demoMode) {
-        addLog('Bridge', '127.0.0.1:8000 inaccessible — Demo / Preview Mode activé.', 'warn');
-      } else {
-        addLog('Bridge', `Connecté au pont Python (${h.capturesCount} captures, LLM ${h.llamaOnline ? 'ON' : 'OFF'}).`, 'success');
+      try {
+        const h = await checkHealth();
+        if (!active) return;
+        setHealth(h);
+        if (!h.bridgeOnline) {
+          addLog('Bridge', '127.0.0.1:8000 inaccessible — Backend hors ligne.', 'warn');
+        } else {
+          addLog('Bridge', `Connecté au pont Python (${h.capturesCount} captures, LLM ${h.llamaOnline ? 'ON' : 'OFF'}).`, 'success');
+        }
+        await Promise.all([refreshCaptures(), refreshGlossaries()]);
+      } finally {
+        if (active) setLoadingCaptures(false);
       }
-      await Promise.all([refreshCaptures(), refreshGlossaries()]);
-      if (active) setLoadingCaptures(false);
     };
 
     bootstrap();
@@ -364,9 +390,8 @@ export default function App() {
     };
   }, [addLog, refreshCaptures, refreshGlossaries]);
 
-  // Keep polling live local bridge every 15s once connected (avoids console noise in cloud preview Demo Mode)
+  // Keep polling live local bridge every 15s
   useEffect(() => {
-    if (health.demoMode) return;
     let active = true;
     const interval = setInterval(async () => {
       const h = await checkHealth();
@@ -376,7 +401,7 @@ export default function App() {
       active = false;
       clearInterval(interval);
     };
-  }, [health.demoMode]);
+  }, []);
 
   const seriesGroups = useMemo(() => groupCapturesBySeries(captures), [captures]);
 
@@ -625,13 +650,13 @@ export default function App() {
               <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                 <span
                   className={`h-2 w-2 rounded-full ${
-                    health.bridgeOnline ? 'bg-emerald-500' : 'bg-amber-500'
+                    health.bridgeOnline ? 'bg-emerald-500' : 'bg-rose-500'
                   }`}
                   aria-hidden="true"
                 />
                 <span className="text-slate-700 dark:text-slate-300">
                   <span className="hidden sm:inline">Bridge: </span>
-                  {health.bridgeOnline ? 'Live' : 'Demo'}
+                  {health.bridgeOnline ? 'Live' : 'Offline'}
                 </span>
               </span>
               <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
@@ -650,9 +675,7 @@ export default function App() {
                     ? health.llamaSlots
                       ? `Turbo · ${health.llamaSlots}x`
                       : 'Online'
-                    : health.demoMode
-                      ? 'Sim'
-                      : 'Off'}
+                    : 'Off'}
                 </span>
               </span>
             </div>
@@ -709,29 +732,29 @@ export default function App() {
           </div>
         )}
 
-        {/* Clean Demo / Preview Mode Banner when local Python bridge is unreachable */}
-        {health.demoMode && (
-          <div className="px-4 sm:px-6 py-2 bg-indigo-600/10 dark:bg-indigo-500/10 border-b border-indigo-500/20 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <p className="text-indigo-900 dark:text-indigo-200">
-              <strong className="font-semibold">Demo / Preview Mode:</strong> Local Python bridge{' '}
-              <code className="font-mono-tabular text-[11px]">http://127.0.0.1:8000</code> is unreachable — running interactive Manhwa catalog, live Arabic canvas typesetting, and simulated SSE streaming.
+        {/* Backend Offline Banner when local Python bridge is unreachable */}
+        {!health.bridgeOnline && health.lastChecked > 0 && (
+          <div className="px-4 sm:px-6 py-2 bg-rose-500/10 border-b border-rose-500/25 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <p className="text-rose-900 dark:text-rose-200">
+              <strong className="font-semibold">Backend hors ligne :</strong> le pont Python local{' '}
+              <code className="font-mono-tabular text-[11px]">http://127.0.0.1:8000</code> est inaccessible.
+              Démarrez le serveur FastAPI puis cliquez sur Réessayer.
             </p>
             <button
               type="button"
               onClick={async () => {
-                const h = await checkHealth();
-                setHealth(h);
+                const h = await retryLibraryConnection();
                 notify(
-                  h.bridgeOnline ? 'Local Bridge Connected' : 'Bridge Still Offline',
+                  h.bridgeOnline ? 'Backend connecté' : 'Backend toujours hors ligne',
                   h.bridgeOnline
-                    ? 'Switched to live FastAPI backend on port 8000.'
-                    : 'Start your FastAPI server on 127.0.0.1:8000 to exit Demo Mode.',
-                  h.bridgeOnline ? 'success' : 'info'
+                    ? 'Connexion rétablie avec le serveur FastAPI local.'
+                    : 'Démarrez votre serveur FastAPI sur 127.0.0.1:8000.',
+                  h.bridgeOnline ? 'success' : 'error'
                 );
               }}
-              className="text-indigo-700 dark:text-indigo-300 font-semibold hover:underline whitespace-nowrap"
+              className="text-rose-700 dark:text-rose-300 font-semibold hover:underline whitespace-nowrap"
             >
-              Retry Bridge
+              Retry
             </button>
           </div>
         )}
@@ -752,6 +775,10 @@ export default function App() {
             <LibrarySpace
               captures={captures}
               loading={loadingCaptures}
+              error={capturesError}
+              onRetry={() => {
+                void retryLibraryConnection();
+              }}
               selectedSeriesId={selectedSeriesId}
               onSelectSeries={(sid) => {
                 setSelectedSeriesId(sid);
