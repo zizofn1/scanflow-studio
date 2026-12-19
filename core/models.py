@@ -126,6 +126,7 @@ class OCRRequest(BaseModel):
     slice_height: int = 2500
     overlap: int = 200
     min_score: float = 0.65
+    overwrite_manual_edits: bool = False
 
     @field_validator("lang", mode="before")
     @classmethod
@@ -138,6 +139,7 @@ class OCRBatchRequest(BaseModel):
     lang: LangEnum = LangEnum.AUTO
     auto_stitch: bool = True
     workers: int = 3
+    overwrite_manual_edits: bool = False
 
     @field_validator("lang", mode="before")
     @classmethod
@@ -153,6 +155,7 @@ class TranslateRequest(BaseModel):
     workers: int = 6
     ctx_window: int = 1
     glossary_path: Optional[str] = None
+    overwrite_manual_edits: bool = False
 
     @field_validator("lang", mode="before")
     @classmethod
@@ -216,6 +219,7 @@ class PipelineJobRequest(BaseModel):
     resume: bool = False
     ctx_window: int = 1
     workers: int = 6
+    overwrite_manual_edits: bool = False
 
     @field_validator("lang", mode="before")
     @classmethod
@@ -231,6 +235,7 @@ class SeriesPipelineRequest(BaseModel):
     resume: bool = True
     ctx_window: int = 1
     workers: int = 6
+    overwrite_manual_edits: bool = False
 
     @field_validator("lang", mode="before")
     @classmethod

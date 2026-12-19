@@ -82,6 +82,7 @@ export interface OcrBubble {
   skip?: boolean;
   is_sfx?: boolean;
   confidence?: number;
+  edited_by?: 'user' | 'auto' | string;
 }
 
 export interface CapturePageData {
@@ -193,6 +194,7 @@ export interface PipelineRequest {
   resume?: boolean;
   ctx_window?: number;
   workers?: number;
+  overwrite_manual_edits?: boolean;
 }
 
 export type GlossaryGender = 'male' | 'female' | 'neutral';
@@ -207,6 +209,26 @@ export type GlossaryEntryValue = string | GlossaryEntryObject;
 export interface GlossaryData {
   series: string;
   entries: Record<string, GlossaryEntryValue>;
+  private?: boolean;
+}
+
+export interface AutoGlossaryDraftResponse {
+  ok: boolean;
+  draft: boolean;
+  series: string;
+  folder?: string;
+  added: number;
+  count: number;
+  draft_entries: Record<string, GlossaryEntryValue>;
+  existing_entries?: Record<string, GlossaryEntryValue>;
+  private?: boolean;
+}
+
+export interface PendingGlossaryDraft {
+  series: string;
+  folder: string;
+  entries: Record<string, GlossaryEntryValue>;
+  private?: boolean;
 }
 
 export interface DatasetSample {

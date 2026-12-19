@@ -20,6 +20,9 @@ interface BubbleEditorViewProps {
   activePageIdx: number;
   onChangePageIdx: (idx: number) => void;
   showArabic: boolean;
+  flaggedOnly?: boolean;
+  onFlaggedOnlyChange?: (val: boolean) => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onSaveAndReTypeset: (pages: CapturePageData[], pageIdx: number) => Promise<void>;
 }
 
@@ -28,6 +31,9 @@ export function BubbleEditorView({
   activePageIdx,
   onChangePageIdx,
   showArabic,
+  flaggedOnly: flaggedOnlyProp,
+  onFlaggedOnlyChange,
+  onDirtyChange,
   onSaveAndReTypeset,
 }: BubbleEditorViewProps) {
   const [pagesDraft, setPagesDraft] = useState<CapturePageData[]>(() =>
@@ -35,7 +41,19 @@ export function BubbleEditorView({
   );
   const [selectedBubbleIdx, setSelectedBubbleIdx] = useState<number>(0);
   const [showOverlay, setShowOverlay] = useState(true);
-  const [flaggedOnly, setFlaggedOnly] = useState(false);
+  const [internalFlaggedOnly, setInternalFlaggedOnly] = useState(false);
+  const flaggedOnly = flaggedOnlyProp !== undefined ? flaggedOnlyProp : internalFlaggedOnly;
+  const setFlaggedOnly = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      const value = typeof next === 'function' ? next(flaggedOnly) : next;
+      if (onFlaggedOnlyChange) {
+        onFlaggedOnlyChange(value);
+      } else {
+        setInternalFlaggedOnly(value);
+      }
+    },
+    [flaggedOnly, onFlaggedOnlyChange]
+  );
   const [savingPage, setSavingPage] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number }>({ w: 896, h: 1152 });
@@ -52,6 +70,16 @@ export function BubbleEditorView({
     );
     setDirty(false);
   }, [detail.folder, detail.translated_pages, detail.ocr_pages]);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
 
   const currentPage = pagesDraft[activePageIdx] || {
     page_idx: activePageIdx,
@@ -73,6 +101,37 @@ export function BubbleEditorView({
     () => currentPage.bubbles.filter((b) => b.needs_review).length,
     [currentPage.bubbles]
   );
+
+  const totalFlaggedCount = useMemo(
+    () =>
+      pagesDraft.reduce(
+        (sum, page) => sum + (page.bubbles || []).filter((b) => b.needs_review).length,
+        0
+      ),
+    [pagesDraft]
+  );
+
+  const jumpToNextFlagged = () => {
+    const flaggedLocations: Array<{ pageIdx: number; bubbleIdx: number }> = [];
+    pagesDraft.forEach((page, pIdx) => {
+      (page.bubbles || []).forEach((b, bIdx) => {
+        if (b.needs_review) flaggedLocations.push({ pageIdx: pIdx, bubbleIdx: bIdx });
+      });
+    });
+    if (flaggedLocations.length === 0) return;
+    const next =
+      flaggedLocations.find(
+        (loc) =>
+          loc.pageIdx > activePageIdx ||
+          (loc.pageIdx === activePageIdx && loc.bubbleIdx > selectedBubbleIdx)
+      ) || flaggedLocations[0];
+    onChangePageIdx(next.pageIdx);
+    setSelectedBubbleIdx(next.bubbleIdx);
+    setTimeout(() => {
+      cardRefs.current[next.bubbleIdx]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      textareaRefs.current[next.bubbleIdx]?.focus();
+    }, 60);
+  };
 
   // Draw crisp OCR bounding boxes directly onto overlay canvas
   const drawOverlay = useCallback(() => {
@@ -193,7 +252,7 @@ export function BubbleEditorView({
       prev.map((page, pIdx) => {
         if (pIdx !== activePageIdx) return page;
         const nextBubbles = page.bubbles.map((b, bIdx) =>
-          bIdx === bubbleIdx ? { ...b, ...patch } : b
+          bIdx === bubbleIdx ? { ...b, ...patch, edited_by: 'user' as const } : b
         );
         return { ...page, bubbles: nextBubbles };
       })
@@ -312,7 +371,22 @@ export function BubbleEditorView({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {dirty && (
+              <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[11px] font-semibold animate-pulse whitespace-nowrap">
+                Unsaved changes
+              </span>
+            )}
+            {totalFlaggedCount > 0 && (
+              <button
+                type="button"
+                onClick={jumpToNextFlagged}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs font-semibold hover:bg-amber-500/20 whitespace-nowrap"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Next Flagged ({totalFlaggedCount})</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setFlaggedOnly((f) => !f)}
@@ -323,7 +397,7 @@ export function BubbleEditorView({
               }`}
             >
               <Filter className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Flagged Only ({flaggedCount})</span>
+              <span>Flagged Only ({flaggedCount}/{totalFlaggedCount})</span>
             </button>
           </div>
         </div>
@@ -363,6 +437,11 @@ export function BubbleEditorView({
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400">
                           <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                           Needs Review
+                        </span>
+                      )}
+                      {bubble.edited_by === 'user' && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
+                          User Edited
                         </span>
                       )}
                       {isSkipped && (
@@ -471,8 +550,14 @@ export function BubbleEditorView({
 
         {/* Sticky Footer Save & Re-Typeset CTA */}
         <div className="px-4 py-3 border-t border-slate-200 dark:border-[#23293a] bg-slate-50/80 dark:bg-[#10141f] flex items-center justify-between gap-3 shrink-0">
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            {dirty ? 'Unsaved bubble edits' : 'Synced with page preview'}
+          <span
+            className={`text-[11px] font-semibold ${
+              dirty
+                ? 'text-amber-600 dark:text-amber-300'
+                : 'text-emerald-600 dark:text-emerald-400'
+            }`}
+          >
+            {dirty ? 'Unsaved changes — save before leaving' : 'Saved · Synced with page preview'}
           </span>
           <button
             type="button"

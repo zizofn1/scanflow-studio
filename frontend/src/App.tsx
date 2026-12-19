@@ -24,6 +24,7 @@ import type {
   CaptureDetail,
   CaptureSummary,
   HealthStatus,
+  PendingGlossaryDraft,
   SpaceId,
   StudioViewMode,
   ToastItem,
@@ -207,16 +208,36 @@ export default function App() {
   const [pendingRouteFolder, setPendingRouteFolder] = useState<string | null>(initialRoute.folder);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [studioHasUnsavedEdits, setStudioHasUnsavedEdits] = useState(false);
+  const [pendingGlossaryDraft, setPendingGlossaryDraft] = useState<PendingGlossaryDraft | null>(null);
 
-  const setActiveSpace = useCallback((space: SpaceId, folder?: string | null, seriesId?: string | null) => {
-    setActiveSpaceState(space);
-    if (typeof window !== 'undefined') {
-      const nextPath = spaceToPath(space, folder, seriesId);
-      if (window.location.pathname !== nextPath) {
-        window.history.pushState({ space, folder: folder || null, seriesId: seriesId || null }, '', nextPath);
+  useEffect(() => {
+    if (!studioHasUnsavedEdits) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [studioHasUnsavedEdits]);
+
+  const setActiveSpace = useCallback(
+    (space: SpaceId, folder?: string | null, seriesId?: string | null) => {
+      if (studioHasUnsavedEdits && (space !== 'studio' || (folder !== undefined && folder !== null))) {
+        const ok = window.confirm('You have unsaved bubble edits in Studio. Leave without saving?');
+        if (!ok) return;
+        setStudioHasUnsavedEdits(false);
       }
-    }
-  }, []);
+      setActiveSpaceState(space);
+      if (typeof window !== 'undefined') {
+        const nextPath = spaceToPath(space, folder, seriesId);
+        if (window.location.pathname !== nextPath) {
+          window.history.pushState({ space, folder: folder || null, seriesId: seriesId || null }, '', nextPath);
+        }
+      }
+    },
+    [studioHasUnsavedEdits]
+  );
 
   useEffect(() => {
     const onPopState = () => {
@@ -871,6 +892,11 @@ export default function App() {
               autoTriggerToken={autoTriggerToken}
               initialViewMode={studioInitialView}
               onMarkChapterRead={() => activeChapter && markChapterRead(activeChapter.folder)}
+              onUnsavedChangesChange={setStudioHasUnsavedEdits}
+              onOpenGlossaryDraft={(draft) => {
+                setPendingGlossaryDraft(draft);
+                setActiveSpace('glossaries');
+              }}
               onUpdateDetail={setActiveDetail}
               onRefreshCaptures={refreshCaptures}
               onSelectChapter={(ch) => handleOpenChapter(ch, false)}
@@ -885,6 +911,9 @@ export default function App() {
           {activeSpace === 'glossaries' && (
             <GlossariesSpace
               seriesList={glossarySeriesList}
+              captures={captures}
+              pendingDraft={pendingGlossaryDraft}
+              onClearPendingDraft={() => setPendingGlossaryDraft(null)}
               onRefreshSeriesList={refreshGlossaries}
               onNotify={notify}
               onLog={addLog}

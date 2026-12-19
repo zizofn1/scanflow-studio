@@ -131,7 +131,12 @@ async def start_ocr_batch_job(req: OCRBatchRequest):
                     await asyncio.to_thread(
                         run_ocr_sync,
                         target_dir,
-                        OCRRequest(folder=folder, lang=req.lang, auto_stitch=req.auto_stitch),
+                        OCRRequest(
+                            folder=folder,
+                            lang=req.lang,
+                            auto_stitch=req.auto_stitch,
+                            overwrite_manual_edits=req.overwrite_manual_edits,
+                        ),
                         None,
                         slot_id,
                     )
@@ -242,6 +247,7 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                     resume=req.resume,
                     ctx_window=req.ctx_window,
                     workers=req.workers,
+                    overwrite_manual_edits=req.overwrite_manual_edits,
                 )
                 sub_job = {
                     "job_id": f"{job_id}_c{ch_idx}",
@@ -375,7 +381,12 @@ async def start_pipeline_job(req: PipelineJobRequest):
                         await asyncio.to_thread(
                             run_ocr_sync,
                             target_dir,
-                            OCRRequest(folder=req.folder, lang=req.lang, auto_stitch=req.auto_stitch),
+                            OCRRequest(
+                                folder=req.folder,
+                                lang=req.lang,
+                                auto_stitch=req.auto_stitch,
+                                overwrite_manual_edits=req.overwrite_manual_edits,
+                            ),
                             ocr_cb,
                         )
 
@@ -391,7 +402,14 @@ async def start_pipeline_job(req: PipelineJobRequest):
                         await asyncio.to_thread(
                             run_translate_sync,
                             target_dir,
-                            TranslateRequest(folder=req.folder, lang=req.lang, series=req.series, workers=req.workers, ctx_window=req.ctx_window),
+                            TranslateRequest(
+                                folder=req.folder,
+                                lang=req.lang,
+                                series=req.series,
+                                workers=req.workers,
+                                ctx_window=req.ctx_window,
+                                overwrite_manual_edits=req.overwrite_manual_edits,
+                            ),
                             tr_cb,
                             lambda: job["cancelled"],
                         )

@@ -678,6 +678,106 @@ def purge_expired_local_images_sync(
     }
 
 
+def _bbox_iou(box_a: Any, box_b: Any) -> float:
+    """Compute IoU between two [x1, y1, x2, y2] boxes, returning 0.0 if invalid."""
+    if not (isinstance(box_a, (list, tuple)) and isinstance(box_b, (list, tuple)) and len(box_a) == 4 and len(box_b) == 4):
+        return 0.0
+    try:
+        ax1, ay1, ax2, ay2 = (float(v) for v in box_a)
+        bx1, by1, bx2, by2 = (float(v) for v in box_b)
+    except (TypeError, ValueError):
+        return 0.0
+    inter_x1 = max(ax1, bx1)
+    inter_y1 = max(ay1, by1)
+    inter_x2 = min(ax2, bx2)
+    inter_y2 = min(ay2, by2)
+    if inter_x2 <= inter_x1 or inter_y2 <= inter_y1:
+        return 0.0
+    inter_area = (inter_x2 - inter_x1) * (inter_y2 - inter_y1)
+    area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+    area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+    union_area = area_a + area_b - inter_area
+    if union_area <= 0.0:
+        return 0.0
+    return inter_area / union_area
+
+
+def _merge_manual_edits_into_page(new_page: dict, prev_page: Optional[dict]) -> int:
+    """Preserve user-edited bubble fields from prev_page into new_page by bbox IoU (fallback: exact text)."""
+    if not isinstance(new_page, dict) or not isinstance(prev_page, dict):
+        return 0
+    prev_manual = [
+        b for b in (prev_page.get("bubbles") or [])
+        if isinstance(b, dict) and b.get("edited_by") == "user"
+    ]
+    if not prev_manual:
+        return 0
+    used_prev: set[int] = set()
+    preserved = 0
+    for new_b in new_page.get("bubbles") or []:
+        if not isinstance(new_b, dict):
+            continue
+        best_idx = -1
+        best_iou = 0.0
+        new_box = new_b.get("bubble_box")
+        for idx, prev_b in enumerate(prev_manual):
+            if idx in used_prev:
+                continue
+            iou = _bbox_iou(new_box, prev_b.get("bubble_box"))
+            if iou >= 0.35 and iou > best_iou:
+                best_iou = iou
+                best_idx = idx
+        if best_idx == -1:
+            new_text = str(new_b.get("text") or "").strip()
+            if new_text:
+                for idx, prev_b in enumerate(prev_manual):
+                    if idx in used_prev:
+                        continue
+                    if str(prev_b.get("text") or "").strip() == new_text:
+                        best_idx = idx
+                        break
+        if best_idx != -1:
+            used_prev.add(best_idx)
+            prev_b = prev_manual[best_idx]
+            new_b["edited_by"] = "user"
+            if "translation" in prev_b:
+                new_b["translation"] = prev_b["translation"]
+            for field in ("needs_review", "skip", "is_sfx"):
+                if field in prev_b:
+                    new_b[field] = prev_b[field]
+            preserved += 1
+    return preserved
+
+
+def _merge_manual_edits_into_pages(new_pages: List[dict], prev_pages: Optional[List[dict]]) -> int:
+    """Match pages by index (fallback: filename stem) and preserve edited_by=='user' bubbles."""
+    if not isinstance(new_pages, list) or not isinstance(prev_pages, list) or not prev_pages:
+        return 0
+    by_stem: Dict[str, dict] = {}
+    for pp in prev_pages:
+        if not isinstance(pp, dict):
+            continue
+        name = pp.get("filename") or pp.get("image") or ""
+        if name:
+            by_stem[Path(str(name)).stem] = pp
+    total_preserved = 0
+    same_len = len(new_pages) == len(prev_pages)
+    for idx, np in enumerate(new_pages):
+        if not isinstance(np, dict):
+            continue
+        prev_p = None
+        if same_len and idx < len(prev_pages):
+            prev_p = prev_pages[idx]
+        else:
+            name = np.get("filename") or np.get("image") or ""
+            if name:
+                prev_p = by_stem.get(Path(str(name)).stem)
+            if prev_p is None and idx < len(prev_pages):
+                prev_p = prev_pages[idx]
+        total_preserved += _merge_manual_edits_into_page(np, prev_p)
+    return total_preserved
+
+
 def run_ocr_sync(target_dir: Path, req: OCRRequest, progress_cb=None, slot_id: int = 0) -> dict:
     import smart_stitcher as ss
 
@@ -746,6 +846,9 @@ def run_ocr_sync(target_dir: Path, req: OCRRequest, progress_cb=None, slot_id: i
                 progress_cb(idx + 1, len(files), "ocr")
             pages[idx] = engines[0].process_image(str(f), debug_out_path=None)
 
+    if not req.overwrite_manual_edits:
+        prev_pages = read_capture_json(target_dir / "translated_bubbles.json", None) or read_capture_json(target_dir / "ocr_bubbles.json", None)
+        _merge_manual_edits_into_pages(pages, prev_pages)
     atomic_write_json(target_dir / "ocr_bubbles.json", pages)
     if ocr_input_dir != target_dir:
         cleanup_redundant_raw_images(target_dir)
@@ -797,6 +900,10 @@ def run_translate_sync(target_dir: Path, req: TranslateRequest, progress_cb=None
     tr_lang = to_translator_lang(resolved)
     glossary = resolve_series_glossary(req.series, req.glossary_path)
     out_json = target_dir / "translated_bubbles.json"
+    if not req.overwrite_manual_edits:
+        existing_tr = read_capture_json(out_json, None)
+        if isinstance(existing_tr, list):
+            _merge_manual_edits_into_pages(pages, existing_tr)
 
     pool = tr.ThreadLocalHTTPPool(req.server)
     tm_cache_path = "tm_cache.json"
@@ -811,6 +918,9 @@ def run_translate_sync(target_dir: Path, req: TranslateRequest, progress_cb=None
             raw_script = (bubble.get("script") or "").strip()
             b_lang = to_translator_lang(raw_script) if raw_script else tr_lang
             prev_ctx = flat_texts[max(0, len(flat_texts) - req.ctx_window):] if req.ctx_window > 0 else []
+            if not req.overwrite_manual_edits and bubble.get("edited_by") == "user":
+                flat_texts.append(txt)
+                continue
             tasks.append((len(flat_texts), p_idx, b_idx, txt, prev_ctx, b_lang))
             flat_texts.append(txt)
 
@@ -818,14 +928,14 @@ def run_translate_sync(target_dir: Path, req: TranslateRequest, progress_cb=None
         results: List[Optional[dict]] = [None] * len(tasks)
         unique_groups: Dict[tuple, List[int]] = {}
         unique_reps: Dict[tuple, tuple] = {}
-        for g_idx, _p, _b, txt, prev_ctx, b_lang in tasks:
+        for task_idx, (_g_idx, _p, _b, txt, prev_ctx, b_lang) in enumerate(tasks):
             eff_ctx = tuple(prev_ctx) if (req.ctx_window > 0 and len(txt.strip()) > 10) else ()
             key = (b_lang, txt.strip(), eff_ctx)
             if key not in unique_groups:
-                unique_groups[key] = [g_idx]
-                unique_reps[key] = (g_idx, txt, list(eff_ctx), b_lang)
+                unique_groups[key] = [task_idx]
+                unique_reps[key] = (task_idx, txt, list(eff_ctx), b_lang)
             else:
-                unique_groups[key].append(g_idx)
+                unique_groups[key].append(task_idx)
 
         with ThreadPoolExecutor(max_workers=min(req.workers, max(1, len(unique_reps)))) as ex:
             fut_map = {
@@ -877,11 +987,13 @@ def run_translate_sync(target_dir: Path, req: TranslateRequest, progress_cb=None
                             with tm_lock:
                                 tm_cache[tr.tm_key(tasks[i][5], fixed["src"])] = fixed["ar"]
 
-        for g_idx, p_idx, b_idx, _, _, _ in tasks:
-            res = results[g_idx]
+        for task_idx, (_g_idx, p_idx, b_idx, _, _, _) in enumerate(tasks):
+            res = results[task_idx]
             bubble = pages[p_idx]["bubbles"][b_idx]
             bubble["translation"] = res["ar"] if res else ""
             bubble["needs_review"] = bool(res.get("needs_review")) if res else True
+            if req.overwrite_manual_edits:
+                bubble.pop("edited_by", None)
 
     atomic_write_json(out_json, pages)
     tr.save_json_dict(tm_cache_path, tm_cache)
@@ -1022,7 +1134,12 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
 
     existing_ocr = read_capture_json(target_dir / "ocr_bubbles.json", None) if req.resume else None
     has_resumed_ocr = bool(req.resume and isinstance(existing_ocr, list) and len(existing_ocr) == total_pages)
-    existing_tr = read_capture_json(target_dir / "translated_bubbles.json", None) if req.resume else None
+    existing_tr = read_capture_json(target_dir / "translated_bubbles.json", None)
+    prev_manual_pages = (
+        existing_tr
+        if isinstance(existing_tr, list)
+        else read_capture_json(target_dir / "ocr_bubbles.json", None)
+    )
 
     stream_t0 = time.time()
     pct_span = 100 - pct_offset
@@ -1066,6 +1183,8 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
             f_path = files[p_idx]
             page_ocr = json.loads(json.dumps(page_ocr_raw))
             page_ocr["image"] = str(f_path)
+            if not req.overwrite_manual_edits and isinstance(prev_manual_pages, list) and p_idx < len(prev_manual_pages):
+                _merge_manual_edits_into_page(page_ocr, prev_manual_pages[p_idx])
             ocr_pages_snapshot[p_idx] = json.loads(json.dumps(page_ocr))
 
             if not ocr_saved_to_disk and all(x is not None for x in ocr_pages_snapshot):
@@ -1098,6 +1217,9 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
                 eff_ctx = tuple(prev_ctx) if use_ctx else ()
                 g_idx = len(flat_texts)
                 flat_texts.append(txt)
+
+                if not req.overwrite_manual_edits and bubble.get("edited_by") == "user":
+                    continue
 
                 dedup_key = (b_lang, txt, eff_ctx)
                 fut = dedup_futs.get(dedup_key)
@@ -1209,6 +1331,8 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
                 bubble["translation"] = res["ar"] if res else ""
                 bubble["needs_review"] = bool(res.get("needs_review")) if res else True
                 bubble["is_sfx"] = bool(res.get("is_sfx")) if res else False
+                if req.overwrite_manual_edits:
+                    bubble.pop("edited_by", None)
                 flat_results.append(res or {"src": txt, "ar": ""})
 
             _drain_ready_ocr(block_until_idx=-1)

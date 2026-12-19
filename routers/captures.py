@@ -387,6 +387,27 @@ async def update_capture_bubbles(folder: str, req: BubblesUpdateRequest):
     tr_path = target_dir / "translated_bubbles.json"
     ocr_path = target_dir / "ocr_bubbles.json"
     target_file = tr_path if tr_path.exists() else ocr_path
+    existing_pages = read_capture_json(target_file, []) or []
+    for p_idx, page in enumerate(req.pages):
+        if not isinstance(page, dict):
+            continue
+        existing_bubbles = (
+            existing_pages[p_idx].get("bubbles", [])
+            if p_idx < len(existing_pages) and isinstance(existing_pages[p_idx], dict)
+            else []
+        )
+        for b_idx, bubble in enumerate(page.get("bubbles", [])):
+            if not isinstance(bubble, dict):
+                continue
+            if bubble.get("edited_by") == "user":
+                continue
+            prev_b = existing_bubbles[b_idx] if b_idx < len(existing_bubbles) and isinstance(existing_bubbles[b_idx], dict) else None
+            if (
+                prev_b is None
+                or prev_b.get("edited_by") == "user"
+                or any(bubble.get(k) != prev_b.get(k) for k in ("text", "translation", "needs_review", "skip", "is_sfx"))
+            ):
+                bubble["edited_by"] = "user"
     atomic_write_json(target_file, req.pages)
     return {"ok": True, "saved": str(target_file)}
 

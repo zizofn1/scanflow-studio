@@ -1,19 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookMarked,
+  Check,
   Download,
   Loader2,
   Plus,
   Save,
   Search,
+  Sparkles,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
-import type { GlossaryEntryValue, GlossaryGender } from '../types/scanflow';
-import { fetchGlossary, saveGlossary } from '../services/api';
+import type {
+  CaptureSummary,
+  GlossaryEntryValue,
+  GlossaryGender,
+  PendingGlossaryDraft,
+} from '../types/scanflow';
+import { autoGenerateGlossary, fetchGlossary, saveGlossary } from '../services/api';
 
 interface GlossariesSpaceProps {
   seriesList: string[];
+  captures?: CaptureSummary[];
+  pendingDraft?: PendingGlossaryDraft | null;
+  onClearPendingDraft?: () => void;
   onRefreshSeriesList: () => Promise<void>;
   onNotify: (title: string, description: string, variant?: 'info' | 'success' | 'warning' | 'error') => void;
   onLog: (source: string, message: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
@@ -24,6 +35,10 @@ interface EditableRow {
   source: string;
   ar: string;
   gender: GlossaryGender | 'simple';
+}
+
+interface DraftReviewItem extends EditableRow {
+  status: 'pending' | 'accepted' | 'rejected';
 }
 
 function entriesToRows(entries: Record<string, GlossaryEntryValue>): EditableRow[] {
@@ -57,6 +72,9 @@ function rowsToEntries(rows: EditableRow[]): Record<string, GlossaryEntryValue> 
 
 export function GlossariesSpace({
   seriesList,
+  captures = [],
+  pendingDraft = null,
+  onClearPendingDraft,
   onRefreshSeriesList,
   onNotify,
   onLog,
@@ -67,6 +85,16 @@ export function GlossariesSpace({
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
 
+  // Auto-glossary draft review state (TR-05)
+  const ocrCaptures = useMemo(() => captures.filter((c) => c.has_ocr || c.has_translation), [captures]);
+  const [selectedAutoFolder, setSelectedAutoFolder] = useState<string>('');
+  const [generatingDraft, setGeneratingDraft] = useState(false);
+  const [draftItems, setDraftItems] = useState<DraftReviewItem[]>([]);
+  const [draftTargetSeries, setDraftTargetSeries] = useState<string>('');
+  const [draftPrivate, setDraftPrivate] = useState<boolean>(false);
+  const [draftSourceFolder, setDraftSourceFolder] = useState<string>('');
+  const [applyingDraft, setApplyingDraft] = useState(false);
+
   // Quick-add form
   const [newSource, setNewSource] = useState('');
   const [newArabic, setNewArabic] = useState('');
@@ -75,6 +103,28 @@ export function GlossariesSpace({
   // New series creation
   const [newSeriesName, setNewSeriesName] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!selectedAutoFolder && ocrCaptures.length > 0) {
+      setSelectedAutoFolder(ocrCaptures[0].folder);
+    }
+  }, [ocrCaptures, selectedAutoFolder]);
+
+  useEffect(() => {
+    if (!pendingDraft) return;
+    const nextDraft = entriesToRows(pendingDraft.entries || {}).map((r, i) => ({
+      ...r,
+      id: `draft-${Date.now()}-${i}`,
+      status: 'pending' as const,
+    }));
+    setDraftItems(nextDraft);
+    setDraftTargetSeries(pendingDraft.series);
+    setDraftPrivate(Boolean(pendingDraft.private));
+    setDraftSourceFolder(pendingDraft.folder || '');
+    if (pendingDraft.series) {
+      setSelectedSeries(pendingDraft.series);
+    }
+  }, [pendingDraft]);
 
   useEffect(() => {
     if (!selectedSeries && seriesList.length > 0) {
@@ -106,6 +156,89 @@ export function GlossariesSpace({
       (r) => r.source.toLowerCase().includes(q) || r.ar.toLowerCase().includes(q)
     );
   }, [rows, search]);
+
+  const draftCounts = useMemo(() => {
+    let pending = 0;
+    let accepted = 0;
+    let rejected = 0;
+    for (const item of draftItems) {
+      if (item.status === 'accepted') accepted += 1;
+      else if (item.status === 'rejected') rejected += 1;
+      else pending += 1;
+    }
+    return { pending, accepted, rejected };
+  }, [draftItems]);
+
+  const handleGenerateDraft = async () => {
+    const folder = selectedAutoFolder || ocrCaptures[0]?.folder;
+    if (!folder) {
+      onNotify('No OCR chapter', 'Run OCR on at least one chapter first.', 'warning');
+      return;
+    }
+    const targetSeries = selectedSeries || 'default';
+    setGeneratingDraft(true);
+    try {
+      const res = await autoGenerateGlossary(targetSeries, folder);
+      const nextDraft = entriesToRows(res.draft_entries || {}).map((r, i) => ({
+        ...r,
+        id: `draft-${Date.now()}-${i}`,
+        status: 'pending' as const,
+      }));
+      if (nextDraft.length === 0) {
+        onNotify('Auto Glossary', 'No new terms found to suggest for this chapter.', 'info');
+        return;
+      }
+      setDraftItems(nextDraft);
+      setDraftTargetSeries(res.series);
+      setDraftPrivate(Boolean(res.private));
+      setDraftSourceFolder(folder);
+      onLog('Glossary', `Brouillon LLM généré: ${nextDraft.length} terme(s) à valider pour "${res.series}".`, 'info');
+      onNotify('Draft ready', `Review ${nextDraft.length} suggested terms before saving.`, 'info');
+    } catch (err) {
+      onNotify('Auto Glossary Error', err instanceof Error ? err.message : 'LLM error', 'error');
+    } finally {
+      setGeneratingDraft(false);
+    }
+  };
+
+  const handleDiscardDraft = () => {
+    setDraftItems([]);
+    setDraftTargetSeries('');
+    setDraftPrivate(false);
+    setDraftSourceFolder('');
+    onClearPendingDraft?.();
+  };
+
+  const handleApplyDraft = async () => {
+    const acceptedRows = draftItems.filter((item) => item.status === 'accepted');
+    if (acceptedRows.length === 0) {
+      onNotify('No terms accepted', 'Accept at least one draft term before saving.', 'warning');
+      return;
+    }
+    const targetSeries = draftTargetSeries || selectedSeries;
+    if (!targetSeries) return;
+    setApplyingDraft(true);
+    try {
+      const baseEntries =
+        targetSeries === selectedSeries
+          ? rowsToEntries(rows)
+          : (await fetchGlossary(targetSeries)).entries || {};
+      const acceptedEntries = rowsToEntries(acceptedRows);
+      const merged = { ...baseEntries, ...acceptedEntries };
+      await saveGlossary(targetSeries, merged, draftPrivate || undefined);
+      await onRefreshSeriesList();
+      setSelectedSeries(targetSeries);
+      setRows(entriesToRows(merged));
+      const addedCount = Object.keys(acceptedEntries).length;
+      onLog('Glossary', `${addedCount} terme(s) du brouillon validés et sauvegardés dans "${targetSeries}".`, 'success');
+      onNotify('Draft Applied', `Saved ${addedCount} accepted term(s) to ${targetSeries}.`, 'success');
+      handleDiscardDraft();
+    } catch (err) {
+      onNotify('Save failed', err instanceof Error ? err.message : 'Unable to apply glossary draft.', 'error');
+    } finally {
+      setApplyingDraft(false);
+    }
+  };
 
   const handleAddTerm = (e: React.FormEvent) => {
     e.preventDefault();
@@ -226,6 +359,222 @@ export function GlossariesSpace({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Auto-Generate Draft (LLM) Bar */}
+        {ocrCaptures.length > 0 && (
+          <div className="lg:col-span-12 rounded-xl border border-indigo-500/25 bg-indigo-500/[0.04] dark:bg-indigo-500/[0.07] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs text-indigo-700 dark:text-indigo-300 font-semibold">
+              <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Auto-Glossary Draft (LLM review before saving)</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Chapter for auto-glossary draft"
+                value={selectedAutoFolder}
+                onChange={(e) => setSelectedAutoFolder(e.target.value)}
+                className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#0b0d14] text-slate-800 dark:text-slate-100 max-w-[260px]"
+              >
+                {ocrCaptures.map((c) => (
+                  <option key={c.folder} value={c.folder}>
+                    {c.series ? `${c.series} — ` : ''}{c.title}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={generatingDraft}
+                onClick={handleGenerateDraft}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
+              >
+                {generatingDraft ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                <span>{generatingDraft ? 'Generating...' : 'Generate Draft'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Draft Review Panel (TR-05) */}
+        {draftItems.length > 0 && (
+          <div className="lg:col-span-12 rounded-xl border border-amber-500/40 bg-white dark:bg-[#131722] overflow-hidden shadow-sm">
+            <div className="px-4 py-3 border-b border-amber-500/25 bg-amber-500/10 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                  <Sparkles className="h-4 w-4 text-amber-500" aria-hidden="true" />
+                  <span>Auto-Glossary Draft Review</span>
+                  <span className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                    ({draftTargetSeries || selectedSeries})
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  {draftSourceFolder ? `Source: ${draftSourceFolder} · ` : ''}
+                  {draftCounts.pending} pending · {draftCounts.accepted} accepted · {draftCounts.rejected} rejected — nothing is saved until you click Apply.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDraftItems((prev) => prev.map((it) => ({ ...it, status: 'accepted' })))}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-500/25 whitespace-nowrap"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>Accept All</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDraftItems((prev) => prev.map((it) => ({ ...it, status: 'rejected' })))}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-500/20 whitespace-nowrap"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Reject All</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={applyingDraft || draftCounts.accepted === 0}
+                  onClick={handleApplyDraft}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
+                >
+                  {applyingDraft ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                  <span>Apply Accepted ({draftCounts.accepted}) & Save</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDiscardDraft}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#23293a] text-slate-600 dark:text-slate-300 text-xs font-medium hover:bg-slate-100 dark:hover:bg-[#1a2030] whitespace-nowrap"
+                >
+                  <span>Discard Draft</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto max-h-80 overflow-y-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-[#23293a] text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    <th className="py-2 px-4">Source Term</th>
+                    <th className="py-2 px-4 text-right">Arabic Suggestion (RTL)</th>
+                    <th className="py-2 px-4 w-32">Gender</th>
+                    <th className="py-2 px-4 w-36 text-right">Decision</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/70 dark:divide-[#1f2536]">
+                  {draftItems.map((item) => {
+                    const isAccepted = item.status === 'accepted';
+                    const isRejected = item.status === 'rejected';
+                    return (
+                      <tr
+                        key={item.id}
+                        className={`transition-colors ${
+                          isAccepted
+                            ? 'bg-emerald-500/[0.06]'
+                            : isRejected
+                              ? 'bg-slate-100/60 dark:bg-[#0d1019] opacity-60'
+                              : 'hover:bg-slate-50/80 dark:hover:bg-[#181d2b]'
+                        }`}
+                      >
+                        <td className="py-2 px-4">
+                          <input
+                            type="text"
+                            value={item.source}
+                            onChange={(e) =>
+                              setDraftItems((prev) =>
+                                prev.map((d) => (d.id === item.id ? { ...d, source: e.target.value } : d))
+                              )
+                            }
+                            aria-label={`Draft source ${item.source}`}
+                            className={`w-full bg-transparent text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded px-1.5 py-1 ${
+                              isRejected ? 'line-through' : ''
+                            }`}
+                          />
+                        </td>
+                        <td className="py-2 px-4">
+                          <input
+                            type="text"
+                            dir="rtl"
+                            value={item.ar}
+                            onChange={(e) =>
+                              setDraftItems((prev) =>
+                                prev.map((d) => (d.id === item.id ? { ...d, ar: e.target.value } : d))
+                              )
+                            }
+                            aria-label={`Draft Arabic for ${item.source}`}
+                            className={`w-full bg-transparent text-sm font-arabic font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-violet-500 rounded px-1.5 py-1 ${
+                              isRejected ? 'line-through' : ''
+                            }`}
+                          />
+                        </td>
+                        <td className="py-2 px-4">
+                          <select
+                            aria-label={`Draft gender for ${item.source}`}
+                            value={item.gender}
+                            onChange={(e) =>
+                              setDraftItems((prev) =>
+                                prev.map((d) =>
+                                  d.id === item.id
+                                    ? { ...d, gender: e.target.value as GlossaryGender | 'simple' }
+                                    : d
+                                )
+                              )
+                            }
+                            className="w-full px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-slate-700 dark:text-slate-200"
+                          >
+                            <option value="simple">Simple</option>
+                            <option value="male">Male</option>
+                            <option value="female">Female</option>
+                            <option value="neutral">Neutral</option>
+                          </select>
+                        </td>
+                        <td className="py-2 px-4 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraftItems((prev) =>
+                                  prev.map((d) =>
+                                    d.id === item.id
+                                      ? { ...d, status: d.status === 'accepted' ? 'pending' : 'accepted' }
+                                      : d
+                                  )
+                                )
+                              }
+                              aria-label={`Accept draft term ${item.source}`}
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                                isAccepted
+                                  ? 'border-emerald-500 bg-emerald-600 text-white'
+                                  : 'border-slate-200 dark:border-[#23293a] text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
+                              }`}
+                            >
+                              <Check className="h-3 w-3" />
+                              <span>Accept</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraftItems((prev) =>
+                                  prev.map((d) =>
+                                    d.id === item.id
+                                      ? { ...d, status: d.status === 'rejected' ? 'pending' : 'rejected' }
+                                      : d
+                                  )
+                                )
+                              }
+                              aria-label={`Reject draft term ${item.source}`}
+                              className={`p-1.5 rounded-md border transition-colors ${
+                                isRejected
+                                  ? 'border-rose-500 bg-rose-600 text-white'
+                                  : 'border-slate-200 dark:border-[#23293a] text-rose-500 hover:bg-rose-500/10'
+                              }`}
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
         {/* Left: Series Directory */}
         <aside className="lg:col-span-4 xl:col-span-3 rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-3.5 space-y-3">
           <div className="text-xs font-semibold text-slate-600 dark:text-slate-400 px-1">

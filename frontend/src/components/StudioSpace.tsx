@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   BookOpen,
@@ -8,6 +9,7 @@ import {
   Eye,
   FileJson,
   Grid2x2,
+  HelpCircle,
   Image as ImageIcon,
   Languages,
   Layers,
@@ -27,6 +29,7 @@ import type {
   CaptureDetail,
   CapturePageData,
   CaptureSummary,
+  PendingGlossaryDraft,
   PipelineJobEvent,
   PipelineLang,
   StudioViewMode,
@@ -58,6 +61,8 @@ interface StudioSpaceProps {
   autoTriggerToken: number;
   initialViewMode?: StudioViewMode;
   onMarkChapterRead?: () => void;
+  onUnsavedChangesChange?: (dirty: boolean) => void;
+  onOpenGlossaryDraft?: (draft: PendingGlossaryDraft) => void;
   onUpdateDetail: (updater: (prev: CaptureDetail | null) => CaptureDetail | null) => void;
   onRefreshCaptures: () => Promise<void>;
   onSelectChapter: (chapter: CaptureSummary) => void;
@@ -75,6 +80,8 @@ export function StudioSpace({
   autoTriggerToken,
   initialViewMode = 'webtoon',
   onMarkChapterRead,
+  onUnsavedChangesChange,
+  onOpenGlossaryDraft,
   onUpdateDetail,
   onRefreshCaptures,
   onSelectChapter,
@@ -95,6 +102,10 @@ export function StudioSpace({
   const [selectedGlossary, setSelectedGlossary] = useState<string>('');
   const [autoGlossaryBusy, setAutoGlossaryBusy] = useState(false);
   const [smartStitch, setSmartStitch] = useState<boolean>(savedPrefs.smartStitch !== undefined ? Boolean(savedPrefs.smartStitch) : true);
+  const [overwriteManualEdits, setOverwriteManualEdits] = useState<boolean>(false);
+  const [editorFlaggedOnly, setEditorFlaggedOnly] = useState<boolean>(false);
+  const [hasUnsavedEdits, setHasUnsavedEdits] = useState<boolean>(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
   const [showArabic, setShowArabic] = useState<boolean>(savedPrefs.showArabic !== undefined ? Boolean(savedPrefs.showArabic) : true);
   const [peekingOriginal, setPeekingOriginal] = useState(false);
 
@@ -106,7 +117,42 @@ export function StudioSpace({
   // Sync initialViewMode when opening a chapter (e.g., Lecture by default vs Open in Studio)
   useEffect(() => {
     setViewMode(initialViewMode);
+    setHasUnsavedEdits(false);
   }, [chapter?.folder, initialViewMode]);
+
+  useEffect(() => {
+    onUnsavedChangesChange?.(hasUnsavedEdits);
+  }, [hasUnsavedEdits, onUnsavedChangesChange]);
+
+  const confirmDiscardIfDirty = useCallback(
+    (actionLabel = 'leave this view') => {
+      if (!hasUnsavedEdits) return true;
+      return window.confirm(`You have unsaved bubble edits. Discard them and ${actionLabel}?`);
+    },
+    [hasUnsavedEdits]
+  );
+
+  const { totalNeedsReview, firstFlaggedPageIdx, totalManualEdits } = useMemo(() => {
+    const pages =
+      detail && detail.translated_pages.length > 0
+        ? detail.translated_pages
+        : detail?.ocr_pages || [];
+    let reviewCount = 0;
+    let firstIdx = -1;
+    let manualCount = 0;
+    pages.forEach((p, idx) => {
+      (p.bubbles || []).forEach((b) => {
+        if (b.needs_review) {
+          reviewCount += 1;
+          if (firstIdx === -1) firstIdx = idx;
+        }
+        if (b.edited_by === 'user') {
+          manualCount += 1;
+        }
+      });
+    });
+    return { totalNeedsReview: reviewCount, firstFlaggedPageIdx: firstIdx, totalManualEdits: manualCount };
+  }, [detail]);
 
   // Restore saved Lecture scroll position (e.g. image 10) when entering Lecture mode
   useEffect(() => {
@@ -211,6 +257,15 @@ export function StudioSpace({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (e.key === 'Escape' && shortcutsOpen) {
+        setShortcutsOpen(false);
+        return;
+      }
       if (e.code === 'Space') {
         e.preventDefault();
         setPeekingOriginal(true);
@@ -238,9 +293,11 @@ export function StudioSpace({
           if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
           else el.requestFullscreen?.().catch(() => {});
         } else if (k === 'n' && nextChapterRef.current) {
+          if (!confirmDiscardIfDirty('switch chapters')) return;
           if (chapter?.folder) confirmChapterRead(chapter.folder, false);
           onSelectChapter(nextChapterRef.current);
         } else if (k === 'p' && prevChapterRef.current) {
+          if (!confirmDiscardIfDirty('switch chapters')) return;
           onSelectChapter(prevChapterRef.current);
         } else if (e.key === '+' || e.key === '=') {
           setReadingWidthPct((w) => Math.min(100, w + 5));
@@ -270,7 +327,7 @@ export function StudioSpace({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [detail, lightboxIdx, viewMode]);
+  }, [detail, lightboxIdx, viewMode, shortcutsOpen, confirmDiscardIfDirty, initialViewMode, onBackToLibrary, onSelectChapter, chapter?.folder]);
 
   // Smooth Webtoon Auto-Scroll loop
   useEffect(() => {
@@ -292,6 +349,7 @@ export function StudioSpace({
   const runPipeline = useCallback(
     async (opts: { run_ocr: boolean; run_translate: boolean; run_typeset: boolean; resume?: boolean; label: string }) => {
       if (!chapter) return;
+      if (!confirmDiscardIfDirty(`run ${opts.label}`)) return;
       unsubscribeRef.current?.();
 
       const req = {
@@ -306,6 +364,7 @@ export function StudioSpace({
         resume: Boolean(opts.resume),
         ctx_window: 1,
         workers: 4,
+        overwrite_manual_edits: overwriteManualEdits,
       };
 
       try {
@@ -383,7 +442,7 @@ export function StudioSpace({
         onNotify('Failed to start pipeline', err instanceof Error ? err.message : 'Unknown error', 'error');
       }
     },
-    [chapter, detail?.images.length, onLog, onNotify, onRefreshCaptures, onUpdateDetail, pipelineLang, selectedGlossary, smartStitch]
+    [chapter, confirmDiscardIfDirty, detail?.images.length, onLog, onNotify, onRefreshCaptures, onUpdateDetail, overwriteManualEdits, pipelineLang, selectedGlossary, smartStitch]
   );
 
   // Handle "Auto All" one-click trigger coming from Library or Command Palette
@@ -619,7 +678,12 @@ export function StudioSpace({
                   role="tab"
                   aria-selected={viewMode === m.id}
                   type="button"
-                  onClick={() => setViewMode(m.id)}
+                  onClick={() => {
+                    if (viewMode === 'editor' && m.id !== 'editor' && !confirmDiscardIfDirty('switch view modes')) {
+                      return;
+                    }
+                    setViewMode(m.id);
+                  }}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
                     viewMode === m.id
                       ? 'bg-white dark:bg-[#1f263b] text-slate-900 dark:text-white shadow-xs'
@@ -682,9 +746,22 @@ export function StudioSpace({
                 try {
                   const res = await autoGenerateGlossary(targetSeries, chapter.folder);
                   setSelectedGlossary(res.series);
-                  await onRefreshCaptures();
-                  onNotify('Auto Glossary', `+${res.added} termes ajoutés à "${res.series}" (total: ${res.count}).`, 'success');
-                  onLog('Glossary', `Auto-generated ${res.added} entries for ${res.series}.`, 'success');
+                  if (res.added <= 0) {
+                    onNotify('Auto Glossary', 'Aucun nouveau terme détecté à proposer pour ce chapitre.', 'info');
+                  } else {
+                    onLog('Glossary', `Draft LLM prêt: ${res.added} terme(s) pour "${res.series}".`, 'info');
+                    onNotify(
+                      'Auto Glossary Draft Ready',
+                      `${res.added} terme(s) proposés pour "${res.series}". Validez-les avant sauvegarde.`,
+                      'info'
+                    );
+                    onOpenGlossaryDraft?.({
+                      series: res.series,
+                      folder: chapter.folder,
+                      entries: res.draft_entries || {},
+                      private: res.private,
+                    });
+                  }
                 } catch (err) {
                   onNotify('Auto Glossary Error', err instanceof Error ? err.message : 'Erreur LLM', 'error');
                 } finally {
@@ -707,6 +784,62 @@ export function StudioSpace({
               />
               <span>Smart Stitch</span>
             </label>
+
+            <label
+              title="By default, bubbles edited by you are preserved when re-running OCR or Translate."
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer select-none whitespace-nowrap"
+            >
+              <input
+                type="checkbox"
+                checked={overwriteManualEdits}
+                onChange={(e) => setOverwriteManualEdits(e.target.checked)}
+                className="h-3.5 w-3.5 rounded text-amber-600 focus:ring-amber-500"
+              />
+              <span>
+                Overwrite manual{totalManualEdits > 0 ? ` (${totalManualEdits})` : ''}
+              </span>
+            </label>
+
+            {detail && (detail.translated_pages.length > 0 || detail.ocr_pages.length > 0) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (firstFlaggedPageIdx >= 0) {
+                    setActivePageIdx(firstFlaggedPageIdx);
+                    setEditorFlaggedOnly(true);
+                  }
+                  setViewMode('editor');
+                }}
+                title="Open Bubble Editor filtered to bubbles flagged needs_review"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+                  totalNeedsReview > 0
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25'
+                    : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  {totalNeedsReview > 0 ? `Needs review: ${totalNeedsReview}` : '0 to review'}
+                </span>
+              </button>
+            )}
+
+            {hasUnsavedEdits && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-semibold animate-pulse whitespace-nowrap">
+                Unsaved changes
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(true)}
+              title="Keyboard shortcuts (?)"
+              aria-label="Show keyboard shortcuts"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1a2030] whitespace-nowrap"
+            >
+              <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>?</span>
+            </button>
           </div>
 
           {/* Center/Right: Auto All + Individual Stages + Original/AR Peek + Export */}
@@ -1387,6 +1520,9 @@ export function StudioSpace({
           activePageIdx={activePageIdx}
           onChangePageIdx={setActivePageIdx}
           showArabic={effectiveArabic}
+          flaggedOnly={editorFlaggedOnly}
+          onFlaggedOnlyChange={setEditorFlaggedOnly}
+          onDirtyChange={setHasUnsavedEdits}
           onSaveAndReTypeset={handleSaveAndReTypesetPage}
         />
       ) : viewMode === 'grid' ? (
@@ -1622,6 +1758,59 @@ export function StudioSpace({
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Compact Keyboard Shortcuts Modal (?) */}
+      {shortcutsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Keyboard shortcuts"
+          onClick={() => setShortcutsOpen(false)}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-[#23293a] flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <HelpCircle className="h-4 w-4 text-indigo-500" aria-hidden="true" />
+                <span>Studio Keyboard Shortcuts</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                aria-label="Close shortcuts modal"
+                className="p-1 rounded-md text-slate-500 hover:bg-slate-100 dark:hover:bg-[#1a2030]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-4 divide-y divide-slate-200/70 dark:divide-[#1f2536] text-xs">
+              {[
+                { keys: 'Space (hold)', desc: 'Peek original untranslated page' },
+                { keys: 'J / ↓ / PgDn', desc: 'Scroll down (Webtoon / Lecture)' },
+                { keys: 'K / ↑ / PgUp', desc: 'Scroll up (Webtoon / Lecture)' },
+                { keys: 'A', desc: 'Toggle Arabic / Original' },
+                { keys: 'S', desc: 'Toggle Auto-Scroll' },
+                { keys: 'F', desc: 'Toggle Fullscreen' },
+                { keys: 'N / P', desc: 'Next / Previous chapter' },
+                { keys: '+ / -', desc: 'Increase / Decrease reading width' },
+                { keys: '← / →', desc: 'Previous / Next page (Single Page)' },
+                { keys: 'Esc', desc: 'Exit Lecture / Close modal or lightbox' },
+                { keys: '?', desc: 'Show / Hide this shortcuts dialog' },
+              ].map((s) => (
+                <div key={s.keys} className="py-2 flex items-center justify-between gap-3">
+                  <span className="text-slate-600 dark:text-slate-300">{s.desc}</span>
+                  <kbd className="px-2 py-0.5 rounded bg-slate-100 dark:bg-[#0b0d14] border border-slate-200 dark:border-[#23293a] font-mono-tabular text-[11px] font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                    {s.keys}
+                  </kbd>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}

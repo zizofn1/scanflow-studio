@@ -106,7 +106,17 @@ async def auto_generate_glossary(series: str, payload: dict):
             if len(src) >= 2:
                 lines.append(src)
     if not lines:
-        return {"ok": True, "series": series, "added": 0, "entries": {}, "private": is_priv_site}
+        return {
+            "ok": True,
+            "draft": True,
+            "series": series,
+            "folder": folder,
+            "added": 0,
+            "count": 0,
+            "draft_entries": {},
+            "existing_entries": {},
+            "private": is_priv_site,
+        }
 
     sample_block = "\n".join(lines[:90])
     prompt = (
@@ -144,20 +154,24 @@ async def auto_generate_glossary(series: str, payload: dict):
     p, is_priv = _glossary_file_for(series, force_private=is_priv_site)
     existing = vault.read_json_locked(p, {}) or {}
     general_keys = set((vault.read_json_locked(Path("glossary.json"), {}) or {}).keys())
-    added = 0
+    draft_entries: Dict[str, Any] = {}
     for k, v in extracted.items():
         k_clean = str(k).strip()
         if not k_clean or k_clean in existing or k_clean in general_keys:
             continue
         if isinstance(v, dict) and v.get("ar"):
-            existing[k_clean] = {"ar": str(v["ar"]).strip(), "gender": str(v.get("gender", "neutral")).lower()}
-            added += 1
+            draft_entries[k_clean] = {"ar": str(v["ar"]).strip(), "gender": str(v.get("gender", "neutral")).lower()}
         elif isinstance(v, str) and v.strip():
-            existing[k_clean] = v.strip()
-            added += 1
-    if is_priv:
-        vault.write_json_locked(p, existing)
-    else:
-        atomic_write_json(p, existing)
+            draft_entries[k_clean] = {"ar": v.strip(), "gender": "neutral"}
     out_series = f"private:{p.stem}" if is_priv else p.stem
-    return {"ok": True, "series": out_series, "added": added, "count": len(existing), "entries": existing, "private": is_priv}
+    return {
+        "ok": True,
+        "draft": True,
+        "series": out_series,
+        "folder": folder,
+        "added": len(draft_entries),
+        "count": len(existing),
+        "draft_entries": draft_entries,
+        "existing_entries": existing,
+        "private": is_priv,
+    }

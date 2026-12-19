@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  AutoGlossaryDraftResponse,
   CaptureDetail,
   CapturePageData,
   CaptureSummary,
@@ -349,12 +350,15 @@ export async function fetchGlossary(series: string): Promise<GlossaryData> {
 
 export async function saveGlossary(
   series: string,
-  entries: Record<string, GlossaryEntryValue>
+  entries: Record<string, GlossaryEntryValue>,
+  isPrivate?: boolean
 ): Promise<{ ok: boolean }> {
+  const body: { entries: Record<string, GlossaryEntryValue>; private?: boolean } = { entries };
+  if (isPrivate !== undefined) body.private = isPrivate;
   const res = await fetch(`${API_BASE}/api/glossaries/${encodeURIComponent(series)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ entries }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`Failed saving glossary (${res.status})`);
   return { ok: true };
@@ -422,7 +426,7 @@ export async function fetchDiscoverSources(): Promise<{
 export async function autoGenerateGlossary(
   series: string,
   folder: string
-): Promise<{ ok: boolean; series: string; added: number; count: number }> {
+): Promise<AutoGlossaryDraftResponse> {
   const res = await fetch(`${API_BASE}/api/glossaries/${encodeURIComponent(series)}/auto`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
