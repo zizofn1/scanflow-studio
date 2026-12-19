@@ -29,7 +29,7 @@ import { REQUIRED_EXTENSION_VERSION, useExtensionVersion } from './hooks/useExte
 import { useHealth } from './hooks/useHealth';
 import { useJobs } from './hooks/useJobs';
 import { useToasts } from './hooks/useToasts';
-import { LibrarySpace } from './components/LibrarySpace';
+import { LibrarySpace } from './components/library/LibrarySpace';
 import { BrowseSpace } from './components/BrowseSpace';
 import { JobsSpace } from './components/JobsSpace';
 import { StudioSpace } from './components/studio/StudioSpace';
