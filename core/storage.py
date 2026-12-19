@@ -1,12 +1,16 @@
 """JSON/vault storage helpers, safe path resolution, and source/link indexing."""
 
 import asyncio
+import binascii
 import json
+import logging
 import os
 import re
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urlparse
 
 from fastapi import HTTPException
@@ -18,16 +22,65 @@ from core.config import (
     DISCOVER_SOURCES_PATH,
 )
 
+logger = logging.getLogger(__name__)
+
+_NAT_SORT_RE = re.compile(r"(\d+)")
+
+
+def natural_sort_key(value: Any) -> tuple:
+    """Sort key ordering numeric runs numerically (1, 2, ..., 10 instead of 1, 10, 2)."""
+    s = value.name if isinstance(value, Path) else str(value)
+    return tuple(
+        (0, int(part)) if part.isdigit() else (1, part.lower())
+        for part in _NAT_SORT_RE.split(s)
+        if part
+    )
+
+
+class StorageReadError(RuntimeError):
+    """Raised when an existing JSON/vault file cannot be read (corrupted JSON or wrong vault key)."""
+
+    def __init__(self, path: Path, reason: str, cause: Optional[Exception] = None):
+        self.path = path
+        self.reason = reason
+        self.cause = cause
+        super().__init__(f"Failed to read '{path}': {reason}")
+
+
 _folder_locks: Dict[str, asyncio.Lock] = {}
 _folder_locks_guard = asyncio.Lock()
+_folder_thread_locks: Dict[str, threading.RLock] = {}
+_folder_thread_locks_guard = threading.Lock()
 
 
 async def get_folder_lock(folder: str) -> asyncio.Lock:
     """Return a per-chapter asyncio.Lock for safe concurrent metadata writes."""
+    key = Path(folder).name
     async with _folder_locks_guard:
-        if folder not in _folder_locks:
-            _folder_locks[folder] = asyncio.Lock()
-        return _folder_locks[folder]
+        if key not in _folder_locks:
+            _folder_locks[key] = asyncio.Lock()
+        return _folder_locks[key]
+
+
+def get_folder_thread_lock(folder: str) -> threading.RLock:
+    """Return a per-chapter threading.RLock for safe concurrent sync/threaded metadata writes."""
+    key = Path(folder).name
+    with _folder_thread_locks_guard:
+        if key not in _folder_thread_locks:
+            _folder_thread_locks[key] = threading.RLock()
+        return _folder_thread_locks[key]
+
+
+@contextmanager
+def folder_lock(folder_or_path: Union[str, Path]):
+    """Context manager acquiring the per-chapter thread lock for a folder name or Path."""
+    name = folder_or_path.name if isinstance(folder_or_path, Path) else Path(folder_or_path).name
+    lock = get_folder_thread_lock(name)
+    lock.acquire()
+    try:
+        yield lock
+    finally:
+        lock.release()
 
 
 def safe_segment(name: str, fallback: str = "chapter") -> str:
@@ -56,29 +109,81 @@ def _is_in_captures(path: Path) -> bool:
         return False
 
 
-def atomic_write_json(path: Path, data: Any) -> None:
-    """Atomically write JSON (encrypted via vault when inside data/captures/)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if _is_in_captures(path):
-        vault.write_json_locked(path, data)
-        return
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    for attempt in range(8):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if attempt == 7:
-                raise
-            time.sleep(0.05)
-
-
-def read_capture_json(path: Path, default: Any = None) -> Any:
-    """Read a possibly vault-locked JSON file, returning default on error."""
+def _capture_folder_for_path(path: Path) -> Optional[str]:
     try:
-        return vault.read_json_locked(path, default=default)
+        rel = path.resolve().relative_to(CAPTURES_DIR.resolve())
+        return rel.parts[0] if rel.parts else None
     except Exception:
+        return None
+
+
+def _replace_with_retry(tmp: Path, target: Path, attempts: int = 8) -> None:
+    try:
+        for attempt in range(attempts):
+            try:
+                os.replace(tmp, target)
+                return
+            except PermissionError:
+                if attempt == attempts - 1:
+                    raise
+                time.sleep(0.05)
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def atomic_write_text(path: Union[str, Path], text: str) -> None:
+    """Atomically write UTF-8 text using a unique temp file and os.replace retry."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + f".{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
+    _replace_with_retry(tmp, p)
+
+
+def atomic_write_json(path: Union[str, Path], data: Any) -> None:
+    """Atomically write JSON (encrypted via vault and locked per-folder when inside data/captures/)."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if _is_in_captures(p):
+        folder_name = _capture_folder_for_path(p)
+        if folder_name:
+            with get_folder_thread_lock(folder_name):
+                vault.write_json_locked(p, data)
+        else:
+            vault.write_json_locked(p, data)
+        return
+    atomic_write_text(p, json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def read_capture_json(path: Path, default: Any = None, *, raise_on_error: bool = True) -> Any:
+    """Read a possibly vault-locked JSON file.
+
+    Returns `default` if the file does not exist. If the file exists but cannot be
+    parsed or decrypted (corrupted JSON / wrong vault key), logs the error and raises
+    `StorageReadError` unless `raise_on_error=False`.
+    """
+    p = Path(path)
+    if not p.exists():
+        return default
+    try:
+        return vault.read_json_locked(p, default=default)
+    except (ValueError, json.JSONDecodeError, KeyError, RuntimeError, OSError, binascii.Error) as exc:
+        logger.error("Failed to read capture JSON %s: %s", p, exc)
+        if raise_on_error:
+            raise StorageReadError(p, str(exc), cause=exc) from exc
         return default
 
 

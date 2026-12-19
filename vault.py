@@ -14,12 +14,16 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import os
 import shutil
 import threading
+import time
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 try:
     import numpy as np
@@ -180,17 +184,24 @@ def write_json_locked(path: Path, data: Any) -> None:
         "payload": base64.b64encode(ct).decode("ascii"),
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(envelope, ensure_ascii=False), encoding="utf-8")
-    import time
-    for attempt in range(8):
+    tmp = path.with_suffix(path.suffix + f".{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(json.dumps(envelope, ensure_ascii=False), encoding="utf-8")
+        for attempt in range(8):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 7:
+                    raise
+                time.sleep(0.05)
+    except Exception:
         try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if attempt == 7:
-                raise
-            time.sleep(0.05)
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def read_json_locked(path: Path, default: Any = None) -> Any:
@@ -264,8 +275,9 @@ def pack_chapter_vault(chapter_dir: Path, valid_exts: tuple = (".jpg", ".jpeg", 
                     for name in zf.namelist():
                         comp, new_name = _compress_to_webp(zf.read(name), name)
                         entries[new_name] = encrypt_bytes(comp)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.exception("Cannot read existing vault %s; aborting pack to protect data", vault_path)
+            raise RuntimeError(f"Cannot read existing vault {vault_path}: {exc}") from exc
 
     to_delete: List[Path] = []
     for p in chapter_dir.rglob("*"):
@@ -281,11 +293,38 @@ def pack_chapter_vault(chapter_dir: Path, valid_exts: tuple = (".jpg", ".jpeg", 
     if not entries:
         return {"ok": True, "packed": 0}
 
-    tmp = vault_path.with_suffix(".sflow.tmp")
-    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED) as zf:
-        for rel, enc_data in sorted(entries.items()):
-            zf.writestr(rel, enc_data)
-    os.replace(tmp, vault_path)
+    tmp = vault_path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.sflow.tmp")
+    try:
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED) as zf:
+            for rel, enc_data in sorted(entries.items()):
+                zf.writestr(rel, enc_data)
+
+        # Verify every archive entry before replacing the vault or deleting any loose image
+        with zipfile.ZipFile(tmp, "r") as zf:
+            bad_member = zf.testzip()
+            if bad_member is not None:
+                raise IOError(f"Corrupted ZIP member in vault: {bad_member}")
+            archived_names = set(zf.namelist())
+            expected_names = set(entries.keys())
+            if archived_names != expected_names:
+                raise IOError(
+                    f"Vault entry mismatch: expected {len(expected_names)} entries, got {len(archived_names)}"
+                )
+            for rel, enc_data in entries.items():
+                raw = zf.read(rel)
+                plain = decrypt_bytes(raw)
+                if len(enc_data) > len(MAGIC_VAULT) + 48 and len(plain) == 0:
+                    raise IOError(f"Vault entry decrypted to empty payload: {rel}")
+
+        os.replace(tmp, vault_path)
+    except Exception:
+        logger.exception("Vault verification or commit failed for %s; keeping standalone images", vault_path)
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
 
     for p in to_delete:
         try:

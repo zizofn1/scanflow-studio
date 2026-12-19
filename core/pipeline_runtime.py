@@ -1,8 +1,10 @@
 """Shared OCR, Translation, Typesetting, Drive Sync, Purge & Background Job Runtime."""
 
 import asyncio
+import copy
 import gc
 import json
+import logging
 import os
 import queue
 import re
@@ -35,8 +37,16 @@ from core.models import (
     to_translator_lang,
 )
 from core.settings import load_settings
-from core.storage import atomic_write_json, read_capture_json
+from core.storage import (
+    StorageReadError,
+    atomic_write_json,
+    folder_lock,
+    natural_sort_key,
+    read_capture_json,
+)
 from routers.glossaries import resolve_series_glossary
+
+logger = logging.getLogger(__name__)
 
 _ocr_engines: Dict[Tuple[str, str, str, int], Any] = {}
 _ocr_engine_init_lock = threading.Lock()
@@ -46,52 +56,140 @@ series_queue_lock = asyncio.Lock()
 
 jobs: Dict[str, dict] = {}
 JOBS_STATE_PATH = Path("data") / "jobs_state.json"
+_jobs_lock = threading.RLock()
 _jobs_persist_lock = threading.Lock()
 _last_jobs_save_ts = 0.0
+jobs_persistence_status: Dict[str, Any] = {
+    "ok": True,
+    "last_error": None,
+    "last_failed_at": None,
+    "last_saved_at": None,
+}
 
 
-def save_jobs_state(force: bool = False) -> None:
+def get_jobs_persistence_status() -> Dict[str, Any]:
+    """Return a copy of the latest jobs_state.json persistence health status."""
+    with _jobs_persist_lock:
+        return dict(jobs_persistence_status)
+
+
+def get_job_cancel_event(job: dict) -> threading.Event:
+    """Get or create the unified threading.Event cancellation token for a job."""
+    with _jobs_lock:
+        ev = job.get("_cancel_event")
+        if not isinstance(ev, threading.Event):
+            ev = threading.Event()
+            job["_cancel_event"] = ev
+        if job.get("cancelled"):
+            ev.set()
+        return ev
+
+
+def cancel_job_state(job: dict) -> None:
+    """Mark a job cancelled under lock and signal its cancellation event immediately."""
+    with _jobs_lock:
+        job["cancelled"] = True
+        job["paused"] = False
+        ev = job.get("_cancel_event")
+        if not isinstance(ev, threading.Event):
+            ev = threading.Event()
+            job["_cancel_event"] = ev
+        ev.set()
+
+
+def snapshot_job(job_id: str) -> Optional[dict]:
+    """Return a deep-copied, JSON-safe snapshot of a job dict under lock."""
+    with _jobs_lock:
+        job = jobs.get(job_id)
+        if job is None:
+            return None
+        return copy.deepcopy({k: v for k, v in job.items() if not k.startswith("_")})
+
+
+def serialize_job_snapshot(job_id: str) -> Tuple[Optional[str], Optional[str]]:
+    """Serialize a clean snapshot of a job under lock for SSE streaming."""
+    with _jobs_lock:
+        job = jobs.get(job_id)
+        if job is None:
+            return None, None
+        clean = copy.deepcopy({k: v for k, v in job.items() if not k.startswith("_")})
+        return json.dumps(clean, ensure_ascii=False), clean.get("status")
+
+
+def snapshot_all_jobs() -> List[dict]:
+    """Return deep-copied, JSON-safe snapshots of all jobs under lock."""
+    with _jobs_lock:
+        return [
+            copy.deepcopy({k: v for k, v in j.items() if not k.startswith("_")})
+            for j in jobs.values()
+        ]
+
+
+def save_jobs_state(force: bool = False) -> bool:
     """Persist all jobs to data/jobs_state.json so progress survives crashes/restarts."""
     global _last_jobs_save_ts
     now = time.time()
     if not force and (now - _last_jobs_save_ts) < 2.0:
-        return
+        return bool(jobs_persistence_status.get("ok", True))
     with _jobs_persist_lock:
         _last_jobs_save_ts = now
-        snapshot = {}
-        for jid, j in list(jobs.items())[-80:]:
-            clean = {k: v for k, v in j.items() if not k.startswith("_")}
-            clean.setdefault("category", "translation")
-            clean.setdefault("updated_at", time.strftime("%Y-%m-%d %H:%M:%S"))
-            snapshot[jid] = clean
+        with _jobs_lock:
+            snapshot = {}
+            for jid, j in list(jobs.items())[-80:]:
+                clean = copy.deepcopy({k: v for k, v in j.items() if not k.startswith("_")})
+                clean.setdefault("category", "translation")
+                clean.setdefault("updated_at", time.strftime("%Y-%m-%d %H:%M:%S"))
+                snapshot[jid] = clean
         try:
             atomic_write_json(JOBS_STATE_PATH, snapshot)
-        except Exception:
-            pass
+            jobs_persistence_status["ok"] = True
+            jobs_persistence_status["last_error"] = None
+            jobs_persistence_status["last_saved_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            return True
+        except Exception as exc:
+            logger.exception("Failed to save jobs state to %s", JOBS_STATE_PATH)
+            jobs_persistence_status["ok"] = False
+            jobs_persistence_status["last_error"] = f"{type(exc).__name__}: {exc}"
+            jobs_persistence_status["last_failed_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            return False
 
 
-def load_jobs_state() -> None:
+def load_jobs_state() -> bool:
     """Load persisted jobs on startup and mark any interrupted running/queued jobs."""
     if not JOBS_STATE_PATH.exists():
-        return
+        return True
     try:
         data = json.loads(JOBS_STATE_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return
+    except Exception as exc:
+        logger.exception("Failed to load jobs state from %s", JOBS_STATE_PATH)
+        with _jobs_persist_lock:
+            jobs_persistence_status["ok"] = False
+            jobs_persistence_status["last_error"] = f"{type(exc).__name__}: {exc}"
+            jobs_persistence_status["last_failed_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        return False
     if not isinstance(data, dict):
-        return
+        msg = f"Invalid jobs_state.json root type: expected dict, got {type(data).__name__}"
+        logger.error(msg)
+        with _jobs_persist_lock:
+            jobs_persistence_status["ok"] = False
+            jobs_persistence_status["last_error"] = msg
+            jobs_persistence_status["last_failed_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        return False
     changed = False
-    for jid, j in data.items():
-        if not isinstance(j, dict):
-            continue
-        if j.get("status") in ("running", "queued"):
-            j["status"] = "interrupted"
-            j["message"] = "Interrompu (coupure/redémarrage) — cliquez Resume pour reprendre"
-            changed = True
-        j["_alive"] = False
-        jobs[jid] = j
+    with _jobs_lock:
+        for jid, j in data.items():
+            if not isinstance(j, dict):
+                continue
+            if j.get("status") in ("running", "queued"):
+                j["status"] = "interrupted"
+                j["message"] = "Interrompu (coupure/redémarrage) — cliquez Resume pour reprendre"
+                changed = True
+            j["_alive"] = False
+            j["_cancel_event"] = threading.Event()
+            jobs[jid] = j
     if changed:
         save_jobs_state(force=True)
+    return True
 
 
 load_jobs_state()
@@ -109,18 +207,19 @@ def update_job_progress(
 ) -> None:
     tot = max(1, tot)
     frac = min(1.0, max(0.0, cur / tot))
-    job["stage"] = stage
-    job["current"] = cur
-    job["total"] = tot
-    job["pct"] = min(100, max(0, int(round(pct_offset + frac * pct_span))))
-    job["message"] = message
-    job["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
     elapsed = time.time() - stage_start_ts
-    job["elapsed_sec"] = round(elapsed, 1)
-    if cur > 0 and cur < tot and elapsed > 0.3:
-        job["eta_sec"] = max(1, int(round((elapsed / cur) * (tot - cur))))
-    elif cur >= tot:
-        job["eta_sec"] = 0
+    with _jobs_lock:
+        job["stage"] = stage
+        job["current"] = cur
+        job["total"] = tot
+        job["pct"] = min(100, max(0, int(round(pct_offset + frac * pct_span))))
+        job["message"] = message
+        job["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        job["elapsed_sec"] = round(elapsed, 1)
+        if cur > 0 and cur < tot and elapsed > 0.3:
+            job["eta_sec"] = max(1, int(round((elapsed / cur) * (tot - cur))))
+        elif cur >= tot:
+            job["eta_sec"] = 0
     save_jobs_state(force=False)
 
 
@@ -176,8 +275,9 @@ def auto_detect_chapter_lang(target_dir: Path, meta: dict, slot_id: int = 0) -> 
         return LangEnum.EN
 
     all_imgs = sorted(
-        p for p in target_dir.iterdir()
-        if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS
+        (p for p in target_dir.iterdir()
+         if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS),
+        key=natural_sort_key,
     )
     if not all_imgs:
         raise ValueError(f"Cannot auto-detect language for empty chapter folder: {target_dir.name}")
@@ -215,18 +315,44 @@ def _resolve_ocr_and_canonical_lang(
     return resolved, to_ocr_lang(resolved)
 
 
-def cleanup_redundant_raw_images(target_dir: Path) -> int:
-    """Remove redundant root raw images once prepared/ slices exist, and drop debug_ocr/."""
+def cleanup_redundant_raw_images(target_dir: Path, require_ocr_verified: bool = True) -> int:
+    """Remove redundant root raw images once prepared/ slices AND verified OCR results exist, and drop debug_ocr/."""
     prep_dir = target_dir / "prepared"
     removed = 0
-    if prep_dir.exists() and any(p.is_file() and p.suffix.lower() in VALID_IMG_EXTS for p in prep_dir.iterdir()):
-        for p in target_dir.iterdir():
-            if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS:
+    has_prepared = prep_dir.exists() and any(
+        p.is_file() and p.suffix.lower() in VALID_IMG_EXTS for p in prep_dir.iterdir()
+    )
+    if has_prepared:
+        ocr_verified = True
+        if require_ocr_verified:
+            ocr_path = target_dir / "ocr_bubbles.json"
+            if not ocr_path.exists():
+                logger.warning("Skipping raw image cleanup for %s: ocr_bubbles.json missing", target_dir.name)
+                ocr_verified = False
+            else:
                 try:
-                    p.unlink()
-                    removed += 1
-                except Exception:
-                    pass
+                    ocr_data = read_capture_json(ocr_path, None, raise_on_error=True)
+                    ocr_verified = (
+                        isinstance(ocr_data, list)
+                        and len(ocr_data) > 0
+                        and all(isinstance(p, dict) and "image" in p and "bubbles" in p for p in ocr_data)
+                    )
+                    if not ocr_verified:
+                        logger.warning(
+                            "Skipping raw image cleanup for %s: ocr_bubbles.json failed structure check",
+                            target_dir.name,
+                        )
+                except StorageReadError as exc:
+                    logger.warning("Skipping raw image cleanup for %s: %s", target_dir.name, exc)
+                    ocr_verified = False
+        if ocr_verified:
+            for p in target_dir.iterdir():
+                if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS:
+                    try:
+                        p.unlink()
+                        removed += 1
+                    except Exception:
+                        pass
     dbg_dir = target_dir / "debug_ocr"
     if dbg_dir.exists():
         shutil.rmtree(dbg_dir, ignore_errors=True)
@@ -778,12 +904,25 @@ def _merge_manual_edits_into_pages(new_pages: List[dict], prev_pages: Optional[L
     return total_preserved
 
 
-def run_ocr_sync(target_dir: Path, req: OCRRequest, progress_cb=None, slot_id: int = 0) -> dict:
+def run_ocr_sync(
+    target_dir: Path,
+    req: OCRRequest,
+    progress_cb=None,
+    slot_id: int = 0,
+    cancel_event: Optional[threading.Event] = None,
+) -> dict:
     import smart_stitcher as ss
+
+    def _cancelled() -> bool:
+        return bool(cancel_event is not None and cancel_event.is_set())
+
+    if _cancelled():
+        raise RuntimeError("Job cancelled by user")
 
     vault.unpack_chapter_vault(target_dir)
     meta_path = target_dir / "chapter_info.json"
-    meta = read_capture_json(meta_path, {}) or {}
+    with folder_lock(target_dir):
+        meta = read_capture_json(meta_path, {}) or {}
 
     resolved_lang, ocr_lang = _resolve_ocr_and_canonical_lang(req.lang, target_dir, meta, slot_id=slot_id)
     eng = get_ocr_engine(ocr_lang, req.slice_height, req.overlap, req.min_score, slot_id=slot_id)
@@ -798,19 +937,26 @@ def run_ocr_sync(target_dir: Path, req: OCRRequest, progress_cb=None, slot_id: i
             str(prep_dir),
             text_det_fn=det_fn,
             progress_cb=progress_cb,
+            cancel_event=cancel_event,
         )
         if stitch_manifest.get("prepared_count", 0) > 0:
             ocr_input_dir = prep_dir
 
-    meta["lang"] = resolved_lang.value
-    meta["auto_stitch"] = bool(req.auto_stitch and stitch_manifest)
-    if stitch_manifest:
-        meta["stitch_manifest"] = stitch_manifest
-    atomic_write_json(meta_path, meta)
+    if _cancelled():
+        raise RuntimeError("Job cancelled by user")
+
+    with folder_lock(target_dir):
+        meta = read_capture_json(meta_path, {}) or {}
+        meta["lang"] = resolved_lang.value
+        meta["auto_stitch"] = bool(req.auto_stitch and stitch_manifest)
+        if stitch_manifest:
+            meta["stitch_manifest"] = stitch_manifest
+        atomic_write_json(meta_path, meta)
 
     files = sorted(
-        p for p in ocr_input_dir.iterdir()
-        if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS
+        (p for p in ocr_input_dir.iterdir()
+         if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS),
+        key=natural_sort_key,
     )
     ocr_workers = 2 if len(files) >= 3 else 1
     per_slot_threads = max(2, (os.cpu_count() or 8) // 3) if ocr_workers > 1 else 0
@@ -825,31 +971,56 @@ def run_ocr_sync(target_dir: Path, req: OCRRequest, progress_cb=None, slot_id: i
             eng_q.put(e)
 
         def _ocr_one(path_str: str) -> dict:
+            if _cancelled():
+                raise RuntimeError("Job cancelled by user")
             eng_item = eng_q.get()
             try:
+                if _cancelled():
+                    raise RuntimeError("Job cancelled by user")
                 return eng_item.process_image(path_str, None)
             finally:
                 eng_q.put(eng_item)
 
-        with ThreadPoolExecutor(max_workers=ocr_workers) as ex:
-            fut_map = {ex.submit(_ocr_one, str(f)): idx for idx, f in enumerate(files)}
+        ex = ThreadPoolExecutor(max_workers=ocr_workers)
+        fut_map: Dict[Future, int] = {}
+        try:
+            for idx, f in enumerate(files):
+                if _cancelled():
+                    break
+                fut_map[ex.submit(_ocr_one, str(f))] = idx
             done_ocr = 0
             for fut in as_completed(fut_map):
+                if _cancelled():
+                    for pending in fut_map:
+                        pending.cancel()
+                    raise RuntimeError("Job cancelled by user")
                 idx = fut_map[fut]
                 pages[idx] = fut.result()
                 done_ocr += 1
                 if progress_cb:
                     progress_cb(done_ocr, len(files), "ocr")
+            if _cancelled():
+                raise RuntimeError("Job cancelled by user")
+        finally:
+            for pending in fut_map:
+                pending.cancel()
+            ex.shutdown(wait=False, cancel_futures=True)
     else:
         for idx, f in enumerate(files):
+            if _cancelled():
+                raise RuntimeError("Job cancelled by user")
             if progress_cb:
                 progress_cb(idx + 1, len(files), "ocr")
             pages[idx] = engines[0].process_image(str(f), debug_out_path=None)
 
-    if not req.overwrite_manual_edits:
-        prev_pages = read_capture_json(target_dir / "translated_bubbles.json", None) or read_capture_json(target_dir / "ocr_bubbles.json", None)
-        _merge_manual_edits_into_pages(pages, prev_pages)
-    atomic_write_json(target_dir / "ocr_bubbles.json", pages)
+    if _cancelled():
+        raise RuntimeError("Job cancelled by user")
+
+    with folder_lock(target_dir):
+        if not req.overwrite_manual_edits:
+            prev_pages = read_capture_json(target_dir / "translated_bubbles.json", None) or read_capture_json(target_dir / "ocr_bubbles.json", None)
+            _merge_manual_edits_into_pages(pages, prev_pages)
+        atomic_write_json(target_dir / "ocr_bubbles.json", pages)
     if ocr_input_dir != target_dir:
         cleanup_redundant_raw_images(target_dir)
     total_bubbles = sum(p.get("num_bubbles", 0) for p in pages)
@@ -865,8 +1036,23 @@ def run_ocr_sync(target_dir: Path, req: OCRRequest, progress_cb=None, slot_id: i
     }
 
 
-def run_translate_sync(target_dir: Path, req: TranslateRequest, progress_cb=None, cancel_check=None) -> dict:
+def run_translate_sync(
+    target_dir: Path,
+    req: TranslateRequest,
+    progress_cb=None,
+    cancel_check=None,
+    cancel_event: Optional[threading.Event] = None,
+) -> dict:
     import translator as tr
+
+    def _cancelled() -> bool:
+        return bool(
+            (cancel_event is not None and cancel_event.is_set())
+            or (cancel_check is not None and cancel_check())
+        )
+
+    if _cancelled():
+        raise RuntimeError("Job cancelled by user")
 
     ocr_path = target_dir / "ocr_bubbles.json"
     if not ocr_path.exists():
@@ -1006,7 +1192,12 @@ def run_translate_sync(target_dir: Path, req: TranslateRequest, progress_cb=None
     }
 
 
-def run_typeset_sync(target_dir: Path, page_idx: Optional[int] = None, progress_cb=None) -> dict:
+def run_typeset_sync(
+    target_dir: Path,
+    page_idx: Optional[int] = None,
+    progress_cb=None,
+    cancel_event: Optional[threading.Event] = None,
+) -> dict:
     from typesetter import find_arabic_font, render_translated_image
 
     tr_path = target_dir / "translated_bubbles.json"
@@ -1021,6 +1212,8 @@ def run_typeset_sync(target_dir: Path, page_idx: Optional[int] = None, progress_
     indices = [page_idx] if page_idx is not None else list(range(len(pages)))
     rendered = []
     for step_i, idx in enumerate(indices):
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("Job cancelled by user")
         if idx < 0 or idx >= len(pages):
             raise HTTPException(status_code=404, detail=f"Page index out of range: {idx}")
         page = pages[idx]
@@ -1059,15 +1252,29 @@ def run_typeset_sync(target_dir: Path, page_idx: Optional[int] = None, progress_
     return {"ok": True, "folder": target_dir.name, "rendered": rendered, "font": font_path}
 
 
-def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: dict) -> dict:
-    """Turbo Overlapped Pipeline: 2-slot OpenVINO OCR overlapped with 6-slot Vulkan LLM & live typesetting."""
+def run_streaming_pipeline_sync(
+    target_dir: Path,
+    req: PipelineJobRequest,
+    job: dict,
+    cancel_event: Optional[threading.Event] = None,
+) -> dict:
+    """Turbo Overlapped Pipeline: 2-slot OpenVINO OCR overlapped with Vulkan LLM & live typesetting."""
     import smart_stitcher as ss
     import translator as tr
     from typesetter import find_arabic_font, render_translated_image
 
+    ev = cancel_event if cancel_event is not None else get_job_cancel_event(job)
+
+    def _cancelled() -> bool:
+        return ev.is_set() or bool(job.get("cancelled"))
+
+    if _cancelled():
+        return {"ok": False, "cancelled": True, "total_pages": 0, "total_bubbles": 0}
+
     vault.unpack_chapter_vault(target_dir)
     meta_path = target_dir / "chapter_info.json"
-    meta = read_capture_json(meta_path, {}) or {}
+    with folder_lock(target_dir):
+        meta = read_capture_json(meta_path, {}) or {}
 
     resolved_lang, ocr_lang = _resolve_ocr_and_canonical_lang(req.lang, target_dir, meta, slot_id=0)
 
@@ -1079,8 +1286,9 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
     pct_offset = 0
     prep_dir = target_dir / "prepared"
     existing_prep = sorted(
-        p for p in prep_dir.iterdir()
-        if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS
+        (p for p in prep_dir.iterdir()
+         if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS),
+        key=natural_sort_key,
     ) if prep_dir.exists() else []
 
     if req.resume and existing_prep:
@@ -1098,20 +1306,24 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
             str(prep_dir),
             text_det_fn=det_fn,
             progress_cb=_stitch_cb,
+            cancel_event=ev,
         )
         if stitch_manifest.get("prepared_count", 0) > 0:
             ocr_input_dir = prep_dir
         pct_offset = 6
 
-    meta["lang"] = resolved_lang.value
-    meta["auto_stitch"] = bool(req.auto_stitch and stitch_manifest)
-    if stitch_manifest:
-        meta["stitch_manifest"] = stitch_manifest
-    atomic_write_json(meta_path, meta)
+    with folder_lock(target_dir):
+        meta = read_capture_json(meta_path, {}) or {}
+        meta["lang"] = resolved_lang.value
+        meta["auto_stitch"] = bool(req.auto_stitch and stitch_manifest)
+        if stitch_manifest:
+            meta["stitch_manifest"] = stitch_manifest
+        atomic_write_json(meta_path, meta)
 
     files = sorted(
-        p for p in ocr_input_dir.iterdir()
-        if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS
+        (p for p in ocr_input_dir.iterdir()
+         if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS),
+        key=natural_sort_key,
     )
     total_pages = len(files)
     if total_pages == 0:
@@ -1120,14 +1332,13 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
     out_dir = target_dir / "translated"
     out_dir.mkdir(parents=True, exist_ok=True)
     font_path = find_arabic_font()
-    if ocr_input_dir != target_dir:
-        cleanup_redundant_raw_images(target_dir)
 
     tr_lang = to_translator_lang(resolved_lang)
     glossary = resolve_series_glossary(req.series, None)
     pool = tr.ThreadLocalHTTPPool(LLAMA_SERVER_URL)
     srv_info = tr.fetch_server_info(pool)
-    eff_llm_workers = max(req.workers, int(srv_info.get("total_slots") or 6))
+    total_slots = max(1, int(srv_info.get("total_slots") or 6))
+    eff_llm_workers = max(1, min(int(req.workers or total_slots), total_slots))
     tm_cache_path = "tm_cache.json"
     tm_cache = tr.load_json_dict(tm_cache_path)
     tm_lock = threading.Lock()
@@ -1169,17 +1380,32 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
                 ocr_q.put(e)
 
             def _ocr_worker(path_str: str) -> dict:
+                if _cancelled():
+                    raise RuntimeError("Job cancelled by user")
                 eng_item = ocr_q.get()
                 try:
+                    if _cancelled():
+                        raise RuntimeError("Job cancelled by user")
                     return eng_item.process_image(path_str, None)
                 finally:
                     ocr_q.put(eng_item)
 
             for i, f_path in enumerate(files):
+                if _cancelled():
+                    break
                 ocr_futs[i] = ocr_ex.submit(_ocr_worker, str(f_path))
+
+        def _llm_worker(g_idx: int, txt: str, eff_ctx: list, b_lang: str, use_ctx: bool):
+            if _cancelled():
+                raise RuntimeError("Job cancelled by user")
+            return tr.translate_one_instrumented(
+                pool, g_idx, txt, eff_ctx, b_lang, use_ctx, 120, glossary, tm_cache, tm_lock,
+            )
 
         def _enqueue_page_for_llm(p_idx: int, page_ocr_raw: dict) -> None:
             nonlocal ocr_saved_to_disk
+            if _cancelled():
+                return
             f_path = files[p_idx]
             page_ocr = json.loads(json.dumps(page_ocr_raw))
             page_ocr["image"] = str(f_path)
@@ -1190,6 +1416,8 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
             if not ocr_saved_to_disk and all(x is not None for x in ocr_pages_snapshot):
                 atomic_write_json(target_dir / "ocr_bubbles.json", ocr_pages_snapshot)
                 ocr_saved_to_disk = True
+                if ocr_input_dir != target_dir:
+                    cleanup_redundant_raw_images(target_dir)
 
             out_name = f"{f_path.stem}_ar.webp"
             out_file = out_dir / out_name
@@ -1224,10 +1452,9 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
                 dedup_key = (b_lang, txt, eff_ctx)
                 fut = dedup_futs.get(dedup_key)
                 if fut is None:
-                    fut = llm_ex.submit(
-                        tr.translate_one_instrumented,
-                        pool, g_idx, txt, list(eff_ctx), b_lang, use_ctx, 120, glossary, tm_cache, tm_lock,
-                    )
+                    if _cancelled():
+                        break
+                    fut = llm_ex.submit(_llm_worker, g_idx, txt, list(eff_ctx), b_lang, use_ctx)
                     dedup_futs[dedup_key] = fut
                 page_tasks.append((g_idx, b_idx, txt, list(eff_ctx), b_lang, use_ctx))
                 bubble_futs.append(fut)
@@ -1357,7 +1584,14 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
             ready_ocr = [p for p in ocr_pages_snapshot if p is not None]
             if ready_ocr:
                 atomic_write_json(target_dir / "ocr_bubbles.json", ready_ocr)
+                if not _cancelled() and ocr_input_dir != target_dir:
+                    cleanup_redundant_raw_images(target_dir)
     finally:
+        for f_ocr in ocr_futs:
+            if f_ocr is not None:
+                f_ocr.cancel()
+        for f_llm in dedup_futs.values():
+            f_llm.cancel()
         if ocr_ex is not None:
             ocr_ex.shutdown(wait=False, cancel_futures=True)
         llm_ex.shutdown(wait=False, cancel_futures=True)

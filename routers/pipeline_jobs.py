@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -25,6 +26,10 @@ from core.models import (
     TypesetRequest,
 )
 from core.pipeline_runtime import (
+    _jobs_lock,
+    cancel_job_state,
+    get_job_cancel_event,
+    get_jobs_persistence_status,
     jobs,
     ocr_lock,
     run_ocr_sync,
@@ -32,7 +37,9 @@ from core.pipeline_runtime import (
     run_translate_sync,
     run_typeset_sync,
     save_jobs_state,
+    serialize_job_snapshot,
     series_queue_lock,
+    snapshot_all_jobs,
     translate_lock,
     update_job_progress,
 )
@@ -103,6 +110,7 @@ async def start_ocr_batch_job(req: OCRBatchRequest):
         "current": 0,
         "total": len(req.folders),
         "cancelled": False,
+        "_cancel_event": threading.Event(),
         "error": None,
     }
     jobs[job_id] = job
@@ -139,6 +147,7 @@ async def start_ocr_batch_job(req: OCRBatchRequest):
                         ),
                         None,
                         slot_id,
+                        get_job_cancel_event(job),
                     )
                     done_count += 1
                     job["current"] = done_count
@@ -165,16 +174,17 @@ async def list_active_jobs(
     include_recent: bool = Query(False),
 ):
     """Return currently running (and optionally recently finished/paused/interrupted) background pipeline jobs."""
-    all_jobs = [{k: v for k, v in j.items() if not k.startswith("_")} for j in jobs.values()]
+    all_jobs = snapshot_all_jobs()
+    persistence = get_jobs_persistence_status()
     if folder:
         matched = [j for j in all_jobs if j.get("status") == "running" and j.get("folder") == folder]
-        return {"ok": True, "jobs": matched}
+        return {"ok": True, "jobs": matched, "persistence": persistence}
     if include_recent:
         active = [j for j in all_jobs if j.get("status") in ("running", "queued", "paused", "interrupted")]
         others = [j for j in all_jobs if j.get("status") not in ("running", "queued", "paused", "interrupted")][-20:]
-        return {"ok": True, "jobs": active + list(reversed(others))}
+        return {"ok": True, "jobs": active + list(reversed(others)), "persistence": persistence}
     active = [j for j in all_jobs if j.get("status") in ("running", "queued", "paused")]
-    return {"ok": True, "jobs": active}
+    return {"ok": True, "jobs": active, "persistence": persistence}
 
 
 @router.post("/api/jobs/series-pipeline")
@@ -215,6 +225,7 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
         "cancelled": False,
         "paused": False,
         "_alive": True,
+        "_cancel_event": threading.Event(),
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "error": None,
@@ -263,6 +274,7 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                     "completed_pages": [],
                     "cancelled": False,
                     "paused": False,
+                    "_cancel_event": get_job_cancel_event(job),
                     "error": None,
                 }
 
@@ -284,7 +296,13 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                 try:
                     async with ocr_lock:
                         async with translate_lock:
-                            await asyncio.to_thread(run_streaming_pipeline_sync, target_dir, ch_req, sub_job)
+                            await asyncio.to_thread(
+                                run_streaming_pipeline_sync,
+                                target_dir,
+                                ch_req,
+                                sub_job,
+                                get_job_cancel_event(job),
+                            )
                 finally:
                     sub_job["status"] = "cancelled" if job["cancelled"] else "done"
                     sync_task.cancel()
@@ -354,6 +372,7 @@ async def start_pipeline_job(req: PipelineJobRequest):
         "cancelled": False,
         "paused": False,
         "_alive": True,
+        "_cancel_event": threading.Event(),
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "error": None,
@@ -366,7 +385,13 @@ async def start_pipeline_job(req: PipelineJobRequest):
             if req.stream_pages and req.run_ocr and req.run_translate and req.run_typeset:
                 async with ocr_lock:
                     async with translate_lock:
-                        await asyncio.to_thread(run_streaming_pipeline_sync, target_dir, req, job)
+                        await asyncio.to_thread(
+                            run_streaming_pipeline_sync,
+                            target_dir,
+                            req,
+                            job,
+                            get_job_cancel_event(job),
+                        )
             else:
                 if req.run_ocr and not job["cancelled"]:
                     t0 = time.time()
@@ -388,6 +413,8 @@ async def start_pipeline_job(req: PipelineJobRequest):
                                 overwrite_manual_edits=req.overwrite_manual_edits,
                             ),
                             ocr_cb,
+                            0,
+                            get_job_cancel_event(job),
                         )
 
                 if req.run_translate and not job["cancelled"]:
@@ -412,6 +439,7 @@ async def start_pipeline_job(req: PipelineJobRequest):
                             ),
                             tr_cb,
                             lambda: job["cancelled"],
+                            get_job_cancel_event(job),
                         )
 
                 if req.run_typeset and not job["cancelled"]:
@@ -422,7 +450,13 @@ async def start_pipeline_job(req: PipelineJobRequest):
                     def ts_cb(cur, tot):
                         update_job_progress(job, "typeset", cur, tot, f"Typeset {cur}/{tot} pages", t0)
 
-                    await asyncio.to_thread(run_typeset_sync, target_dir, None, ts_cb)
+                    await asyncio.to_thread(
+                        run_typeset_sync,
+                        target_dir,
+                        None,
+                        ts_cb,
+                        get_job_cancel_event(job),
+                    )
 
             job["pct"] = 100 if not job["cancelled"] else job["pct"]
             job["eta_sec"] = 0
@@ -456,11 +490,11 @@ async def stream_job(job_id: str):
 
     async def _gen():
         while True:
-            job = jobs.get(job_id)
-            if not job:
+            payload_str, status = serialize_job_snapshot(job_id)
+            if payload_str is None:
                 break
-            yield f"data: {json.dumps(job, ensure_ascii=False)}\n\n"
-            if job["status"] in ("done", "error", "cancelled"):
+            yield f"data: {payload_str}\n\n"
+            if status in ("done", "error", "cancelled"):
                 break
             await asyncio.sleep(0.4)
 
@@ -469,14 +503,14 @@ async def stream_job(job_id: str):
 
 @router.post("/api/jobs/{job_id}/cancel")
 async def cancel_job(job_id: str):
-    job = jobs.get(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    job["cancelled"] = True
-    job["paused"] = False
-    if not job.get("_alive"):
-        job["status"] = "cancelled"
-        job["message"] = "Annulé"
+    with _jobs_lock:
+        job = jobs.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        cancel_job_state(job)
+        if not job.get("_alive"):
+            job["status"] = "cancelled"
+            job["message"] = "Annulé"
     save_jobs_state(force=True)
     return {"ok": True}
 

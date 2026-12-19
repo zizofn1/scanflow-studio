@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import threading
 import time
 import logging
@@ -20,6 +21,16 @@ _OV_CORE: Optional[ov.Core] = None
 _COMPILED_CACHE: Dict[Tuple[str, str, str, int], ov.CompiledModel] = {}
 
 VALID_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+_NAT_SORT_RE = re.compile(r"(\d+)")
+
+
+def _natural_sort_key(path: Path) -> tuple:
+    """Sort key ordering numeric runs numerically (1, 2, ..., 10 instead of 1, 10, 2)."""
+    return tuple(
+        (0, int(part)) if part.isdigit() else (1, part.lower())
+        for part in _NAT_SORT_RE.split(path.name)
+        if part
+    )
 
 
 @dataclass
@@ -429,8 +440,9 @@ class WebtoonOCREngine:
         """Kay-duwez chapitre kamel (dossier fih sowar mratbin)."""
         folder = Path(folder_path)
         files = sorted(
-            p for p in folder.iterdir()
-            if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS
+            (p for p in folder.iterdir()
+             if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS),
+            key=_natural_sort_key,
         )
         if debug_dir:
             os.makedirs(debug_dir, exist_ok=True)

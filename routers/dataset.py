@@ -26,7 +26,14 @@ from core.models import (
     to_ocr_lang,
 )
 from core.pipeline_runtime import get_ocr_engine, ocr_lock, run_ocr_sync
-from core.storage import atomic_write_json, resolve_capture_dir, safe_segment
+from core.storage import (
+    StorageReadError,
+    atomic_write_json,
+    get_folder_lock,
+    read_capture_json,
+    resolve_capture_dir,
+    safe_segment,
+)
 
 router = APIRouter()
 
@@ -229,12 +236,21 @@ async def dataset_collect(req: DatasetCollectRequest):
 
     if req.pages is not None:
         save_target = tr_path if tr_path.exists() else ocr_path
-        atomic_write_json(save_target, req.pages)
+        async with await get_folder_lock(target_dir.name):
+            atomic_write_json(save_target, req.pages)
         pages = req.pages
     elif tr_path.exists():
-        pages = json.loads(tr_path.read_text(encoding="utf-8"))
+        try:
+            async with await get_folder_lock(target_dir.name):
+                pages = read_capture_json(tr_path, None)
+        except StorageReadError as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
     elif ocr_path.exists():
-        pages = json.loads(ocr_path.read_text(encoding="utf-8"))
+        try:
+            async with await get_folder_lock(target_dir.name):
+                pages = read_capture_json(ocr_path, None)
+        except StorageReadError as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
     elif req.auto_ocr:
         async with ocr_lock:
             ocr_res = await asyncio.to_thread(

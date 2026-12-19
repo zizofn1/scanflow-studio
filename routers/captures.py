@@ -32,8 +32,10 @@ from core.pipeline_runtime import (
 )
 from core.settings import load_settings
 from core.storage import (
+    StorageReadError,
     atomic_write_json,
     get_folder_lock,
+    natural_sort_key,
     read_capture_json,
     record_chapter_link,
     record_discover_source,
@@ -214,10 +216,15 @@ async def list_captures():
         if not d.is_dir():
             continue
         all_files = vault.list_vault_files(d)
-        imgs = sorted(Path(f).name for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS)
-        prep_imgs = sorted(Path(f).name for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS)
+        imgs = sorted((Path(f).name for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
+        prep_imgs = sorted((Path(f).name for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
         has_typeset = any(f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS for f in all_files)
-        meta = read_capture_json(d / "chapter_info.json", {}) or {}
+        storage_error = None
+        try:
+            meta = read_capture_json(d / "chapter_info.json", {}) or {}
+        except StorageReadError as exc:
+            meta = {}
+            storage_error = str(exc)
         custom_cover = next((c for c in ("cover.webp", "cover.jpg", "cover.png") if c in all_files), None)
         if custom_cover:
             cover_url = f"/captures/{d.name}/{custom_cover}"
@@ -251,6 +258,7 @@ async def list_captures():
             "drive_verify_reason": meta.get("drive_verify_reason", ""),
             "local_images_purged": bool(meta.get("local_images_purged")),
             "read_confirmed_at": meta.get("read_confirmed_at"),
+            **({"storage_error": storage_error} if storage_error else {}),
         })
     return {"chapters": chapters}
 
@@ -280,10 +288,13 @@ async def lock_all_captures():
 async def get_capture_detail(folder: str):
     target_dir = resolve_capture_dir(folder)
     meta_path = target_dir / "chapter_info.json"
-    meta = read_capture_json(meta_path, {}) or {}
+    try:
+        meta = read_capture_json(meta_path, {}) or {}
+    except StorageReadError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
     all_files = set(vault.list_vault_files(target_dir))
-    raw_imgs = sorted(Path(f).name for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS and Path(f).stem != "cover")
-    prep_imgs = sorted(Path(f).name for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS)
+    raw_imgs = sorted((Path(f).name for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS and Path(f).stem != "cover"), key=natural_sort_key)
+    prep_imgs = sorted((Path(f).name for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
 
     if not prep_imgs and not raw_imgs and meta.get("drive_file_id") and gdrive_sync.is_authorized():
         try:
@@ -292,18 +303,23 @@ async def get_capture_detail(folder: str):
                 str(meta["drive_file_id"]),
                 target_dir / vault.VAULT_FILENAME,
             )
-            meta["local_images_purged"] = False
-            atomic_write_json(meta_path, meta)
+            async with await get_folder_lock(target_dir.name):
+                meta = read_capture_json(meta_path, {}) or {}
+                meta["local_images_purged"] = False
+                atomic_write_json(meta_path, meta)
             all_files = set(vault.list_vault_files(target_dir))
-            raw_imgs = sorted(Path(f).name for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS and Path(f).stem != "cover")
-            prep_imgs = sorted(Path(f).name for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS)
+            raw_imgs = sorted((Path(f).name for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS and Path(f).stem != "cover"), key=natural_sort_key)
+            prep_imgs = sorted((Path(f).name for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
         except Exception:
             pass
 
     use_prep = bool(prep_imgs)
     active_names = prep_imgs if use_prep else raw_imgs
-    ocr_pages = read_capture_json(target_dir / "ocr_bubbles.json", None)
-    translated_pages = read_capture_json(target_dir / "translated_bubbles.json", None)
+    try:
+        ocr_pages = read_capture_json(target_dir / "ocr_bubbles.json", None)
+        translated_pages = read_capture_json(target_dir / "translated_bubbles.json", None)
+    except StorageReadError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
     images_out = []
     for name in active_names:
@@ -347,15 +363,16 @@ async def confirm_chapter_read(folder: str, mark_previous_only: bool = Query(Fal
     """Rule 1: Record confirmed read timestamp (triggers 3-day local image auto-purge)."""
     target_dir = resolve_capture_dir(folder)
     meta_path = target_dir / "chapter_info.json"
-    meta = read_capture_json(meta_path, {}) or {}
-    now = time.time()
-    confirmed: List[str] = []
+    async with await get_folder_lock(target_dir.name):
+        meta = read_capture_json(meta_path, {}) or {}
+        now = time.time()
+        confirmed: List[str] = []
 
-    if not mark_previous_only:
-        if not meta.get("read_confirmed_at"):
-            meta["read_confirmed_at"] = now
-            atomic_write_json(meta_path, meta)
-        confirmed.append(target_dir.name)
+        if not mark_previous_only:
+            if not meta.get("read_confirmed_at"):
+                meta["read_confirmed_at"] = now
+                atomic_write_json(meta_path, meta)
+            confirmed.append(target_dir.name)
 
     series_key = (meta.get("series") or "").strip().lower()
     cur_num = parse_ch_num_simple(meta.get("chapter", ""), meta.get("title", ""), target_dir.name)
@@ -387,28 +404,32 @@ async def update_capture_bubbles(folder: str, req: BubblesUpdateRequest):
     tr_path = target_dir / "translated_bubbles.json"
     ocr_path = target_dir / "ocr_bubbles.json"
     target_file = tr_path if tr_path.exists() else ocr_path
-    existing_pages = read_capture_json(target_file, []) or []
-    for p_idx, page in enumerate(req.pages):
-        if not isinstance(page, dict):
-            continue
-        existing_bubbles = (
-            existing_pages[p_idx].get("bubbles", [])
-            if p_idx < len(existing_pages) and isinstance(existing_pages[p_idx], dict)
-            else []
-        )
-        for b_idx, bubble in enumerate(page.get("bubbles", [])):
-            if not isinstance(bubble, dict):
+    async with await get_folder_lock(target_dir.name):
+        try:
+            existing_pages = read_capture_json(target_file, []) or []
+        except StorageReadError as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+        for p_idx, page in enumerate(req.pages):
+            if not isinstance(page, dict):
                 continue
-            if bubble.get("edited_by") == "user":
-                continue
-            prev_b = existing_bubbles[b_idx] if b_idx < len(existing_bubbles) and isinstance(existing_bubbles[b_idx], dict) else None
-            if (
-                prev_b is None
-                or prev_b.get("edited_by") == "user"
-                or any(bubble.get(k) != prev_b.get(k) for k in ("text", "translation", "needs_review", "skip", "is_sfx"))
-            ):
-                bubble["edited_by"] = "user"
-    atomic_write_json(target_file, req.pages)
+            existing_bubbles = (
+                existing_pages[p_idx].get("bubbles", [])
+                if p_idx < len(existing_pages) and isinstance(existing_pages[p_idx], dict)
+                else []
+            )
+            for b_idx, bubble in enumerate(page.get("bubbles", [])):
+                if not isinstance(bubble, dict):
+                    continue
+                if bubble.get("edited_by") == "user":
+                    continue
+                prev_b = existing_bubbles[b_idx] if b_idx < len(existing_bubbles) and isinstance(existing_bubbles[b_idx], dict) else None
+                if (
+                    prev_b is None
+                    or prev_b.get("edited_by") == "user"
+                    or any(bubble.get(k) != prev_b.get(k) for k in ("text", "translation", "needs_review", "skip", "is_sfx"))
+                ):
+                    bubble["edited_by"] = "user"
+        atomic_write_json(target_file, req.pages)
     return {"ok": True, "saved": str(target_file)}
 
 
@@ -438,9 +459,9 @@ async def export_series_zip(
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
         for ch_idx, (num, d) in enumerate(resolved, 1):
             all_files = vault.list_vault_files(d)
-            tr_files = sorted(f for f in all_files if f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS)
-            prep_files = sorted(f for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS)
-            raw_files = sorted(f for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS)
+            tr_files = sorted((f for f in all_files if f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
+            prep_files = sorted((f for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
+            raw_files = sorted((f for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
             chosen = tr_files if (mode == "translated" and tr_files) else (prep_files or raw_files)
             ch_label = f"Ch_{int(num)}" if num == int(num) and num > 0 else f"Ch_{num}" if num > 0 else d.name[:30]
             prefix = f"{ch_idx:03d}_{safe_segment(ch_label, 'ch')}"

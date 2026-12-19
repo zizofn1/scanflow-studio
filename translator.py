@@ -355,23 +355,38 @@ BATCH_LINE_RE = re.compile(r"^\s*(?:\[(\d+)\]|(\d+)[\.\)])\s*(.+?)\s*$")
 
 
 def parse_numbered_batch(raw_output: str, expected_count: int) -> Dict[int, str]:
-    """Kay-khrej dict {0..expected_count-1: ar_text} men output m-raqqem."""
+    """Strictly parse `{0..expected_count-1: ar_text}` from numbered batch output.
+
+    Missing, duplicate, or out-of-range indices are omitted rather than shifted onto
+    adjacent bubbles. Unnumbered fallback is allowed only for single-item batches.
+    """
+    if expected_count <= 0:
+        return {}
     parsed: Dict[int, str] = {}
+    duplicates: set[int] = set()
+    saw_numbered = False
+    saw_out_of_range = False
     for line in raw_output.splitlines():
         line = line.strip()
         if not line:
             continue
         m = BATCH_LINE_RE.match(line)
         if m:
+            saw_numbered = True
             num = int(m.group(1) or m.group(2))
             idx = num - 1
-            if 0 <= idx < expected_count and idx not in parsed:
+            if idx < 0 or idx >= expected_count:
+                saw_out_of_range = True
+                continue
+            if idx in parsed or idx in duplicates:
+                duplicates.add(idx)
+                parsed.pop(idx, None)
+            else:
                 parsed[idx] = clean_output(m.group(3))
-    # Fallback: ila ma darsh tarqim walakin 3adad s-stoura huwa b dabt expected_count
-    if len(parsed) < expected_count:
+    if expected_count == 1 and not saw_numbered and not saw_out_of_range:
         non_empty = [clean_output(ln) for ln in raw_output.splitlines() if ln.strip()]
-        if len(non_empty) == expected_count and len(parsed) == 0:
-            return {i: non_empty[i] for i in range(expected_count)}
+        if len(non_empty) == 1:
+            return {0: non_empty[0]}
     return parsed
 
 
@@ -448,11 +463,9 @@ def load_json_dict(path: Optional[str]) -> Dict[str, str]:
 
 
 def save_json_dict(path: str, data: Dict[str, str]) -> None:
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(target.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, target)
+    from core.storage import atomic_write_json
+
+    atomic_write_json(Path(path), data)
 
 
 _ARABIC_SANITIZE_RULES = (
@@ -747,9 +760,11 @@ def translate_batch_instrumented(
 
     out_results: List[dict] = []
     for k, (idx, src_text, prev_ctx) in enumerate(batch_items):
+        missing_idx = k not in parsed
         ar = parsed.get(k, "")
         bad = (
-            not ar.strip()
+            missing_idx
+            or not ar.strip()
             or has_foreign_leak(ar, src_text)
             or has_runaway_repetition(ar)
             or (lang != "cn" and len(src_text) > 12 and len(ar) > len(src_text) * 4.0)
@@ -759,6 +774,8 @@ def translate_batch_instrumented(
                 pool, idx, src_text, prev_ctx, lang, False, max_ctx_chars, glossary, tm_cache, tm_lock
             )
             fb["batch_fallback"] = True
+            if not (fb.get("ar") or "").strip() or fb.get("error") is not None:
+                fb["needs_review"] = True
             out_results.append(fb)
         else:
             if tm_cache is not None:

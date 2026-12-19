@@ -9,7 +9,9 @@ an entire 50,000px chapter into RAM. Uses:
 
 import json
 import os
+import re
 import statistics
+import threading
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -18,6 +20,16 @@ import numpy as np
 from PIL import Image
 
 VALID_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+_NAT_SORT_RE = re.compile(r"(\d+)")
+
+
+def _natural_sort_key(path: Path) -> tuple:
+    """Sort key ordering numeric runs numerically (1, 2, ..., 10 instead of 1, 10, 2)."""
+    return tuple(
+        (0, int(part)) if part.isdigit() else (1, part.lower())
+        for part in _NAT_SORT_RE.split(path.name)
+        if part
+    )
 
 
 def load_image_safe(image_path: str) -> np.ndarray:
@@ -230,6 +242,7 @@ def stitch_and_slice_chapter(
     text_det_fn: Optional[Callable[[np.ndarray], List[List[int]]]] = None,
     safety_margin: int = 24,
     progress_cb: Optional[Callable[[int, int], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> dict:
     """
     Streams chapter images from `input_dir`, stitches them in a sliding vertical
@@ -246,8 +259,9 @@ def stitch_and_slice_chapter(
             old.unlink()
 
     files = sorted(
-        p for p in in_path.iterdir()
-        if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS
+        (p for p in in_path.iterdir()
+         if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS),
+        key=_natural_sort_key,
     )
     if not files:
         return {"dominant_width": 0, "source_count": 0, "prepared_count": 0, "slices": []}
@@ -310,6 +324,8 @@ def stitch_and_slice_chapter(
 
     total = len(files)
     for idx, f in enumerate(files):
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("Job cancelled by user")
         if progress_cb:
             progress_cb(idx + 1, total)
         try:
