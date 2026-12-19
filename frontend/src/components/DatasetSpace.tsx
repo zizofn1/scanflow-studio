@@ -8,18 +8,27 @@ import {
   getDatasetExportUrl,
   updateDatasetSample,
 } from '../services/api';
+import { AutoCollectorTab } from './AutoCollectorTab';
+
+export type DatasetTab = 'crops' | 'auto-collector';
 
 interface DatasetSpaceProps {
+  initialTab?: DatasetTab;
   onNotify: (title: string, description: string, variant?: 'info' | 'success' | 'warning' | 'error') => void;
   onLog: (source: string, message: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
 }
 
-export function DatasetSpace({ onNotify, onLog }: DatasetSpaceProps) {
+export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetSpaceProps) {
+  const [activeTab, setActiveTab] = useState<DatasetTab>(initialTab);
   const [stats, setStats] = useState<DatasetStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [langFilter, setLangFilter] = useState<'ALL' | LangCode>('ALL');
   const [draftTexts, setDraftTexts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   const loadStats = async () => {
     setLoading(true);
@@ -102,21 +111,56 @@ export function DatasetSpace({ onNotify, onLog }: DatasetSpaceProps) {
             OCR & Training Dataset Studio
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Curate verified bubble crops and ground-truth transcripts to fine-tune local PaddleOCR / MangaOCR models.
+            {activeTab === 'crops'
+              ? 'Curate verified bubble crops and ground-truth transcripts to fine-tune local PaddleOCR / MangaOCR models.'
+              : 'Multi-series queue: extract chapters, run OCR, and pack compressed WebP + JSON ZIP archives.'}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportDataset}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold whitespace-nowrap self-start sm:self-auto"
-        >
-          <Download className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Export Dataset</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <div className="inline-flex p-1 rounded-lg bg-slate-200/70 dark:bg-[#131722] border border-slate-200 dark:border-[#23293a]">
+            <button
+              type="button"
+              onClick={() => setActiveTab('crops')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                activeTab === 'crops'
+                  ? 'bg-white dark:bg-[#22293e] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              OCR Crops Dataset
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('auto-collector')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                activeTab === 'auto-collector'
+                  ? 'bg-white dark:bg-[#22293e] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Auto-Collector
+            </button>
+          </div>
+
+          {activeTab === 'crops' && (
+            <button
+              type="button"
+              onClick={handleExportDataset}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Export Dataset</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Stats Strip */}
+      {activeTab === 'auto-collector' ? (
+        <AutoCollectorTab onNotify={onNotify} onLog={onLog} />
+      ) : (
+        <>
+          {/* Stats Strip */}
       {stats && (
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-4">
@@ -279,6 +323,8 @@ export function DatasetSpace({ onNotify, onLog }: DatasetSpaceProps) {
             </article>
           ))}
         </div>
+      )}
+        </>
       )}
     </div>
   );

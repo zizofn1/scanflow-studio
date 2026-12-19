@@ -11,3 +11,4 @@ client_secret_*.json
 tm_cache.json
 __pycache__/
 *.pyc
+_trash/

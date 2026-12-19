@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -16,7 +16,6 @@ from core.config import (
     DATASET_DIR,
     FRONTEND_DIR,
     FRONTEND_DIST_DIR,
-    FRONTEND_LEGACY_DIR,
     GLOSSARIES_DIR,
     LLAMA_SERVER_URL,
 )
@@ -118,9 +117,7 @@ if (FRONTEND_DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST_DIR / "assets")), name="frontend_assets")
 if (FRONTEND_DIST_DIR / "src" / "assets").exists():
     app.mount("/src/assets", StaticFiles(directory=str(FRONTEND_DIST_DIR / "src" / "assets")), name="frontend_src_assets")
-if FRONTEND_LEGACY_DIR.exists():
-    app.mount("/static", StaticFiles(directory=str(FRONTEND_LEGACY_DIR)), name="static")
-elif FRONTEND_DIR.exists():
+if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
 
@@ -133,6 +130,8 @@ elif FRONTEND_DIR.exists():
 @app.get("/discover")
 @app.get("/glossaries")
 @app.get("/dataset-space")
+@app.get("/dataset-studio")
+@app.get("/auto-collector")
 @app.get("/settings")
 @app.get("/studio")
 @app.get("/studio/{folder:path}")
@@ -143,26 +142,7 @@ async def serve_frontend(folder: str = "", series_id: str = ""):
     idx = FRONTEND_DIR / "index.html"
     if idx.exists():
         return FileResponse(str(idx))
-    legacy = FRONTEND_LEGACY_DIR / "index.html"
-    if legacy.exists():
-        return FileResponse(str(legacy))
     return {"status": "ok", "message": "ScanFlow Studio API running."}
-
-
-@app.get("/dataset-studio")
-async def serve_dataset_studio():
-    ds_page = FRONTEND_LEGACY_DIR / "dataset.html"
-    if ds_page.exists():
-        return FileResponse(str(ds_page))
-    raise HTTPException(status_code=404, detail="dataset.html not found")
-
-
-@app.get("/auto-collector")
-async def serve_auto_collector():
-    page = FRONTEND_LEGACY_DIR / "auto_collector.html"
-    if page.exists():
-        return FileResponse(str(page))
-    raise HTTPException(status_code=404, detail="auto_collector.html not found")
 
 
 if __name__ == "__main__":
@@ -179,5 +159,5 @@ if __name__ == "__main__":
         port=8000,
         reload=reload_enabled,
         reload_includes=["*.py"] if reload_enabled else None,
-        reload_excludes=["data/*", "frontend/*", "frontend2/*", "models/*", "ocr-env/*"] if reload_enabled else None,
+        reload_excludes=["data/*", "frontend/*", "models/*", "ocr-env/*"] if reload_enabled else None,
     )

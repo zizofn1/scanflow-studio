@@ -1,3 +1,5 @@
+import type { ConcretePipelineLang } from '../utils/lang';
+
 export type SpaceId = 'library' | 'browse' | 'tagged' | 'jobs' | 'discover' | 'studio' | 'glossaries' | 'dataset' | 'settings';
 
 export interface CatalogTagEntry {
@@ -419,4 +421,51 @@ export interface SitesHealthResponse {
   updated_at: string | null;
   summary: SitesHealthSummary;
   sites: SiteHealthEntry[];
+}
+
+export interface AutoCollectorArchiveItem {
+  series: string;
+  filename: string;
+  title: string;
+  chapter: string;
+  lang: string;
+  total_pages: number;
+  total_bubbles: number;
+  size_mb: number;
+  download_url: string;
+}
+
+export interface AutoCollectorListResponse {
+  ok: boolean;
+  total_archives: number;
+  total_mb: number;
+  items: AutoCollectorArchiveItem[];
+}
+
+export interface AutoCollectorProcessRequest {
+  title: string;
+  url: string;
+  series: string;
+  chapter: string;
+  lang: ConcretePipelineLang;
+  auto_stitch: boolean;
+  webp_quality?: number;
+  images: Array<{ url: string }>;
+}
+
+export interface AutoCollectorProcessResponse {
+  ok: boolean;
+  series: string;
+  filename: string;
+  total_pages: number;
+  total_bubbles: number;
+  zip_bytes: number;
+  download_url: string;
+}
+
+export interface AutoCollectorChapterRef {
+  chapter: string;
+  title: string;
+  url?: string;
+  mdId?: string;
 }

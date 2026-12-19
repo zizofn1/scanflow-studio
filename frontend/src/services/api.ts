@@ -5,3 +5,4 @@ export * from './pipeline';
 export * from './gdrive';
 export * from './glossary';
 export * from './settings';
+export * from './autoCollector';

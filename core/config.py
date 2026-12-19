@@ -16,7 +16,6 @@ GLOSSARIES_DIR = Path("glossaries")
 PRIVATE_GLOSSARIES_DIR = GLOSSARIES_DIR / "private"
 FRONTEND_DIR = Path("frontend")
 FRONTEND_DIST_DIR = FRONTEND_DIR / "dist"
-FRONTEND_LEGACY_DIR = Path("frontend2")
 
 DISCOVER_SOURCES_PATH = Path("data") / "discover_sources.json"
 CHAPTERS_INDEX_PATH = Path("data") / "chapters_index.json"

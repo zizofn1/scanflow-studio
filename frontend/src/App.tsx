@@ -34,7 +34,7 @@ import { BrowseSpace } from './components/BrowseSpace';
 import { JobsSpace } from './components/JobsSpace';
 import { StudioSpace } from './components/studio/StudioSpace';
 import { GlossariesSpace } from './components/GlossariesSpace';
-import { DatasetSpace } from './components/DatasetSpace';
+import { DatasetSpace, type DatasetTab } from './components/DatasetSpace';
 import { SettingsSpace } from './components/SettingsSpace';
 import { CommandPalette } from './components/CommandPalette';
 
@@ -97,14 +97,24 @@ class SpaceErrorBoundary extends Component<
   }
 }
 
-function parseRouteFromLocation(): { space: SpaceId; folder: string | null; seriesId: string | null } {
+function parseRouteFromLocation(): {
+  space: SpaceId;
+  folder: string | null;
+  seriesId: string | null;
+  datasetTab?: DatasetTab;
+} {
   const path = (typeof window !== 'undefined' ? window.location.pathname : '/').replace(/\/+$/, '') || '/';
   if (path === '/browse') return { space: 'browse', folder: null, seriesId: null };
   if (path === '/tagged') return { space: 'tagged', folder: null, seriesId: null };
   if (path === '/jobs') return { space: 'jobs', folder: null, seriesId: null };
   if (path === '/discover') return { space: 'discover', folder: null, seriesId: null };
   if (path === '/glossaries') return { space: 'glossaries', folder: null, seriesId: null };
-  if (path === '/dataset-space') return { space: 'dataset', folder: null, seriesId: null };
+  if (path === '/dataset-space' || path === '/dataset-studio') {
+    return { space: 'dataset', folder: null, seriesId: null, datasetTab: 'crops' };
+  }
+  if (path === '/auto-collector') {
+    return { space: 'dataset', folder: null, seriesId: null, datasetTab: 'auto-collector' };
+  }
   if (path === '/settings') return { space: 'settings', folder: null, seriesId: null };
   if (path === '/studio') return { space: 'studio', folder: null, seriesId: null };
   if (path.startsWith('/studio/')) {
@@ -167,6 +177,9 @@ export default function App() {
   const [activeSpace, setActiveSpaceState] = useState<SpaceId>(initialRoute.space);
   const [pendingRouteFolder, setPendingRouteFolder] = useState<string | null>(initialRoute.folder);
   const [selectedSeriesId, setSelectedSeriesId] = useState<string | null>(initialRoute.seriesId);
+  const [datasetInitialTab, setDatasetInitialTab] = useState<DatasetTab>(
+    initialRoute.datasetTab ?? 'crops'
+  );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [studioHasUnsavedEdits, setStudioHasUnsavedEdits] = useState(false);
@@ -245,6 +258,9 @@ export default function App() {
       const r = parseRouteFromLocation();
       setActiveSpaceState(r.space);
       setSelectedSeriesId(r.seriesId);
+      if (r.datasetTab) {
+        setDatasetInitialTab(r.datasetTab);
+      }
       if (r.space === 'studio' && r.folder) {
         setPendingRouteFolder(r.folder);
       }
@@ -708,7 +724,9 @@ export default function App() {
             />
           )}
 
-          {activeSpace === 'dataset' && <DatasetSpace onNotify={notify} onLog={addLog} />}
+          {activeSpace === 'dataset' && (
+            <DatasetSpace initialTab={datasetInitialTab} onNotify={notify} onLog={addLog} />
+          )}
 
           {activeSpace === 'settings' && (
             <SettingsSpace
