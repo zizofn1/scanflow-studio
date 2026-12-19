@@ -8,7 +8,7 @@ from urllib.parse import quote, urljoin
 import httpx
 
 from core.config import DEFAULT_UA
-from sites.utils import playwright_extract_images
+from sites.utils import CloudflareBlockedError, detect_cloudflare, playwright_extract_images
 
 ORIGIN = "https://mihumh.com"
 _HEADERS = {
@@ -98,16 +98,31 @@ async def search_mihumh(client: httpx.AsyncClient, src: dict, query: str) -> Lis
     if not q:
         return []
     url = f"{ORIGIN}/search?q={quote(q)}"
+    last_err: Optional[Exception] = None
+    got_200 = False
     for _ in range(2):
         try:
             r = await client.get(url, headers=_HEADERS, timeout=15.0, follow_redirects=True)
+            if detect_cloudflare(response=r):
+                raise CloudflareBlockedError(
+                    url=str(r.url),
+                    status_code=r.status_code,
+                    reason=f"cloudflare_http_{r.status_code}",
+                )
             if r.status_code != 200:
+                last_err = RuntimeError(f"HTTP {r.status_code}")
                 continue
+            got_200 = True
             items = _parse_cards(r.text, limit=20)
             if items:
                 return items
-        except Exception:
+        except CloudflareBlockedError:
+            raise
+        except Exception as e:
+            last_err = e
             continue
+    if not got_200 and last_err is not None:
+        raise last_err
     return []
 
 
@@ -199,8 +214,19 @@ def parse_chapters_from_html(html: str, url: str) -> List[dict]:
 
 async def list_chapters(url: str) -> Optional[dict]:
     try:
-        async with httpx.AsyncClient(headers=_HEADERS, timeout=15.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(headers=_HEADERS, timeout=5.5, follow_redirects=True) as client:
             r = await client.get(url)
+            if detect_cloudflare(response=r):
+                return {
+                    "ok": False,
+                    "title": "",
+                    "synopsis": "",
+                    "series_url": str(r.url),
+                    "pages_scanned": 0,
+                    "chapters": [],
+                    "total": 0,
+                    "cloudflare_blocked": True,
+                }
             if r.status_code != 200:
                 return None
             html = r.text

@@ -11,6 +11,7 @@ from core.config import DEFAULT_UA, SITE_HEALTH_PATH
 from core.http_images import fetch_image_bytes_smart, infer_referer
 from core.storage import atomic_write_json
 from sites import BUILTIN_ADAPTERS, SiteAdapter, get_adapter_for_source
+from sites.utils import detect_cloudflare
 
 TARGET_SITES: List[dict] = [
     {"key": "comix.li", "id": "custom:comix.li", "label": "comix.li", "host": "comix.li", "origin": "https://comix.li"},
@@ -93,14 +94,9 @@ def _compute_summary(sites: List[dict]) -> dict:
 
 async def _probe_cloudflare(client: httpx.AsyncClient, url: str) -> Tuple[bool, str]:
     try:
-        r = await client.get(url, timeout=6.0)
-        body_snippet = (r.text[:4000] if r.text else "").lower()
-        server_hdr = (r.headers.get("server") or "").lower()
-        has_cf_marker = any(m in body_snippet for m in _CF_MARKERS)
-        if r.status_code in (403, 503, 429) and (has_cf_marker or "cloudflare" in server_hdr or r.headers.get("cf-ray")):
+        r = await client.get(url, timeout=5.5)
+        if detect_cloudflare(response=r):
             return True, f"cloudflare_http_{r.status_code}"
-        if has_cf_marker and r.status_code in (200, 403, 503):
-            return True, f"cloudflare_challenge_{r.status_code}"
         return False, f"http_{r.status_code}"
     except Exception as e:
         return False, f"{type(e).__name__}: {str(e)[:80]}"
@@ -226,7 +222,14 @@ async def audit_single_site(site_def: dict, timeout_per_stage: float = 25.0) -> 
                 )
                 dt = int((time.perf_counter() - t0) * 1000)
                 images = res.get("images") if isinstance(res, dict) else None
-                if images and isinstance(images, list) and len(images) > 0:
+                if isinstance(res, dict) and res.get("cloudflare_blocked"):
+                    stages["extract"] = {
+                        "status": "cf",
+                        "count": 0,
+                        "latency_ms": dt,
+                        "reason": "cloudflare_blocked",
+                    }
+                elif images and isinstance(images, list) and len(images) > 0:
                     img_url = str(images[0])
                     stages["extract"] = {
                         "status": "ok",

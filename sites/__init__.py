@@ -5,9 +5,15 @@ from urllib.parse import urlparse
 
 import httpx
 
+from core.ext_cache import get_cached_chapters, normalize_series_url, set_cached_chapters
 from sites import comix, mangadex, mihumh, naver, webtoons, wp_generic
 from sites.discovery import analyze_site_url
-from sites.utils import playwright_extract_images, playwright_list_chapters
+from sites.utils import (
+    CloudflareBlockedError,
+    detect_cloudflare,
+    playwright_extract_images,
+    playwright_list_chapters,
+)
 
 
 class SiteAdapter:
@@ -293,16 +299,46 @@ async def browse_custom_site(client: httpx.AsyncClient, src: dict, genre: str, s
     return await get_adapter_for_source(src).browse(client, genre, sort, page)
 
 
-async def list_chapters_for_url(url: str, max_pages: int = 30) -> dict:
+async def list_chapters_for_url(url: str, max_pages: int = 30, use_cache: bool = True) -> dict:
+    if use_cache:
+        cached = get_cached_chapters(url)
+        if cached is not None:
+            return cached
+
     adapter = get_adapter_for_url(url)
     res = await adapter.list_chapters(url, max_pages=max_pages)
-    if res:
-        return res
-    # Fallback for specialized adapters returning None (e.g. non-matching URL pattern)
-    res = await wp_generic.list_chapters_httpx(url)
-    if res:
-        return res
-    return await playwright_list_chapters(url, max_pages=max_pages)
+    if not res:
+        # Fallback for specialized adapters returning None (e.g. non-matching URL pattern)
+        res = await wp_generic.list_chapters_httpx(url)
+    if not res:
+        res = await playwright_list_chapters(url, max_pages=max_pages)
+
+    if isinstance(res, dict):
+        res.setdefault("cached", False)
+        res.setdefault("cloudflare_blocked", False)
+        if not res.get("cloudflare_blocked") and res.get("chapters"):
+            pages_scanned = int(res.get("pages_scanned") or 1)
+            set_cached_chapters(
+                url,
+                chapters=res["chapters"],
+                title=res.get("title") or "",
+                synopsis=res.get("synopsis") or "",
+                description=res.get("description") or "",
+                source="backend",
+                pages_scanned=pages_scanned,
+            )
+            series_url = res.get("series_url") or ""
+            if series_url and normalize_series_url(series_url) != normalize_series_url(url):
+                set_cached_chapters(
+                    series_url,
+                    chapters=res["chapters"],
+                    title=res.get("title") or "",
+                    synopsis=res.get("synopsis") or "",
+                    description=res.get("description") or "",
+                    source="backend",
+                    pages_scanned=pages_scanned,
+                )
+    return res
 
 
 async def extract_chapter_for_url(url: str) -> dict:
@@ -318,6 +354,7 @@ async def extract_chapter_for_url(url: str) -> dict:
 
 __all__ = [
     "BUILTIN_ADAPTERS",
+    "CloudflareBlockedError",
     "ComixAdapter",
     "MangaDexAdapter",
     "MihumhAdapter",
@@ -327,6 +364,7 @@ __all__ = [
     "WpGenericAdapter",
     "analyze_site_url",
     "browse_custom_site",
+    "detect_cloudflare",
     "extract_chapter_for_url",
     "get_adapter_for_source",
     "get_adapter_for_url",

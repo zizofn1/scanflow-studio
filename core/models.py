@@ -126,3 +126,12 @@ class OvernightQueueRequest(BaseModel):
     ocr_workers: int = 3
     collect_dataset: bool = True
     skip_existing: bool = True
+
+
+class ChapterCacheWriteRequest(BaseModel):
+    url: str
+    title: str = ""
+    synopsis: str = ""
+    description: str = ""
+    chapters: List[dict]
+    source: str = "extension"

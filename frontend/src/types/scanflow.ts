@@ -125,12 +125,39 @@ export interface MangaChapterListing {
   date?: string;
 }
 
+export type SearchSourceStatusState = 'ok' | 'cf' | 'fail';
+
+export interface SearchSourceStatus {
+  id: string;
+  label: string;
+  status: SearchSourceStatusState;
+  count: number;
+  latency_ms: number;
+  cloudflare_blocked?: boolean;
+  reason?: string;
+}
+
+export interface MangaSearchResponse {
+  ok: boolean;
+  query?: string;
+  count: number;
+  results: MangaSearchResult[];
+  source_status?: Record<string, SearchSourceStatus>;
+}
+
 export interface MangaChaptersResponse {
   ok: boolean;
   title: string;
   series_url: string;
-  total: number;
+  total?: number;
   chapters: MangaChapterListing[];
+  cloudflare_blocked?: boolean;
+  synopsis?: string;
+  description?: string;
+  cached?: boolean;
+  cache_source?: string;
+  cached_at?: number;
+  cache_age_sec?: number;
 }
 
 export interface CompletedStreamPage {

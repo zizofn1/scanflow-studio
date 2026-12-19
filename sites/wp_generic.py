@@ -9,7 +9,12 @@ from urllib.parse import quote_plus, urljoin, urlparse
 import httpx
 
 from core.config import AD_RE, DEFAULT_UA
-from sites.utils import extract_chapters_from_html, google_translate_text
+from sites.utils import (
+    CloudflareBlockedError,
+    detect_cloudflare,
+    extract_chapters_from_html,
+    google_translate_text,
+)
 
 
 async def search_custom_html(client: httpx.AsyncClient, src: dict, q: str) -> List[dict]:
@@ -18,14 +23,26 @@ async def search_custom_html(client: httpx.AsyncClient, src: dict, q: str) -> Li
     if not origin:
         return []
     results = []
+    cf_err: Optional[CloudflareBlockedError] = None
+    last_err: Optional[Exception] = None
+    got_200 = False
     for search_url in (
         f"{origin}/?s={quote_plus(q)}",
         f"{origin}/?s={quote_plus(q)}&post_type=wp-manga",
     ):
         try:
             r = await client.get(search_url, timeout=12.0)
+            if detect_cloudflare(response=r):
+                cf_err = CloudflareBlockedError(
+                    url=str(r.url),
+                    status_code=r.status_code,
+                    reason=f"cloudflare_http_{r.status_code}",
+                )
+                break
             if r.status_code != 200:
+                last_err = RuntimeError(f"HTTP {r.status_code}")
                 continue
+            got_200 = True
 
             class _SearchParser(HTMLParser):
                 def __init__(self):
@@ -82,8 +99,18 @@ async def search_custom_html(client: httpx.AsyncClient, src: dict, q: str) -> Li
                     break
             if results:
                 break
-        except Exception:
+        except CloudflareBlockedError as e:
+            cf_err = e
+            break
+        except Exception as e:
+            last_err = e
             continue
+    if results:
+        return results
+    if cf_err is not None:
+        raise cf_err
+    if not got_200 and last_err is not None:
+        raise last_err
     return results
 
 
@@ -221,8 +248,19 @@ async def list_chapters_httpx(url: str) -> Optional[dict]:
     parsed_init = urlparse(url)
     try:
         headers = {"User-Agent": DEFAULT_UA, "Referer": f"{parsed_init.scheme}://{parsed_init.netloc}/"}
-        async with httpx.AsyncClient(headers=headers, timeout=15.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(headers=headers, timeout=5.0, follow_redirects=True) as client:
             r = await client.get(url)
+            if detect_cloudflare(response=r):
+                return {
+                    "ok": False,
+                    "title": "",
+                    "synopsis": "",
+                    "series_url": str(r.url),
+                    "pages_scanned": 0,
+                    "chapters": [],
+                    "total": 0,
+                    "cloudflare_blocked": True,
+                }
             if r.status_code == 200 and r.text:
                 parsed_html = extract_chapters_from_html(r.text, str(r.url))
                 if len(parsed_html.get("chapters", [])) == 1 and "/read/" in parsed_html["chapters"][0].get("url", ""):
@@ -252,6 +290,7 @@ async def list_chapters_httpx(url: str) -> Optional[dict]:
                         "pages_scanned": 1,
                         "chapters": parsed_html["chapters"],
                         "total": len(parsed_html["chapters"]),
+                        "cloudflare_blocked": False,
                     }
     except Exception:
         pass
@@ -264,6 +303,17 @@ async def extract_images_httpx(url: str) -> Optional[dict]:
         gen_headers = {"User-Agent": DEFAULT_UA, "Referer": f"{parsed_u.scheme}://{parsed_u.netloc}/"}
         async with httpx.AsyncClient(headers=gen_headers, timeout=20.0, follow_redirects=True) as client:
             r = await client.get(url)
+            if detect_cloudflare(response=r):
+                return {
+                    "ok": False,
+                    "title": "",
+                    "url": str(r.url),
+                    "html": "",
+                    "images": [],
+                    "dom_images": [],
+                    "intercepted_images": [],
+                    "cloudflare_blocked": True,
+                }
             if r.status_code == 200 and r.text:
                 html = r.text
                 m_title = re.search(r"<title>(.*?)</title>", html, re.I | re.S)

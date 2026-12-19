@@ -18,6 +18,7 @@ import type {
   GlossaryEntryValue,
   HealthStatus,
   MangaChaptersResponse,
+  MangaSearchResponse,
   MangaSearchResult,
   PipelineJobEvent,
   PipelineRequest,
@@ -592,7 +593,7 @@ export async function runBatchOcr(folders: string[]): Promise<{ ok: boolean; cou
 export async function searchMangaOnline(
   query: string,
   source: SearchSource | string
-): Promise<{ ok: boolean; count: number; results: MangaSearchResult[] }> {
+): Promise<MangaSearchResponse> {
   if (!isDemoActive) {
     const params = new URLSearchParams({ q: query, source });
     const res = await fetchWithTimeout(`${API_BASE}/api/manga/search?${params.toString()}`, {}, 20000);
@@ -608,6 +609,7 @@ export async function searchMangaOnline(
             : `${API_BASE}/proxy-img?url=${encodeURIComponent(r.cover)}&referer=${encodeURIComponent(r.url)}`
           : '',
       })),
+      source_status: data.source_status || undefined,
     };
   }
 
@@ -634,6 +636,32 @@ export async function fetchMangaChapters(series: MangaSearchResult): Promise<Man
   }
   await new Promise((r) => setTimeout(r, 200));
   return buildDemoChapterListings(series);
+}
+
+export async function saveCachedMangaChapters(payload: {
+  url: string;
+  title?: string;
+  synopsis?: string;
+  description?: string;
+  chapters: MangaChaptersResponse['chapters'];
+  source?: string;
+}): Promise<{ ok: boolean; cached?: boolean; total?: number; expires_at?: number }> {
+  const res = await fetch(`${API_BASE}/api/manga/chapters/cache`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`Chapters cache write failed (${res.status})`);
+  return res.json();
+}
+
+export async function fetchCachedMangaChapters(
+  url: string
+): Promise<{ ok: boolean; hit: boolean } & Partial<MangaChaptersResponse>> {
+  const params = new URLSearchParams({ url });
+  const res = await fetchWithTimeout(`${API_BASE}/api/manga/chapters/cache?${params.toString()}`, {}, 4000);
+  if (!res.ok) throw new Error(`Chapters cache read failed (${res.status})`);
+  return res.json();
 }
 
 export async function extractChapterUrl(

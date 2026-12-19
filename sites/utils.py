@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 from html.parser import HTMLParser
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
@@ -12,6 +12,124 @@ from fastapi import HTTPException
 from playwright.async_api import Browser, Playwright, async_playwright
 
 from core.config import AD_RE, DEFAULT_UA
+
+CF_FAST_FAIL_TIMEOUT = 5.5
+PLAYWRIGHT_CHAPTERS_TIMEOUT = 25.0
+PLAYWRIGHT_EXTRACT_TIMEOUT = 30.0
+PLAYWRIGHT_ANALYZE_TIMEOUT = 20.0
+
+CF_CHALLENGE_MARKERS = (
+    "cf-chl",
+    "cf-turnstile",
+    "challenges.cloudflare.com/turnstile",
+    "/cdn-cgi/challenge-platform",
+    "challenge-platform",
+    "cf-browser-verification",
+    "attention required! | cloudflare",
+    "checking your browser before accessing",
+    "enable javascript and cookies to continue",
+    "__cf_chl_",
+    "cf-challenge-running",
+    "window._cf_chl_opt",
+)
+
+CF_TITLE_MARKERS = (
+    "just a moment",
+    "attention required",
+    "checking your browser",
+    "ddos-guard",
+)
+
+
+class CloudflareBlockedError(Exception):
+    """Raised when a site returns a Cloudflare/Turnstile challenge."""
+
+    def __init__(self, url: str = "", status_code: Optional[int] = None, reason: str = "cloudflare_blocked"):
+        super().__init__(reason)
+        self.url = url
+        self.status_code = status_code
+        self.reason = reason
+
+
+def detect_cloudflare(
+    status_code: Optional[int] = None,
+    body: str = "",
+    headers: Optional[Dict[str, str]] = None,
+    title: str = "",
+    response: Optional[Any] = None,
+) -> bool:
+    """Detect Cloudflare / Turnstile challenges from status code, headers, HTML body, or title."""
+    if response is not None:
+        if status_code is None:
+            sc = getattr(response, "status_code", None)
+            if sc is None:
+                sc = getattr(response, "status", None)
+            status_code = sc
+        if headers is None:
+            headers = getattr(response, "headers", None)
+        if not body:
+            raw_text = getattr(response, "text", None)
+            if isinstance(raw_text, str):
+                body = raw_text
+
+    hdrs = {str(k).lower(): str(v).lower() for k, v in (headers or {}).items()}
+    snippet = (body or "")[:8000].lower()
+    eff_title = (title or "").lower()
+    if not eff_title and snippet:
+        m_t = re.search(r"<title[^>]*>(.*?)</title>", snippet, re.S | re.I)
+        if m_t:
+            eff_title = re.sub(r"<[^>]+>", "", m_t.group(1)).strip().lower()
+
+    has_cf_mitigated = hdrs.get("cf-mitigated", "") == "challenge"
+    has_cf_header = (
+        "cloudflare" in hdrs.get("server", "")
+        or bool(hdrs.get("cf-ray"))
+        or has_cf_mitigated
+    )
+    has_cf_marker = any(m in snippet for m in CF_CHALLENGE_MARKERS)
+    has_cf_title = any(m in eff_title for m in CF_TITLE_MARKERS)
+
+    if has_cf_mitigated:
+        return True
+    if status_code in (403, 503) and (has_cf_header or has_cf_marker or has_cf_title):
+        return True
+    if status_code == 429 and has_cf_header and (has_cf_marker or has_cf_title):
+        return True
+    if has_cf_marker:
+        return True
+    if has_cf_title and (
+        "cloudflare" in snippet
+        or has_cf_header
+        or "just a moment" in eff_title
+        or "attention required" in eff_title
+    ):
+        return True
+    return False
+
+
+async def _close_playwright_resources(page: Any, context: Any, response_tasks: Optional[set] = None) -> None:
+    """Safely cancel pending tasks and close Playwright page/context."""
+    if response_tasks:
+        for t in list(response_tasks):
+            if not t.done():
+                t.cancel()
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*response_tasks, return_exceptions=True),
+                timeout=1.5,
+            )
+        except Exception:
+            pass
+    if page is not None:
+        try:
+            await asyncio.wait_for(page.close(), timeout=2.0)
+        except Exception:
+            pass
+    if context is not None:
+        try:
+            await asyncio.wait_for(context.close(), timeout=3.0)
+        except Exception:
+            pass
 
 _pw_instance: Optional[Playwright] = None
 _browser_instance: Optional[Browser] = None
@@ -275,13 +393,46 @@ async def enrich_latest_items(items: List[dict], headers: dict, limit: int = 24)
         pass
 
 
-async def playwright_list_chapters(url: str, max_pages: int = 30) -> dict:
-    """Fallback Playwright chapter-list scraper for JS-rendered series pages."""
+async def playwright_list_chapters(
+    url: str,
+    max_pages: int = 30,
+    overall_timeout: float = PLAYWRIGHT_CHAPTERS_TIMEOUT,
+    cf_timeout: float = CF_FAST_FAIL_TIMEOUT,
+) -> dict:
+    """Fallback Playwright chapter-list scraper with CF fast-fail and strict timeout/cleanup."""
     context = None
-    try:
+    page = None
+    goto_timeout_ms = int(min(cf_timeout, overall_timeout) * 1000)
+
+    def _cf_result(title: str = "", final_url: str = "") -> dict:
+        eff_url = final_url or url
+        return {
+            "ok": False,
+            "title": title,
+            "url": eff_url,
+            "series_url": eff_url,
+            "chapters": [],
+            "total": 0,
+            "cloudflare_blocked": True,
+        }
+
+    async def _run() -> dict:
+        nonlocal context, page
         browser = await get_browser()
         context = await browser.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
         page = await context.new_page()
+        cf_event = asyncio.Event()
+
+        def _on_resp(resp):
+            try:
+                req = getattr(resp, "request", None)
+                if req is None or getattr(req, "resource_type", "") == "document":
+                    if detect_cloudflare(status_code=resp.status, headers=resp.headers):
+                        cf_event.set()
+            except Exception:
+                pass
+
+        page.on("response", _on_resp)
         extract_js = """() => {
             const selectors = [
                 "li.wp-manga-chapter a", "#chapterlist li a", ".eplister li a", "#_listUl li a",
@@ -330,10 +481,41 @@ async def playwright_list_chapters(url: str, max_pages: int = 30) -> dict:
                 cur_url = f"{url}{'&' if '?' in url else '?'}page={page_num}"
             else:
                 break
-            await page.goto(cur_url, wait_until="domcontentloaded", timeout=35000)
+            try:
+                resp = await page.goto(cur_url, wait_until="domcontentloaded", timeout=goto_timeout_ms)
+            except Exception as goto_exc:
+                if page_num == 1:
+                    try:
+                        p_title = await page.title()
+                        p_html = (await page.content())[:8000]
+                        if cf_event.is_set() or detect_cloudflare(body=p_html, title=p_title):
+                            return _cf_result(p_title, page.url)
+                    except Exception:
+                        pass
+                    raise asyncio.TimeoutError(str(goto_exc)) from goto_exc
+                break
+
+            resp_status = resp.status if resp is not None else None
+            resp_headers = resp.headers if resp is not None else None
+            try:
+                page_title = await page.title()
+            except Exception:
+                page_title = ""
+            try:
+                page_html = (await page.content())[:8000]
+            except Exception:
+                page_html = ""
+            if cf_event.is_set() or detect_cloudflare(
+                status_code=resp_status,
+                body=page_html,
+                headers=resp_headers,
+                title=page_title,
+            ):
+                return _cf_result(page_title, page.url)
+
             await page.wait_for_timeout(1200)
             if page_num == 1:
-                series_title = await page.title()
+                series_title = page_title or await page.title()
                 final_url = page.url
             batch = await page.evaluate(extract_js)
             added_here = 0
@@ -344,36 +526,102 @@ async def playwright_list_chapters(url: str, max_pages: int = 30) -> dict:
                     added_here += 1
             if added_here == 0:
                 break
-        return {"ok": True, "title": series_title, "url": final_url, "chapters": all_chapters}
+        return {
+            "ok": True,
+            "title": series_title,
+            "url": final_url,
+            "series_url": final_url,
+            "chapters": all_chapters,
+            "total": len(all_chapters),
+            "cloudflare_blocked": False,
+        }
+
+    try:
+        return await asyncio.wait_for(_run(), timeout=overall_timeout)
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail=f"Playwright chapters timed out after {overall_timeout:.1f}s",
+        )
     except NotImplementedError:
         def _sync_chapters():
             from playwright.sync_api import sync_playwright
             with sync_playwright() as p:
                 b = p.chromium.launch(headless=True)
-                pg = b.new_page()
-                pg.goto(url, wait_until="domcontentloaded", timeout=35000)
-                pg.wait_for_timeout(1500)
-                res = extract_chapters_from_html(pg.content(), pg.url)
-                t = pg.title()
-                u_f = pg.url
-                b.close()
-                return {"ok": True, "title": t or res.get("title") or url, "url": u_f, "chapters": res.get("chapters") or []}
-        return await asyncio.to_thread(_sync_chapters)
+                ctx = None
+                pg = None
+                try:
+                    ctx = b.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
+                    pg = ctx.new_page()
+                    resp = pg.goto(url, wait_until="domcontentloaded", timeout=goto_timeout_ms)
+                    t = pg.title()
+                    html_snip = (pg.content() or "")[:8000]
+                    if detect_cloudflare(
+                        status_code=resp.status if resp is not None else None,
+                        body=html_snip,
+                        headers=resp.headers if resp is not None else None,
+                        title=t,
+                    ):
+                        return _cf_result(t, pg.url)
+                    pg.wait_for_timeout(1200)
+                    res = extract_chapters_from_html(pg.content(), pg.url)
+                    u_f = pg.url
+                    chapters = res.get("chapters") or []
+                    return {
+                        "ok": True,
+                        "title": t or res.get("title") or url,
+                        "url": u_f,
+                        "series_url": u_f,
+                        "chapters": chapters,
+                        "total": len(chapters),
+                        "cloudflare_blocked": False,
+                    }
+                finally:
+                    for obj in (pg, ctx, b):
+                        if obj is not None:
+                            try:
+                                obj.close()
+                            except Exception:
+                                pass
+
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(_sync_chapters), timeout=overall_timeout)
+        except asyncio.TimeoutError:
+            raise HTTPException(
+                status_code=504,
+                detail=f"Playwright chapters timed out after {overall_timeout:.1f}s",
+            )
     finally:
-        if context is not None:
-            try:
-                await context.close()
-            except Exception:
-                pass
+        await _close_playwright_resources(page, context)
 
 
-async def playwright_extract_images(url: str) -> dict:
-    """Fallback Playwright chapter image extractor for JS/lazy-loaded chapters."""
+async def playwright_extract_images(
+    url: str,
+    overall_timeout: float = PLAYWRIGHT_EXTRACT_TIMEOUT,
+    cf_timeout: float = CF_FAST_FAIL_TIMEOUT,
+) -> dict:
+    """Fallback Playwright chapter image extractor with CF fast-fail and strict timeout/cleanup."""
     intercepted_images: List[str] = []
     seen = set()
     context = None
+    page = None
     response_tasks = set()
-    try:
+    goto_timeout_ms = int(min(cf_timeout, overall_timeout) * 1000)
+
+    def _cf_result(title: str = "", final_url: str = "") -> dict:
+        return {
+            "ok": False,
+            "title": title,
+            "url": final_url or url,
+            "html": "",
+            "images": [],
+            "dom_images": [],
+            "intercepted_images": [],
+            "cloudflare_blocked": True,
+        }
+
+    async def _run() -> dict:
+        nonlocal context, page
         browser = await get_browser()
         context = await browser.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
         page = await context.new_page()
@@ -396,7 +644,23 @@ async def playwright_extract_images(url: str) -> dict:
             t.add_done_callback(response_tasks.discard)
 
         page.on("response", _handle_resp)
-        await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        resp = await page.goto(url, wait_until="domcontentloaded", timeout=goto_timeout_ms)
+        try:
+            init_title = await page.title()
+        except Exception:
+            init_title = ""
+        try:
+            init_html = (await page.content())[:8000]
+        except Exception:
+            init_html = ""
+        if detect_cloudflare(
+            status_code=resp.status if resp is not None else None,
+            body=init_html,
+            headers=resp.headers if resp is not None else None,
+            title=init_title,
+        ):
+            return _cf_result(init_title, page.url)
+
         await page.wait_for_timeout(1800)
         await page.evaluate("""async () => {
             for (let y = 0; y < document.body.scrollHeight + 1200; y += 700) {
@@ -443,13 +707,23 @@ async def playwright_extract_images(url: str) -> dict:
             if (isinstance(x, dict) and x.get("url")) or isinstance(x, str)
         ]
         return {
+            "ok": True,
             "title": title,
             "url": final_url,
             "html": html,
             "images": flat_imgs,
             "dom_images": dom_images,
             "intercepted_images": intercepted_images,
+            "cloudflare_blocked": False,
         }
+
+    try:
+        return await asyncio.wait_for(_run(), timeout=overall_timeout)
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail=f"Playwright extract timed out after {overall_timeout:.1f}s",
+        )
     except NotImplementedError:
         def _sync_extract():
             from playwright.sync_api import sync_playwright
@@ -457,65 +731,81 @@ async def playwright_extract_images(url: str) -> dict:
             seen_u = set()
             with sync_playwright() as p:
                 b = p.chromium.launch(headless=True)
-                ctx = b.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
-                pg = ctx.new_page()
+                ctx = None
+                pg = None
+                try:
+                    ctx = b.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
+                    pg = ctx.new_page()
 
-                def _on_r(resp):
-                    try:
-                        ct = (resp.headers.get("content-type") or "").lower()
-                        if resp.status == 200 and ct.startswith("image/") and "svg" not in ct:
-                            u = resp.url
-                            if u not in seen_u and not AD_RE.search(u):
-                                seen_u.add(u)
-                                img_urls.append(u)
-                    except Exception:
-                        pass
+                    def _on_r(resp):
+                        try:
+                            ct = (resp.headers.get("content-type") or "").lower()
+                            if resp.status == 200 and ct.startswith("image/") and "svg" not in ct:
+                                u = resp.url
+                                if u not in seen_u and not AD_RE.search(u):
+                                    seen_u.add(u)
+                                    img_urls.append(u)
+                        except Exception:
+                            pass
 
-                pg.on("response", _on_r)
-                pg.goto(url, wait_until="domcontentloaded", timeout=35000)
-                pg.wait_for_timeout(2000)
-                pg.evaluate("""async () => {
-                    for (let y = 0; y < document.body.scrollHeight + 1200; y += 800) {
-                        window.scrollTo(0, y);
-                        await new Promise(r => setTimeout(r, 140));
+                    pg.on("response", _on_r)
+                    resp = pg.goto(url, wait_until="domcontentloaded", timeout=goto_timeout_ms)
+                    t = pg.title()
+                    html_snip = (pg.content() or "")[:8000]
+                    if detect_cloudflare(
+                        status_code=resp.status if resp is not None else None,
+                        body=html_snip,
+                        headers=resp.headers if resp is not None else None,
+                        title=t,
+                    ):
+                        return _cf_result(t, pg.url)
+                    pg.wait_for_timeout(2000)
+                    pg.evaluate("""async () => {
+                        for (let y = 0; y < document.body.scrollHeight + 1200; y += 800) {
+                            window.scrollTo(0, y);
+                            await new Promise(r => setTimeout(r, 140));
+                        }
+                    }""")
+                    pg.wait_for_timeout(1200)
+                    t = pg.title()
+                    u_final = pg.url
+                    dom_imgs = pg.evaluate("""() => {
+                        return Array.from(document.querySelectorAll('img'))
+                            .filter(i => (i.naturalWidth || 0) >= 280 || (i.clientWidth || 0) >= 280)
+                            .map(i => i.getAttribute('data-src') || i.getAttribute('data-lazy-src') || i.src || '')
+                            .filter(Boolean);
+                    }""")
+                    merged = list(dict.fromkeys([x for x in (dom_imgs + img_urls) if x.startswith("http") and not AD_RE.search(x)]))
+                    return {
+                        "ok": True,
+                        "title": t or url,
+                        "url": u_final,
+                        "html": "",
+                        "images": merged,
+                        "dom_images": merged,
+                        "intercepted_images": merged,
+                        "cloudflare_blocked": False,
                     }
-                }""")
-                pg.wait_for_timeout(1200)
-                t = pg.title()
-                u_final = pg.url
-                dom_imgs = pg.evaluate("""() => {
-                    return Array.from(document.querySelectorAll('img'))
-                        .filter(i => (i.naturalWidth || 0) >= 280 || (i.clientWidth || 0) >= 280)
-                        .map(i => i.getAttribute('data-src') || i.getAttribute('data-lazy-src') || i.src || '')
-                        .filter(Boolean);
-                }""")
-                ctx.close()
-                b.close()
-                merged = list(dict.fromkeys([x for x in (dom_imgs + img_urls) if x.startswith("http") and not AD_RE.search(x)]))
-                return t, u_final, merged
+                finally:
+                    for obj in (pg, ctx, b):
+                        if obj is not None:
+                            try:
+                                obj.close()
+                            except Exception:
+                                pass
 
         try:
-            t_pw, u_pw, imgs_pw = await asyncio.to_thread(_sync_extract)
-            return {
-                "title": t_pw or url,
-                "url": u_pw,
-                "html": "",
-                "images": imgs_pw,
-                "dom_images": imgs_pw,
-                "intercepted_images": imgs_pw,
-            }
+            return await asyncio.wait_for(asyncio.to_thread(_sync_extract), timeout=overall_timeout)
+        except asyncio.TimeoutError:
+            raise HTTPException(
+                status_code=504,
+                detail=f"Playwright extract timed out after {overall_timeout:.1f}s",
+            )
         except Exception as e2:
             raise HTTPException(status_code=502, detail=f"Playwright extract error: {e2 or type(e2).__name__}")
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e) or type(e).__name__)
     finally:
-        for t in list(response_tasks):
-            if not t.done():
-                t.cancel()
-        if response_tasks:
-            await asyncio.gather(*response_tasks, return_exceptions=True)
-        if context is not None:
-            try:
-                await context.close()
-            except Exception:
-                pass
+        await _close_playwright_resources(page, context, response_tasks)

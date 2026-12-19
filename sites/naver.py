@@ -8,39 +8,42 @@ import httpx
 from fastapi import HTTPException
 
 from core.config import DEFAULT_UA
-from sites.utils import google_translate_text
+from sites.utils import CloudflareBlockedError, detect_cloudflare, google_translate_text
 
 
 async def search_naver_kr(client: httpx.AsyncClient, query: str) -> List[dict]:
     out: List[dict] = []
-    try:
-        r = await client.get(
-            "https://comic.naver.com/api/search/all",
-            params={"keyword": query},
-            headers={"Referer": "https://comic.naver.com/"},
+    r = await client.get(
+        "https://comic.naver.com/api/search/all",
+        params={"keyword": query},
+        headers={"Referer": "https://comic.naver.com/"},
+    )
+    if detect_cloudflare(response=r):
+        raise CloudflareBlockedError(
+            url=str(r.url),
+            status_code=r.status_code,
+            reason=f"cloudflare_http_{r.status_code}",
         )
-        if r.status_code != 200:
-            return []
-        data = r.json()
-        items = (data.get("searchWebtoonResult") or {}).get("searchViewList") or []
-        for it in items[:12]:
-            tid = it.get("titleId")
-            name = (it.get("titleName") or "").strip()
-            if not tid or not name:
-                continue
-            raw_cover = it.get("thumbnailUrl") or ""
-            cover = f"/proxy-img?url={quote(raw_cover, safe='')}&referer={quote('https://comic.naver.com/', safe='')}" if raw_cover else ""
-            out.append({
-                "title": name,
-                "url": f"https://comic.naver.com/webtoon/list?titleId={tid}",
-                "cover": cover,
-                "source": "naver_kr",
-                "source_label": "Naver KR",
-                "lang": "korean",
-                "chapters_count": it.get("articleTotalCount") or it.get("articleCount"),
-            })
-    except Exception:
-        pass
+    if r.status_code != 200:
+        raise RuntimeError(f"HTTP {r.status_code}")
+    data = r.json()
+    items = (data.get("searchWebtoonResult") or {}).get("searchViewList") or []
+    for it in items[:12]:
+        tid = it.get("titleId")
+        name = (it.get("titleName") or "").strip()
+        if not tid or not name:
+            continue
+        raw_cover = it.get("thumbnailUrl") or ""
+        cover = f"/proxy-img?url={quote(raw_cover, safe='')}&referer={quote('https://comic.naver.com/', safe='')}" if raw_cover else ""
+        out.append({
+            "title": name,
+            "url": f"https://comic.naver.com/webtoon/list?titleId={tid}",
+            "cover": cover,
+            "source": "naver_kr",
+            "source_label": "Naver KR",
+            "lang": "korean",
+            "chapters_count": it.get("articleTotalCount") or it.get("articleCount"),
+        })
     return out
 
 

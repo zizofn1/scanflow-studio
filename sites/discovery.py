@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 from typing import List
@@ -11,7 +12,13 @@ import httpx
 
 from core.config import DEFAULT_UA
 from core.storage import atomic_write_json, record_discover_source
-from sites.utils import extract_chapters_from_html, get_browser
+from sites.utils import (
+    PLAYWRIGHT_ANALYZE_TIMEOUT,
+    _close_playwright_resources,
+    detect_cloudflare,
+    extract_chapters_from_html,
+    get_browser,
+)
 
 
 PROFILE_DIR = Path("data") / "site_profiles"
@@ -114,6 +121,7 @@ async def analyze_site_url(url: str, max_pages: int = 20) -> dict:
         title = re.sub(r"\s+", " ", title).strip()
 
     framework = _detect_framework(html)
+    cf_blocked = detect_cloudflare(status_code=status_code, body=html, title=title)
     parsed_html = extract_chapters_from_html(html, final_url)
     chapters = parsed_html.get("chapters") or []
     if not title:
@@ -125,67 +133,76 @@ async def analyze_site_url(url: str, max_pages: int = 20) -> dict:
     image_urls = _extract_image_urls(html, final_url)
 
     # Playwright adds DOM and XHR/Fetch network evidence for JS-rendered sites.
-    try:
-        browser = await get_browser()
-        context = await browser.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
-        page = await context.new_page()
-        response_urls: List[dict] = []
+    if not cf_blocked:
+        context = None
+        page = None
 
-        async def on_response(response):
-            try:
-                content_type = (response.headers.get("content-type") or "").lower()
-                if response.status == 200 and (
-                    "json" in content_type or "/api/" in response.url.lower()
-                ):
-                    response_urls.append({
-                        "method": response.request.method,
-                        "url": response.url,
-                        "content_type": content_type,
-                        "status": response.status,
-                    })
-            except Exception:
-                pass
+        async def _pw_inspect():
+            nonlocal context, page, dom_images, dom_links
+            browser = await get_browser()
+            context = await browser.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
+            page = await context.new_page()
+            response_urls: List[dict] = []
 
-        page.on("response", on_response)
-        await page.goto(final_url, wait_until="domcontentloaded", timeout=35000)
-        await page.wait_for_timeout(1500)
-        await page.evaluate(
-            """async () => {
-                for (let y = 0; y < document.body.scrollHeight + 1200; y += 700) {
-                    window.scrollTo(0, y);
-                    await new Promise(r => setTimeout(r, 120));
-                }
-            }"""
-        )
-        await page.wait_for_timeout(1000)
+            async def on_response(response):
+                try:
+                    content_type = (response.headers.get("content-type") or "").lower()
+                    if response.status == 200 and (
+                        "json" in content_type or "/api/" in response.url.lower()
+                    ):
+                        response_urls.append({
+                            "method": response.request.method,
+                            "url": response.url,
+                            "content_type": content_type,
+                            "status": response.status,
+                        })
+                except Exception:
+                    pass
 
-        dom_links = await page.evaluate(
-            """() => Array.from(document.querySelectorAll("a[href]"))
-                .map(a => ({href: a.href, text: (a.textContent || "").replace(/\\s+/g, " ").trim()}))
-                .filter(x => x.href.startsWith("http") && /chapter|ch[-_/]|episode|ep[-_/]|\\b第\\d|\\d+화/i.test(x.href + " " + x.text))
-                .slice(0, 500)"""
-        )
-        dom_images = await page.evaluate(
-            """() => {
-                const attrs = ["data-url", "data-src", "data-lazy-src", "data-original", "src"];
-                return Array.from(document.querySelectorAll("img"))
-                    .map(img => {
-                        for (const attr of attrs) {
-                            const value = (img.getAttribute(attr) || "").trim();
-                            if (/^https?:/.test(value)) return value;
-                        }
-                        return "";
-                    })
-                    .filter(Boolean)
-                    .filter((value, index, all) => all.indexOf(value) === index);
-            }"""
-        )
-        for info in response_urls:
-            if _same_host(info["url"], host) or "api." in (urlparse(info["url"]).hostname or ""):
-                api_requests.append(info)
-        await context.close()
-    except Exception:
-        pass
+            page.on("response", on_response)
+            await page.goto(final_url, wait_until="domcontentloaded", timeout=15000)
+            await page.wait_for_timeout(1500)
+            await page.evaluate(
+                """async () => {
+                    for (let y = 0; y < document.body.scrollHeight + 1200; y += 700) {
+                        window.scrollTo(0, y);
+                        await new Promise(r => setTimeout(r, 120));
+                    }
+                }"""
+            )
+            await page.wait_for_timeout(1000)
+
+            dom_links = await page.evaluate(
+                """() => Array.from(document.querySelectorAll("a[href]"))
+                    .map(a => ({href: a.href, text: (a.textContent || "").replace(/\\s+/g, " ").trim()}))
+                    .filter(x => x.href.startsWith("http") && /chapter|ch[-_/]|episode|ep[-_/]|\\b第\\d|\\d+화/i.test(x.href + " " + x.text))
+                    .slice(0, 500)"""
+            )
+            dom_images = await page.evaluate(
+                """() => {
+                    const attrs = ["data-url", "data-src", "data-lazy-src", "data-original", "src"];
+                    return Array.from(document.querySelectorAll("img"))
+                        .map(img => {
+                            for (const attr of attrs) {
+                                const value = (img.getAttribute(attr) || "").trim();
+                                if (/^https?:/.test(value)) return value;
+                            }
+                            return "";
+                        })
+                        .filter(Boolean)
+                        .filter((value, index, all) => all.indexOf(value) === index);
+                }"""
+            )
+            for info in response_urls:
+                if _same_host(info["url"], host) or "api." in (urlparse(info["url"]).hostname or ""):
+                    api_requests.append(info)
+
+        try:
+            await asyncio.wait_for(_pw_inspect(), timeout=PLAYWRIGHT_ANALYZE_TIMEOUT)
+        except Exception:
+            pass
+        finally:
+            await _close_playwright_resources(page, context)
 
     for item in dom_links:
         href = item.get("href", "")
@@ -223,6 +240,7 @@ async def analyze_site_url(url: str, max_pages: int = 20) -> dict:
         "title": title,
         "page_type": page_type,
         "http_status": status_code,
+        "cloudflare_blocked": cf_blocked,
         "framework": framework,
         "scripts": scripts[:100],
         "chapters": chapters[:1000],

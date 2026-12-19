@@ -10,54 +10,57 @@ import httpx
 from fastapi import HTTPException
 
 from core.config import AD_RE, DEFAULT_UA
-from sites.utils import google_translate_text
+from sites.utils import CloudflareBlockedError, detect_cloudflare, google_translate_text
 
 
 async def search_webtoons(
     client: httpx.AsyncClient, query: str, lang_path: str, source_key: str, ocr_lang: str
 ) -> List[dict]:
     out: List[dict] = []
-    try:
-        r = await client.get(
-            f"https://www.webtoons.com/{lang_path}/search",
-            params={"keyword": query},
-            headers={"Referer": "https://www.webtoons.com/"},
+    r = await client.get(
+        f"https://www.webtoons.com/{lang_path}/search",
+        params={"keyword": query},
+        headers={"Referer": "https://www.webtoons.com/"},
+    )
+    if detect_cloudflare(response=r):
+        raise CloudflareBlockedError(
+            url=str(r.url),
+            status_code=r.status_code,
+            reason=f"cloudflare_http_{r.status_code}",
         )
-        if r.status_code != 200:
-            return []
-        seen_ids = set()
-        for m in re.finditer(r'<a\b[^>]*href=["\']([^"\']*title_no=(\d+)[^"\']*)["\'][^>]*>(.*?)</a>', r.text, re.S | re.I):
-            href, tid, inner = m.group(1), m.group(2), m.group(3)
-            if tid in seen_ids:
-                continue
-            subj_m = re.search(r'class=["\'][^"\']*\b(?:subj|title)\b[^"\']*["\'][^>]*>(.*?)</', inner, re.S | re.I)
-            img_m = re.search(r'<img[^>]+src=["\'](https?://[^"\']+)["\']', inner, re.I)
-            title = _html.unescape(re.sub(r"<[^>]+>", "", subj_m.group(1)).strip()) if subj_m else ""
-            if not title and img_m:
-                alt_m = re.search(r'alt=["\']([^"\']+)["\']', inner, re.I)
-                if alt_m:
-                    title = _html.unescape(alt_m.group(1).strip())
-            if not title:
-                continue
-            seen_ids.add(tid)
-            full_url = href if href.startswith("http") else f"https://www.webtoons.com{href}"
-            if "/list" not in full_url:
-                full_url = f"https://www.webtoons.com/{lang_path}/episodeList?titleNo={tid}"
-            raw_cover = img_m.group(1) if img_m else ""
-            cover = f"/proxy-img?url={quote(raw_cover, safe='')}&referer={quote('https://www.webtoons.com/', safe='')}" if raw_cover else ""
-            out.append({
-                "title": title,
-                "url": full_url,
-                "cover": cover,
-                "source": source_key,
-                "source_label": "Webtoons EN" if source_key == "webtoons_en" else "Webtoons ZH",
-                "lang": ocr_lang,
-                "chapters_count": None,
-            })
-            if len(out) >= 12:
-                break
-    except Exception:
-        pass
+    if r.status_code != 200:
+        raise RuntimeError(f"HTTP {r.status_code}")
+    seen_ids = set()
+    for m in re.finditer(r'<a\b[^>]*href=["\']([^"\']*title_no=(\d+)[^"\']*)["\'][^>]*>(.*?)</a>', r.text, re.S | re.I):
+        href, tid, inner = m.group(1), m.group(2), m.group(3)
+        if tid in seen_ids:
+            continue
+        subj_m = re.search(r'class=["\'][^"\']*\b(?:subj|title)\b[^"\']*["\'][^>]*>(.*?)</', inner, re.S | re.I)
+        img_m = re.search(r'<img[^>]+src=["\'](https?://[^"\']+)["\']', inner, re.I)
+        title = _html.unescape(re.sub(r"<[^>]+>", "", subj_m.group(1)).strip()) if subj_m else ""
+        if not title and img_m:
+            alt_m = re.search(r'alt=["\']([^"\']+)["\']', inner, re.I)
+            if alt_m:
+                title = _html.unescape(alt_m.group(1).strip())
+        if not title:
+            continue
+        seen_ids.add(tid)
+        full_url = href if href.startswith("http") else f"https://www.webtoons.com{href}"
+        if "/list" not in full_url:
+            full_url = f"https://www.webtoons.com/{lang_path}/episodeList?titleNo={tid}"
+        raw_cover = img_m.group(1) if img_m else ""
+        cover = f"/proxy-img?url={quote(raw_cover, safe='')}&referer={quote('https://www.webtoons.com/', safe='')}" if raw_cover else ""
+        out.append({
+            "title": title,
+            "url": full_url,
+            "cover": cover,
+            "source": source_key,
+            "source_label": "Webtoons EN" if source_key == "webtoons_en" else "Webtoons ZH",
+            "lang": ocr_lang,
+            "chapters_count": None,
+        })
+        if len(out) >= 12:
+            break
     return out
 
 

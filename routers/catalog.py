@@ -13,7 +13,9 @@ from fastapi.responses import Response
 
 import vault
 from core.config import CAPTURES_DIR, CATALOG_TAGS_PATH, DEFAULT_UA, VALID_IMG_EXTS
+from core.ext_cache import get_cached_chapters, invalidate_cached_chapters, set_cached_chapters
 from core.http_images import fetch_image_bytes_smart, get_proxy_client, infer_referer
+from core.models import ChapterCacheWriteRequest
 from core.storage import (
     atomic_write_json,
     load_custom_discover_sources,
@@ -23,6 +25,8 @@ from core.storage import (
 )
 from sites import (
     BUILTIN_ADAPTERS,
+    CloudflareBlockedError,
+    detect_cloudflare,
     extract_chapter_for_url,
     get_adapters_for_browse,
     get_adapters_for_search,
@@ -67,15 +71,72 @@ async def search_manga(
     headers = {"User-Agent": DEFAULT_UA}
     custom_sources = load_custom_discover_sources()
     adapters = get_adapters_for_search(source, custom_sources)
+
+    async def _search_adapter(client: httpx.AsyncClient, adapter):
+        t0 = time.perf_counter()
+        try:
+            items = await asyncio.wait_for(adapter.search(client, query), timeout=15.0)
+            dt_ms = int((time.perf_counter() - t0) * 1000)
+            safe_items = items if isinstance(items, list) else []
+            return safe_items, {
+                "id": adapter.id,
+                "label": adapter.label,
+                "status": "ok",
+                "count": len(safe_items),
+                "latency_ms": dt_ms,
+                "cloudflare_blocked": False,
+                "reason": "ok",
+            }
+        except CloudflareBlockedError as cf_err:
+            dt_ms = int((time.perf_counter() - t0) * 1000)
+            return [], {
+                "id": adapter.id,
+                "label": adapter.label,
+                "status": "cf",
+                "count": 0,
+                "latency_ms": dt_ms,
+                "cloudflare_blocked": True,
+                "reason": cf_err.reason or "cloudflare_blocked",
+            }
+        except asyncio.TimeoutError:
+            dt_ms = int((time.perf_counter() - t0) * 1000)
+            return [], {
+                "id": adapter.id,
+                "label": adapter.label,
+                "status": "fail",
+                "count": 0,
+                "latency_ms": dt_ms,
+                "cloudflare_blocked": False,
+                "reason": "timeout",
+            }
+        except Exception as exc:
+            dt_ms = int((time.perf_counter() - t0) * 1000)
+            return [], {
+                "id": adapter.id,
+                "label": adapter.label,
+                "status": "fail",
+                "count": 0,
+                "latency_ms": dt_ms,
+                "cloudflare_blocked": False,
+                "reason": f"{type(exc).__name__}: {str(exc)[:100]}",
+            }
+
     async with httpx.AsyncClient(headers=headers, timeout=15.0, follow_redirects=True) as client:
-        chunks = await asyncio.gather(*(a.search(client, query) for a in adapters), return_exceptions=True)
+        outcomes = await asyncio.gather(*(_search_adapter(client, a) for a in adapters))
 
     results: List[dict] = []
-    for ch in chunks:
-        if isinstance(ch, list):
-            results.extend(ch)
+    source_status: dict = {}
+    for items, status in outcomes:
+        results.extend(items)
+        source_status[status["id"]] = status
     await enrich_latest_items(results, headers, limit=24)
-    return {"ok": True, "query": query, "count": len(results), "results": results}
+    return {
+        "ok": True,
+        "query": query,
+        "count": len(results),
+        "results": results,
+        "source_status": source_status,
+    }
 
 
 @router.post("/api/series/fetch-cover")
@@ -399,27 +460,86 @@ async def trigger_sites_health_check(payload: Optional[dict] = Body(default=None
 async def list_manga_chapters(
     url: str = Query(..., description="URL de la page série du manga"),
     max_pages: int = Query(30, ge=1, le=60, description="Nombre max de pages à parcourir"),
+    refresh: bool = Query(False, description="Bypass 6h chapter cache"),
 ):
-    """Scrapes ALL chapter links across paginated manga series pages."""
-    return await list_chapters_for_url(url, max_pages=max_pages)
+    """Scrapes ALL chapter links across paginated manga series pages (with 6h cache)."""
+    return await list_chapters_for_url(url, max_pages=max_pages, use_cache=not refresh)
+
+
+@router.get("/api/manga/chapters/cache")
+async def get_manga_chapters_cache(url: str = Query(..., description="Series URL")):
+    """Return cached chapter list if present and within the 6-hour TTL."""
+    cached = get_cached_chapters(url)
+    if cached is None:
+        return {"ok": True, "hit": False, "chapters": []}
+    return {"ok": True, "hit": True, **cached}
+
+
+@router.post("/api/manga/chapters/cache")
+async def save_manga_chapters_cache(payload: ChapterCacheWriteRequest):
+    """Persist extension-fetched chapter lists to disk with a 6-hour TTL."""
+    raw_url = (payload.url or "").strip()
+    if not raw_url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="Invalid URL scheme")
+    if not payload.chapters:
+        raise HTTPException(status_code=400, detail="Chapters list cannot be empty")
+    entry = set_cached_chapters(
+        raw_url,
+        chapters=payload.chapters,
+        title=payload.title,
+        synopsis=payload.synopsis,
+        description=payload.description,
+        source=payload.source or "extension",
+    )
+    if entry is None:
+        raise HTTPException(status_code=400, detail="Unable to cache chapter list")
+    return {
+        "ok": True,
+        "cached": True,
+        "series_url": raw_url,
+        "total": len(payload.chapters),
+        "expires_at": entry["expires_at"],
+    }
+
+
+@router.delete("/api/manga/chapters/cache")
+async def delete_manga_chapters_cache(url: str = Query(..., description="Series URL")):
+    """Invalidate the cached chapter list for a series URL."""
+    deleted = invalidate_cached_chapters(url)
+    return {"ok": True, "deleted": deleted}
 
 
 @router.get("/api/chapters/list")
-async def list_series_chapters(url: str = Query(..., description="Series / Manga main page URL")):
+async def list_series_chapters(
+    url: str = Query(..., description="Series / Manga main page URL"),
+    refresh: bool = Query(False, description="Bypass 6h chapter cache"),
+):
     """Lightweight HTML parser that discovers all chapter links on a series/manga main page."""
     parsed_u = urlparse(url)
     if parsed_u.scheme not in ("http", "https"):
         raise HTTPException(status_code=400, detail="Invalid URL scheme")
+    if not refresh:
+        cached = get_cached_chapters(url)
+        if cached is not None:
+            return cached
     headers = {"User-Agent": DEFAULT_UA, "Referer": f"{parsed_u.scheme}://{parsed_u.netloc}/"}
     try:
-        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers=headers) as client:
+        async with httpx.AsyncClient(timeout=5.5, follow_redirects=True, headers=headers) as client:
             r = await client.get(url)
-            if r.status_code in (403, 503):
+            if detect_cloudflare(response=r):
                 return {"ok": False, "cloudflare_blocked": True, "chapters": [], "title": ""}
             if r.status_code != 200:
                 raise HTTPException(status_code=r.status_code, detail=f"Upstream HTTP {r.status_code}")
             res = extract_chapters_from_html(r.text, str(r.url))
-            return {"ok": True, "cloudflare_blocked": False, "url": str(r.url), **res}
+            chapters = res.get("chapters") or []
+            if chapters:
+                set_cached_chapters(
+                    url,
+                    chapters=chapters,
+                    title=res.get("title") or "",
+                    source="backend",
+                )
+            return {"ok": True, "cloudflare_blocked": False, "cached": False, "url": str(r.url), **res}
     except HTTPException:
         raise
     except Exception as e:

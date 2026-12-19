@@ -6,48 +6,51 @@ from urllib.parse import quote, urlparse
 
 import httpx
 
-from sites.utils import google_translate_text
+from sites.utils import CloudflareBlockedError, detect_cloudflare, google_translate_text
 
 _API_HEADERS = {"User-Agent": "ScanFlowStudio/1.0"}
 
 
 async def search_mangadex(client: httpx.AsyncClient, query: str) -> List[dict]:
     out: List[dict] = []
-    try:
-        r = await client.get(
-            "https://api.mangadex.org/manga",
-            params={"title": query, "limit": 12, "includes[]": "cover_art"},
-            headers=_API_HEADERS,
+    r = await client.get(
+        "https://api.mangadex.org/manga",
+        params={"title": query, "limit": 12, "includes[]": "cover_art"},
+        headers=_API_HEADERS,
+    )
+    if detect_cloudflare(response=r):
+        raise CloudflareBlockedError(
+            url=str(r.url),
+            status_code=r.status_code,
+            reason=f"cloudflare_http_{r.status_code}",
         )
-        if r.status_code != 200:
-            return []
-        for m in r.json().get("data", []):
-            mid = m.get("id")
-            attrs = m.get("attributes") or {}
-            titles = attrs.get("title") or {}
-            title = titles.get("en") or next(iter(titles.values()), "")
-            if not mid or not title:
-                continue
-            cover_fn = ""
-            for rel in m.get("relationships", []):
-                if rel.get("type") == "cover_art":
-                    cover_fn = (rel.get("attributes") or {}).get("fileName", "")
-                    break
-            raw_cover = f"https://uploads.mangadex.org/covers/{mid}/{cover_fn}.256.jpg" if cover_fn else ""
-            cover = f"/proxy-img?url={quote(raw_cover, safe='')}&referer={quote('https://mangadex.org/', safe='')}" if raw_cover else ""
-            orig_lang = attrs.get("originalLanguage", "en")
-            ocr_lang = "korean" if orig_lang == "ko" else "ch"
-            out.append({
-                "title": title,
-                "url": f"https://mangadex.org/title/{mid}",
-                "cover": cover,
-                "source": "mangadex",
-                "source_label": "MangaDex",
-                "lang": ocr_lang,
-                "chapters_count": None,
-            })
-    except Exception:
-        pass
+    if r.status_code != 200:
+        raise RuntimeError(f"HTTP {r.status_code}")
+    for m in r.json().get("data", []):
+        mid = m.get("id")
+        attrs = m.get("attributes") or {}
+        titles = attrs.get("title") or {}
+        title = titles.get("en") or next(iter(titles.values()), "")
+        if not mid or not title:
+            continue
+        cover_fn = ""
+        for rel in m.get("relationships", []):
+            if rel.get("type") == "cover_art":
+                cover_fn = (rel.get("attributes") or {}).get("fileName", "")
+                break
+        raw_cover = f"https://uploads.mangadex.org/covers/{mid}/{cover_fn}.256.jpg" if cover_fn else ""
+        cover = f"/proxy-img?url={quote(raw_cover, safe='')}&referer={quote('https://mangadex.org/', safe='')}" if raw_cover else ""
+        orig_lang = attrs.get("originalLanguage", "en")
+        ocr_lang = "korean" if orig_lang == "ko" else "ch"
+        out.append({
+            "title": title,
+            "url": f"https://mangadex.org/title/{mid}",
+            "cover": cover,
+            "source": "mangadex",
+            "source_label": "MangaDex",
+            "lang": ocr_lang,
+            "chapters_count": None,
+        })
     return out
 
 
