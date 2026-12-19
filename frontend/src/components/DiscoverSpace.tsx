@@ -35,6 +35,7 @@ interface DiscoverSpaceProps {
   onImportedChapter: (capture: CaptureSummary, openNow: boolean) => void;
   onNotify: (title: string, description: string, variant?: 'info' | 'success' | 'warning' | 'error') => void;
   onLog: (source: string, message: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
+  embedded?: boolean;
 }
 
 const DEFAULT_SOURCE_OPTIONS: Array<{ id: string; label: string }> = [
@@ -45,7 +46,7 @@ const DEFAULT_SOURCE_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'mangadex', label: 'MangaDex' },
 ];
 
-export function DiscoverSpace({ onImportedChapter, onNotify, onLog }: DiscoverSpaceProps) {
+export function DiscoverSpace({ onImportedChapter, onNotify, onLog, embedded = false }: DiscoverSpaceProps) {
   // Search state
   const [query, setQuery] = useState('');
   const [source, setSource] = useState<SearchSource>('all');
@@ -324,10 +325,12 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog }: DiscoverSp
       {/* Header & Unified Global Search Bar */}
       <section className="space-y-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Rechercher & Extraire
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          {!embedded && (
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+              Rechercher & Extraire
+            </h1>
+          )}
+          <p className={`text-xs sm:text-sm text-slate-500 dark:text-slate-400 ${embedded ? '' : 'mt-0.5'}`}>
             Extract chapters directly by URL, HTML source, local files, or from the Browser Extension inbox.
           </p>
         </div>

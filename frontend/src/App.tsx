@@ -3,11 +3,9 @@ import {
   Activity,
   AlertTriangle,
   BookMarked,
-  Bookmark,
   BookOpen,
   ChevronDown,
   ChevronUp,
-  Compass,
   Database,
   Flame,
   Layers,
@@ -20,33 +18,20 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  ActivityLogEntry,
-  CaptureDetail,
   CaptureSummary,
-  HealthStatus,
   PendingGlossaryDraft,
   SpaceId,
   StudioViewMode,
-  ToastItem,
 } from './types/scanflow';
-import {
-  cancelPipelineJob,
-  checkHealth,
-  collectChapterToDataset,
-  deleteCapture,
-  fetchAllJobs,
-  fetchCaptureDetail,
-  fetchCaptures,
-  fetchGlossarySeries,
-  runBatchOcr,
-  startSeriesPipelineJob,
-} from './services/api';
-import { groupCapturesBySeries } from './utils/grouping';
+import { startSeriesPipelineJob } from './services/api';
+import { useCaptures } from './hooks/useCaptures';
+import { REQUIRED_EXTENSION_VERSION, useExtensionVersion } from './hooks/useExtensionVersion';
+import { useHealth } from './hooks/useHealth';
+import { useJobs } from './hooks/useJobs';
+import { useToasts } from './hooks/useToasts';
 import { LibrarySpace } from './components/LibrarySpace';
 import { BrowseSpace } from './components/BrowseSpace';
-import { REQUIRED_EXTENSION_VERSION, useExtensionVersion } from './hooks/useExtensionVersion';
 import { JobsSpace } from './components/JobsSpace';
-import { DiscoverSpace } from './components/DiscoverSpace';
 import { StudioSpace } from './components/StudioSpace';
 import { GlossariesSpace } from './components/GlossariesSpace';
 import { DatasetSpace } from './components/DatasetSpace';
@@ -56,14 +41,15 @@ import { CommandPalette } from './components/CommandPalette';
 const NAV_ITEMS: Array<{ id: SpaceId; label: string; icon: typeof BookOpen }> = [
   { id: 'library', label: 'Library', icon: BookOpen },
   { id: 'browse', label: 'Catalogue', icon: Flame },
-  { id: 'tagged', label: 'Mes Tags', icon: Bookmark },
   { id: 'jobs', label: 'Jobs & Suivi', icon: Activity },
-  { id: 'discover', label: 'Discover & Extract', icon: Compass },
   { id: 'studio', label: 'Studio Reader', icon: Layers },
   { id: 'glossaries', label: 'Glossaries', icon: BookMarked },
   { id: 'dataset', label: 'OCR Dataset', icon: Database },
   { id: 'settings', label: 'Paramètres', icon: Settings },
 ];
+
+const isCatalogueAlias = (space: SpaceId) =>
+  space === 'browse' || space === 'tagged' || space === 'discover';
 
 class SpaceErrorBoundary extends Component<
   { resetKey: string; onBack: () => void; children: React.ReactNode },
@@ -159,43 +145,6 @@ export default function App() {
   useEffect(() => {
     setExtBannerDismissed(false);
   }, [extVersion.version]);
-  const [readChapters, setReadChapters] = useState<Set<string>>(() => {
-    try {
-      const arr = JSON.parse(localStorage.getItem('scanflow_read_chapters') || '[]');
-      return new Set(Array.isArray(arr) ? arr : []);
-    } catch {
-      return new Set();
-    }
-  });
-  const markChapterRead = useCallback((folder: string) => {
-    if (!folder) return;
-    setReadChapters((prev) => {
-      if (prev.has(folder)) return prev;
-      const next = new Set(prev);
-      next.add(folder);
-      try {
-        localStorage.setItem('scanflow_read_chapters', JSON.stringify(Array.from(next)));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
-
-  const unmarkChapterRead = useCallback((folder: string) => {
-    if (!folder) return;
-    setReadChapters((prev) => {
-      if (!prev.has(folder)) return prev;
-      const next = new Set(prev);
-      next.delete(folder);
-      try {
-        localStorage.setItem('scanflow_read_chapters', JSON.stringify(Array.from(next)));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
 
   useEffect(() => {
     try {
@@ -204,12 +153,63 @@ export default function App() {
       // ignore
     }
   }, [darkMode]);
+
+  // Sync Tailwind dark class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [darkMode]);
+
   const [activeSpace, setActiveSpaceState] = useState<SpaceId>(initialRoute.space);
   const [pendingRouteFolder, setPendingRouteFolder] = useState<string | null>(initialRoute.folder);
+  const [selectedSeriesId, setSelectedSeriesId] = useState<string | null>(initialRoute.seriesId);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [studioHasUnsavedEdits, setStudioHasUnsavedEdits] = useState(false);
   const [pendingGlossaryDraft, setPendingGlossaryDraft] = useState<PendingGlossaryDraft | null>(null);
+  const [autoTriggerToken, setAutoTriggerToken] = useState(0);
+  const [studioInitialView, setStudioInitialView] = useState<StudioViewMode>('lecture');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<'logs' | 'jobs'>('logs');
+
+  // Extracted state hooks
+  const { toasts, notify, logs, addLog } = useToasts();
+  const { jobs: bgJobs, runningJobsCount, refreshJobs, cancelJob } = useJobs();
+  const { health, refreshHealth } = useHealth({
+    onInitialCheck: (h) => {
+      if (!h.bridgeOnline) {
+        addLog('Bridge', '127.0.0.1:8000 inaccessible — Backend hors ligne.', 'warn');
+      } else {
+        addLog('Bridge', `Connecté au pont Python (${h.capturesCount} captures, LLM ${h.llamaOnline ? 'ON' : 'OFF'}).`, 'success');
+      }
+    },
+  });
+  const {
+    captures,
+    capturesError,
+    loadingCaptures,
+    glossarySeriesList,
+    readChapters,
+    markChapterRead,
+    unmarkChapterRead,
+    activeChapter,
+    activeDetail,
+    setActiveDetail,
+    loadingDetail,
+    seriesGroups,
+    activeSeriesChapters,
+    refreshCaptures,
+    refreshGlossaries,
+    reloadAll,
+    loadChapter,
+    deleteChapter,
+    addChapterToDataset,
+    batchOcrChapters,
+  } = useCaptures({ addLog, notify });
 
   useEffect(() => {
     if (!studioHasUnsavedEdits) return;
@@ -222,10 +222,10 @@ export default function App() {
   }, [studioHasUnsavedEdits]);
 
   const setActiveSpace = useCallback(
-    (space: SpaceId, folder?: string | null, seriesId?: string | null) => {
+    (space: SpaceId, folder?: string | null, seriesId?: string | null): boolean => {
       if (studioHasUnsavedEdits && (space !== 'studio' || (folder !== undefined && folder !== null))) {
         const ok = window.confirm('You have unsaved bubble edits in Studio. Leave without saving?');
-        if (!ok) return;
+        if (!ok) return false;
         setStudioHasUnsavedEdits(false);
       }
       setActiveSpaceState(space);
@@ -235,6 +235,7 @@ export default function App() {
           window.history.pushState({ space, folder: folder || null, seriesId: seriesId || null }, '', nextPath);
         }
       }
+      return true;
     },
     [studioHasUnsavedEdits]
   );
@@ -252,96 +253,6 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Health
-  const [health, setHealth] = useState<HealthStatus>({
-    online: false,
-    bridgeOnline: false,
-    llamaOnline: false,
-    capturesCount: 0,
-    lastChecked: 0,
-  });
-
-  // Core workspace state
-  const [captures, setCaptures] = useState<CaptureSummary[]>([]);
-  const [capturesError, setCapturesError] = useState<string | null>(null);
-  const [loadingCaptures, setLoadingCaptures] = useState(true);
-  const [selectedSeriesId, setSelectedSeriesId] = useState<string | null>(initialRoute.seriesId);
-  const [activeChapter, setActiveChapter] = useState<CaptureSummary | null>(null);
-  const [activeDetail, setActiveDetail] = useState<CaptureDetail | null>(null);
-  const [loadingDetail, setLoadingDetail] = useState(false);
-  const [autoTriggerToken, setAutoTriggerToken] = useState(0);
-  const [studioInitialView, setStudioInitialView] = useState<StudioViewMode>('lecture');
-  const [glossarySeriesList, setGlossarySeriesList] = useState<string[]>([]);
-
-  // Toasts & Collapsible Activity Drawer
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [logs, setLogs] = useState<ActivityLogEntry[]>([
-    {
-      id: 'init-1',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      level: 'info',
-      source: 'ScanFlow',
-      message: 'Workspace initialized. Polling local Python bridge (127.0.0.1:8000).',
-    },
-  ]);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<'logs' | 'jobs'>('logs');
-  const [bgJobs, setBgJobs] = useState<Array<Record<string, unknown>>>([]);
-
-  useEffect(() => {
-    let alive = true;
-    const poll = async () => {
-      const jobs = await fetchAllJobs();
-      if (alive) setBgJobs(jobs);
-    };
-    poll();
-    const id = setInterval(poll, 2000);
-    return () => {
-      alive = false;
-      clearInterval(id);
-    };
-  }, []);
-
-  const runningJobsCount = useMemo(
-    () => bgJobs.filter((j) => j.status === 'running').length,
-    [bgJobs]
-  );
-
-  const addLog = useCallback(
-    (source: string, message: string, level: ActivityLogEntry['level'] = 'info') => {
-      const entry: ActivityLogEntry = {
-        id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-        level,
-        source,
-        message,
-      };
-      setLogs((prev) => [entry, ...prev].slice(0, 80));
-    },
-    []
-  );
-
-  const notify = useCallback(
-    (title: string, description: string, variant: ToastItem['variant'] = 'info') => {
-      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, title, description, variant }]);
-      setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4200);
-    },
-    []
-  );
-
-  // Sync Tailwind dark class on <html>
-  useEffect(() => {
-    const root = document.documentElement;
-    if (darkMode) {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-  }, [darkMode]);
-
   // Ctrl+K / Cmd+K global shortcut for Command Palette
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -354,104 +265,22 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const refreshCaptures = useCallback(async () => {
-    try {
-      const list = await fetchCaptures();
-      setCaptures(list);
-      setCapturesError(null);
-      setActiveChapter((prev) => (prev ? list.find((c) => c.folder === prev.folder) || prev : null));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Impossible de contacter le backend local (127.0.0.1:8000).';
-      setCapturesError(msg);
-      addLog('Library', msg, 'error');
-    }
-  }, [addLog]);
-
-  const refreshGlossaries = useCallback(async () => {
-    try {
-      const list = await fetchGlossarySeries();
-      setGlossarySeriesList(list);
-    } catch (err) {
-      addLog('Glossaries', err instanceof Error ? err.message : 'Erreur chargement glossaires.', 'warn');
-    }
-  }, [addLog]);
-
   const retryLibraryConnection = useCallback(async () => {
-    setLoadingCaptures(true);
-    try {
-      const h = await checkHealth();
-      setHealth(h);
-      await Promise.all([refreshCaptures(), refreshGlossaries()]);
-      return h;
-    } finally {
-      setLoadingCaptures(false);
-    }
-  }, [refreshCaptures, refreshGlossaries]);
-
-  // Poll health & initial data bootstrap
-  useEffect(() => {
-    let active = true;
-
-    const bootstrap = async () => {
-      setLoadingCaptures(true);
-      try {
-        const h = await checkHealth();
-        if (!active) return;
-        setHealth(h);
-        if (!h.bridgeOnline) {
-          addLog('Bridge', '127.0.0.1:8000 inaccessible — Backend hors ligne.', 'warn');
-        } else {
-          addLog('Bridge', `Connecté au pont Python (${h.capturesCount} captures, LLM ${h.llamaOnline ? 'ON' : 'OFF'}).`, 'success');
-        }
-        await Promise.all([refreshCaptures(), refreshGlossaries()]);
-      } finally {
-        if (active) setLoadingCaptures(false);
-      }
-    };
-
-    bootstrap();
-
-    return () => {
-      active = false;
-    };
-  }, [addLog, refreshCaptures, refreshGlossaries]);
-
-  // Keep polling live local bridge every 15s
-  useEffect(() => {
-    let active = true;
-    const interval = setInterval(async () => {
-      const h = await checkHealth();
-      if (active) setHealth(h);
-    }, 15000);
-    return () => {
-      active = false;
-      clearInterval(interval);
-    };
-  }, []);
-
-  const seriesGroups = useMemo(() => groupCapturesBySeries(captures), [captures]);
+    const [h] = await Promise.all([refreshHealth(), reloadAll()]);
+    return h;
+  }, [refreshHealth, reloadAll]);
 
   const handleOpenChapter = useCallback(
     async (chapter: CaptureSummary, autoRun = false, openMode?: StudioViewMode) => {
+      if (!setActiveSpace('studio', chapter.folder)) return;
       setStudioInitialView(openMode || (autoRun ? 'webtoon' : 'lecture'));
-      setActiveChapter(chapter);
-      setActiveSpace('studio', chapter.folder);
       setMobileNavOpen(false);
-      setLoadingDetail(true);
-      try {
-        const detail = await fetchCaptureDetail(chapter.folder);
-        setActiveDetail(detail);
-        addLog('Studio', `Chapitre ouvert: ${chapter.title} (${detail.images.length} pages).`, 'info');
-        if (autoRun) {
-          setAutoTriggerToken((t) => t + 1);
-        }
-      } catch (err) {
-        notify('Failed to open chapter', err instanceof Error ? err.message : 'Unable to load pages.', 'error');
-      } finally {
-        setLoadingDetail(false);
+      const loaded = await loadChapter(chapter);
+      if (loaded && autoRun) {
+        setAutoTriggerToken((t) => t + 1);
       }
     },
-    [addLog, notify]
+    [loadChapter, setActiveSpace]
   );
 
   // Restore /studio/<folder> automatically after page reload or server restart
@@ -460,51 +289,18 @@ export default function App() {
     const match = captures.find((c) => c.folder === pendingRouteFolder);
     if (match) {
       setPendingRouteFolder(null);
-      handleOpenChapter(match, false);
+      void handleOpenChapter(match, false);
     }
   }, [pendingRouteFolder, captures, handleOpenChapter]);
 
-  const handleDeleteChapter = useCallback(
-    async (folder: string) => {
-      await deleteCapture(folder);
-      await refreshCaptures();
-      if (activeChapter?.folder === folder) {
-        setActiveChapter(null);
-        setActiveDetail(null);
-      }
-      addLog('Library', `Chapitre supprimé: ${folder}`, 'warn');
-      notify('Chapter removed', 'Deleted capture folder from workspace.', 'info');
-    },
-    [activeChapter?.folder, addLog, notify, refreshCaptures]
-  );
-
-  const handleAddToDataset = useCallback(
-    async (folder: string) => {
-      await collectChapterToDataset(folder);
-      await refreshCaptures();
-      addLog('Dataset', `Bulles OCR collectées pour ${folder}.`, 'success');
-      notify('Added to OCR Dataset', 'Bubble crops collected for training.', 'success');
-    },
-    [addLog, notify, refreshCaptures]
-  );
-
-  const handleBatchOcr = useCallback(
-    async (folders: string[]) => {
-      const res = await runBatchOcr(folders);
-      await refreshCaptures();
-      addLog('Batch OCR', `Batch OCR terminé sur ${res.count} chapitres.`, 'success');
-      notify('Batch OCR Complete', `Processed ${res.count} chapter(s) with Smart Stitch + OCR.`, 'success');
-    },
-    [addLog, notify, refreshCaptures]
-  );
-
-  const activeSeriesChapters = useMemo(() => {
-    if (!activeChapter) return [];
-    const group = seriesGroups.find(
-      (g) => g.name.toLowerCase() === (activeChapter.series || '').toLowerCase()
-    );
-    return group ? group.chapters : [];
-  }, [activeChapter, seriesGroups]);
+  const breadcrumbLabel =
+    activeSpace === 'tagged'
+      ? 'Catalogue / Mes Tags'
+      : activeSpace === 'discover'
+        ? 'Catalogue / Discover & Extract'
+        : activeSpace === 'studio' && activeChapter
+          ? `${NAV_ITEMS.find((n) => n.id === 'studio')?.label} / ${activeChapter.series}`
+          : NAV_ITEMS.find((n) => n.id === activeSpace)?.label;
 
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-[#0b0d14] text-slate-900 dark:text-[#eef2f9]">
@@ -533,7 +329,7 @@ export default function App() {
         <nav aria-label="Main workspaces" className="flex-1 p-3 space-y-1">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const isActive = activeSpace === item.id;
+            const isActive = item.id === 'browse' ? isCatalogueAlias(activeSpace) : activeSpace === item.id;
             return (
               <button
                 key={item.id}
@@ -613,7 +409,7 @@ export default function App() {
             <nav className="mt-3 space-y-1 flex-1">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
-                const isActive = activeSpace === item.id;
+                const isActive = item.id === 'browse' ? isCatalogueAlias(activeSpace) : activeSpace === item.id;
                 return (
                   <button
                     key={item.id}
@@ -660,10 +456,7 @@ export default function App() {
               <span className="lg:hidden font-extrabold text-sm text-slate-900 dark:text-white whitespace-nowrap">
                 ScanFlow
               </span>
-              <span className="hidden lg:inline">
-                {NAV_ITEMS.find((n) => n.id === activeSpace)?.label}
-                {activeSpace === 'studio' && activeChapter ? ` / ${activeChapter.series}` : ''}
-              </span>
+              <span className="hidden lg:inline">{breadcrumbLabel}</span>
             </div>
           </div>
 
@@ -811,9 +604,9 @@ export default function App() {
                 setActiveSpace('library', null, sid);
               }}
               onOpenChapter={handleOpenChapter}
-              onDeleteChapter={handleDeleteChapter}
-              onAddToDataset={handleAddToDataset}
-              onBatchOcr={handleBatchOcr}
+              onDeleteChapter={deleteChapter}
+              onAddToDataset={addChapterToDataset}
+              onBatchOcr={batchOcrChapters}
               readChapters={readChapters}
               onUnmarkChapterRead={unmarkChapterRead}
               onRefreshCaptures={refreshCaptures}
@@ -827,6 +620,7 @@ export default function App() {
                   });
                   setDrawerTab('jobs');
                   setDrawerOpen(true);
+                  void refreshJobs();
                   addLog('Auto All', `Série "${seriesName}" (${resume ? 'Resume' : 'Fresh'}) lancée (${res.total_chapters} chapitres).`, 'success');
                   notify('Auto All Série lancé', `${seriesName} — ${res.total_chapters} chapitres (du plus petit au plus grand).`, 'success');
                 } catch (err) {
@@ -838,10 +632,20 @@ export default function App() {
             />
           )}
 
-          {(activeSpace === 'browse' || activeSpace === 'tagged') && (
+          {isCatalogueAlias(activeSpace) && (
             <BrowseSpace
-              initialTab={activeSpace === 'tagged' ? 'tagged' : 'explore'}
-              onTabChange={(tab) => setActiveSpace(tab === 'tagged' ? 'tagged' : 'browse')}
+              initialTab={
+                activeSpace === 'tagged'
+                  ? 'tagged'
+                  : activeSpace === 'discover'
+                    ? 'discover'
+                    : 'explore'
+              }
+              onTabChange={(tab) =>
+                setActiveSpace(
+                  tab === 'tagged' ? 'tagged' : tab === 'discover' ? 'discover' : 'browse'
+                )
+              }
               libraryGroups={seriesGroups}
               onOpenLibrarySeries={(sid) => {
                 setSelectedSeriesId(sid);
@@ -861,24 +665,8 @@ export default function App() {
           {activeSpace === 'jobs' && (
             <JobsSpace
               jobs={bgJobs}
-              onRefreshJobs={async () => {
-                const next = await fetchAllJobs();
-                setBgJobs(next);
-              }}
+              onRefreshJobs={refreshJobs}
               onNotify={notify}
-            />
-          )}
-
-          {activeSpace === 'discover' && (
-            <DiscoverSpace
-              onImportedChapter={async (capture, openNow) => {
-                await refreshCaptures();
-                if (openNow) {
-                  handleOpenChapter(capture, false);
-                }
-              }}
-              onNotify={notify}
-              onLog={addLog}
             />
           )}
 
@@ -1071,10 +859,8 @@ export default function App() {
                             {status === 'running' && (
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  await cancelPipelineJob(jid);
-                                  const next = await fetchAllJobs();
-                                  setBgJobs(next);
+                                onClick={() => {
+                                  void cancelJob(jid);
                                 }}
                                 className="px-1.5 py-0.5 rounded bg-rose-600/85 hover:bg-rose-500 text-white text-[10px] font-semibold"
                               >

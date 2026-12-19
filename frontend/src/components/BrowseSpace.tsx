@@ -4,6 +4,7 @@ import {
   Bookmark,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Flame,
   RefreshCw,
   Search,
@@ -30,6 +31,7 @@ import {
   getTagKey,
   type TagFilterId,
 } from './SeriesChaptersModal';
+import { DiscoverSpace } from './DiscoverSpace';
 import { SitesHealthPanel } from './SitesHealthPanel';
 import { TaggedSpace } from './TaggedSpace';
 
@@ -37,8 +39,8 @@ interface BrowseSpaceProps {
   onImportedChapter: (capture: CaptureSummary, openNow: boolean, autoTranslate?: boolean) => Promise<void>;
   onNotify: (title: string, message: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
   onLog: (source: string, message: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
-  initialTab?: 'explore' | 'tagged' | 'health';
-  onTabChange?: (tab: 'explore' | 'tagged') => void;
+  initialTab?: 'explore' | 'tagged' | 'discover' | 'health';
+  onTabChange?: (tab: 'explore' | 'tagged' | 'discover') => void;
   libraryGroups?: SeriesGroup[];
   onOpenLibrarySeries?: (seriesId: string) => void;
 }
@@ -71,7 +73,7 @@ export function BrowseSpace({
   libraryGroups = [],
   onOpenLibrarySeries,
 }: BrowseSpaceProps) {
-  const [activeSubTab, setActiveSubTab] = useState<'explore' | 'tagged' | 'health'>(initialTab);
+  const [activeSubTab, setActiveSubTab] = useState<'explore' | 'tagged' | 'discover' | 'health'>(initialTab);
   const [siteOptions, setSiteOptions] = useState(DEFAULT_SITES);
   const [siteStates, setSiteStates] = useState<Record<string, 'neutral' | 'include' | 'exclude'>>({});
   const [genre, setGenre] = useState('all');
@@ -89,9 +91,9 @@ export function BrowseSpace({
     setActiveSubTab(initialTab);
   }, [initialTab]);
 
-  const switchSubTab = (tab: 'explore' | 'tagged' | 'health') => {
+  const switchSubTab = (tab: 'explore' | 'tagged' | 'discover' | 'health') => {
     setActiveSubTab(tab);
-    if (tab === 'explore' || tab === 'tagged') {
+    if (tab === 'explore' || tab === 'tagged' || tab === 'discover') {
       onTabChange?.(tab);
     }
   };
@@ -259,10 +261,18 @@ export function BrowseSpace({
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
             {activeSubTab === 'tagged' ? (
               <Bookmark className="h-5 w-5 text-indigo-500" aria-hidden="true" />
+            ) : activeSubTab === 'discover' ? (
+              <Compass className="h-5 w-5 text-indigo-500" aria-hidden="true" />
             ) : (
               <Flame className="h-5 w-5 text-indigo-500" aria-hidden="true" />
             )}
-            <span>{activeSubTab === 'tagged' ? 'Mes Manhwas Taggués' : 'Catalogue Multi-Sites'}</span>
+            <span>
+              {activeSubTab === 'tagged'
+                ? 'Mes Manhwas Taggués'
+                : activeSubTab === 'discover'
+                  ? 'Discover & Extract'
+                  : 'Catalogue Multi-Sites'}
+            </span>
           </h1>
           <div
             role="tablist"
@@ -305,6 +315,20 @@ export function BrowseSpace({
               >
                 {taggedVisibleCount}
               </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSubTab === 'discover'}
+              onClick={() => switchSubTab('discover')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                activeSubTab === 'discover'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Compass className="h-3.5 w-3.5" />
+              <span>Discover &amp; Extract</span>
             </button>
             <button
               type="button"
@@ -369,6 +393,15 @@ export function BrowseSpace({
           libraryGroups={libraryGroups}
           onOpenLibrarySeries={onOpenLibrarySeries}
           onTagsUpdated={setCatalogTags}
+        />
+      ) : activeSubTab === 'discover' ? (
+        <DiscoverSpace
+          embedded
+          onImportedChapter={(capture, openNow) => {
+            void onImportedChapter(capture, openNow, false);
+          }}
+          onNotify={onNotify}
+          onLog={onLog}
         />
       ) : (
         <>
