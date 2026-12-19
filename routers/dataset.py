@@ -23,6 +23,7 @@ from core.models import (
     DatasetCollectRequest,
     DatasetSampleUpdateRequest,
     OCRRequest,
+    to_ocr_lang,
 )
 from core.pipeline_runtime import get_ocr_engine, ocr_lock, run_ocr_sync
 from core.storage import atomic_write_json, resolve_capture_dir, safe_segment
@@ -40,7 +41,7 @@ def _auto_collect_ocr_and_compress(
     import cv2
     import smart_stitcher as ss
 
-    ocr_lang = "korean" if req.lang in ("korean", "kr") else "ch"
+    ocr_lang = to_ocr_lang(req.lang)
     eng = get_ocr_engine(ocr_lang, 2500, 200, 0.65)
 
     ocr_input_dir = work_dir

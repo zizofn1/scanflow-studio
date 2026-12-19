@@ -28,6 +28,7 @@ import {
   searchMangaOnline,
 } from '../services/api';
 import { parseChapterRange } from '../utils/grouping';
+import { inferPipelineLangFromUrl, toConcretePipelineLang } from '../utils/lang';
 import { CoverImage } from './CoverImage';
 
 interface DiscoverSpaceProps {
@@ -113,7 +114,7 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog }: DiscoverSp
             series: data.series || data.title || 'Captured Series',
             chapter: data.chapter || '1',
             url: data.url || directUrl,
-            lang: 'korean',
+            lang: 'kr',
             images: data.images.map((u: string) => ({ url: u })),
           });
           setCloudflareWarning(false);
@@ -175,7 +176,7 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog }: DiscoverSp
         series: selectedSeries.title,
         chapter: chapter.chapter,
         url: chapter.url,
-        lang: selectedSeries.lang === 'ZH' ? 'ch' : selectedSeries.lang === 'EN' ? 'en' : 'korean',
+        lang: toConcretePipelineLang(selectedSeries.lang),
         cover_url: selectedSeries.cover,
         images: ext.images.map((u) => ({ url: u })),
       });
@@ -213,7 +214,7 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog }: DiscoverSp
           series: ext.title.replace(/[-_]\d+$/, '') || 'Direct Extract',
           chapter: inferredChapter,
           url: directUrl.trim(),
-          lang: directUrl.includes('zh') ? 'ch' : directUrl.includes('/en/') ? 'en' : 'korean',
+          lang: inferPipelineLangFromUrl(directUrl),
           images: ext.images.map((u) => ({ url: u })),
         });
         onLog('Extractor', `${ext.images.length} planches extraites depuis ${directUrl.trim()}`, 'success');
@@ -239,7 +240,7 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog }: DiscoverSp
         series: 'Custom HTML Import',
         chapter: '1',
         url: '',
-        lang: 'korean',
+        lang: 'kr',
         images: unique.map((u) => ({ url: u })),
       });
       onNotify('Parsed image links', `Found ${unique.length} unique images ready to save to workspace.`, 'success');

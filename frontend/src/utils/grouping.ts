@@ -1,18 +1,7 @@
 import type { CaptureSummary, LangCode, SeriesGroup } from '../types/scanflow';
+import { normalizeLangCode } from './lang';
 
-/**
- * Normalizes backend language tags ('korean', 'ch', 'zh', 'en', etc.) into standard KR / ZH / EN codes.
- */
-export function normalizeLangCode(lang?: string): LangCode {
-  const value = (lang || '').trim().toLowerCase();
-  if (value === 'ch' || value === 'zh' || value === 'cn' || value.startsWith('chin')) {
-    return 'ZH';
-  }
-  if (value === 'en' || value.startsWith('eng')) {
-    return 'EN';
-  }
-  return 'KR';
-}
+export { normalizeLangCode } from './lang';
 
 /**
  * Extracts a clean series name from either an explicit `series` field or a raw capture title/folder.

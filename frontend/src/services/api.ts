@@ -16,6 +16,7 @@ import type {
   SitesHealthResponse,
 } from '../types/scanflow';
 import { withCacheBuster } from '../utils/bubbleCanvas';
+import { toPipelineLang } from '../utils/lang';
 
 export const API_BASE =
   typeof window !== 'undefined' && window.location.port === '8000'
@@ -453,7 +454,7 @@ export async function startSeriesPipelineJob(payload: {
     body: JSON.stringify({
       folders: payload.folders,
       series: payload.series || null,
-      lang: payload.lang || 'auto',
+      lang: toPipelineLang(payload.lang, { allowAuto: true, fallback: 'auto' }),
       auto_stitch: payload.auto_stitch ?? true,
       resume: payload.resume ?? true,
     }),

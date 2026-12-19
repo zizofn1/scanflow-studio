@@ -25,6 +25,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { CaptureSummary, LangCode, MangaChaptersResponse, SeriesGroup, StudioViewMode } from '../types/scanflow';
+import { LANG_FILTER_OPTIONS, toConcretePipelineLang } from '../utils/lang';
 import {
   filterSeriesGroups,
   formatChapterLabel,
@@ -721,7 +722,7 @@ export function LibrarySpace({
                               await importChapterToWorkspace({
                                 title: `${activeSeries.name} — ${ch.title}`,
                                 url: ch.url,
-                                lang: activeSeries.lang === 'ZH' ? 'ch' : activeSeries.lang === 'EN' ? 'en' : 'korean',
+                                lang: toConcretePipelineLang(activeSeries.lang),
                                 series: activeSeries.name,
                                 chapter: ch.chapter,
                                 cover_url: activeSeries.coverUrl || undefined,
@@ -754,7 +755,7 @@ export function LibrarySpace({
                         const targets = [...remoteData.chapters.filter((c) => selectedRemoteUrls.includes(c.url))].sort(
                           (a, b) => parseChapterNumber(a.chapter, a.title) - parseChapterNumber(b.chapter, b.title)
                         );
-                        const lang = activeSeries.lang === 'ZH' ? 'ch' : activeSeries.lang === 'EN' ? 'en' : 'korean';
+                        const lang = toConcretePipelineLang(activeSeries.lang);
                         setRemoteBatchProg({ cur: 0, tot: targets.length });
                         for (let i = 0; i < targets.length; i++) {
                           const ch = targets[i];
@@ -847,7 +848,7 @@ export function LibrarySpace({
                                   await importChapterToWorkspace({
                                     title: `${activeSeries.name} — ${ch.title}`,
                                     url: ch.url,
-                                    lang: activeSeries.lang === 'ZH' ? 'ch' : activeSeries.lang === 'EN' ? 'en' : 'korean',
+                                    lang: toConcretePipelineLang(activeSeries.lang),
                                     series: activeSeries.name,
                                     chapter: ch.chapter,
                                     cover_url: activeSeries.coverUrl || undefined,
@@ -1182,7 +1183,7 @@ export function LibrarySpace({
             aria-label="Filter by language"
             className="inline-flex items-center p-1 rounded-lg bg-slate-200/70 dark:bg-[#131722] border border-slate-200 dark:border-[#23293a]"
           >
-            {(['ALL', 'KR', 'ZH', 'EN'] as const).map((lang) => (
+            {LANG_FILTER_OPTIONS.map((lang) => (
               <button
                 key={lang}
                 type="button"

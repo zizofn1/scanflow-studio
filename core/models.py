@@ -1,9 +1,84 @@
-"""Pydantic request schemas shared across routers."""
+"""Pydantic request schemas and canonical language resolution shared across routers."""
 
+from enum import Enum
 from typing import List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from core.config import LLAMA_SERVER_URL
+
+
+class LangEnum(str, Enum):
+    KR = "kr"
+    ZH = "zh"
+    EN = "en"
+    AUTO = "auto"
+
+
+_LANG_ALIASES: dict[str, LangEnum] = {
+    "kr": LangEnum.KR,
+    "ko": LangEnum.KR,
+    "kor": LangEnum.KR,
+    "korean": LangEnum.KR,
+    "zh": LangEnum.ZH,
+    "cn": LangEnum.ZH,
+    "ch": LangEnum.ZH,
+    "chinese": LangEnum.ZH,
+    "zh-hant": LangEnum.ZH,
+    "zh-hans": LangEnum.ZH,
+    "en": LangEnum.EN,
+    "eng": LangEnum.EN,
+    "english": LangEnum.EN,
+}
+
+_OCR_LANG_MAP: dict[LangEnum, str] = {
+    LangEnum.KR: "korean",
+    LangEnum.ZH: "ch",
+    LangEnum.EN: "ch",
+}
+
+_TRANSLATOR_LANG_MAP: dict[LangEnum, str] = {
+    LangEnum.KR: "kr",
+    LangEnum.ZH: "cn",
+    LangEnum.EN: "en",
+}
+
+_DISPLAY_LANG_MAP: dict[LangEnum, str] = {
+    LangEnum.KR: "KR",
+    LangEnum.ZH: "ZH",
+    LangEnum.EN: "EN",
+}
+
+
+def resolve_lang(value: object, *, allow_auto: bool = False) -> LangEnum:
+    """Resolve a language token to a canonical LangEnum, rejecting invalid/ambiguous values."""
+    if isinstance(value, LangEnum):
+        if value is LangEnum.AUTO and not allow_auto:
+            raise ValueError("Language 'auto' is not allowed here; specify one of: kr, zh, en")
+        return value
+    if not isinstance(value, str) or not value.strip():
+        allowed = "kr, zh, en, auto" if allow_auto else "kr, zh, en"
+        raise ValueError(f"Invalid or empty language value: {value!r}. Expected one of: {allowed}")
+    norm = value.strip().lower()
+    if norm == "auto":
+        if allow_auto:
+            return LangEnum.AUTO
+        raise ValueError("Language 'auto' is not allowed here; specify one of: kr, zh, en")
+    if norm in _LANG_ALIASES:
+        return _LANG_ALIASES[norm]
+    allowed = "kr, zh, en, auto" if allow_auto else "kr, zh, en"
+    raise ValueError(f"Unsupported or ambiguous language: {value!r}. Expected one of: {allowed}")
+
+
+def to_ocr_lang(value: object) -> str:
+    return _OCR_LANG_MAP[resolve_lang(value, allow_auto=False)]
+
+
+def to_translator_lang(value: object) -> str:
+    return _TRANSLATOR_LANG_MAP[resolve_lang(value, allow_auto=False)]
+
+
+def to_display_lang(value: object) -> str:
+    return _DISPLAY_LANG_MAP[resolve_lang(value, allow_auto=False)]
 
 
 class CapturePayload(BaseModel):
@@ -11,12 +86,17 @@ class CapturePayload(BaseModel):
     title: str = ""
     url: str = ""
     source_url: str = ""
-    lang: str = "korean"
+    lang: LangEnum = LangEnum.KR
     slice_index: int = 1
     filename: str
     width: Optional[int] = None
     height: Optional[int] = None
     image_data_url: str
+
+    @field_validator("lang", mode="before")
+    @classmethod
+    def _validate_lang(cls, v: object) -> LangEnum:
+        return resolve_lang(v, allow_auto=False)
 
 
 class ImportImageItem(BaseModel):
@@ -27,37 +107,57 @@ class ImportImageItem(BaseModel):
 class ImportChapterRequest(BaseModel):
     title: str = "Imported Chapter"
     url: str = ""
-    lang: str = "korean"
+    lang: LangEnum = LangEnum.KR
     series: str = ""
     chapter: str = ""
     cover_url: str = ""
     images: List[ImportImageItem]
 
+    @field_validator("lang", mode="before")
+    @classmethod
+    def _validate_lang(cls, v: object) -> LangEnum:
+        return resolve_lang(v, allow_auto=False)
+
 
 class OCRRequest(BaseModel):
     folder: str
-    lang: str = "auto"
+    lang: LangEnum = LangEnum.AUTO
     auto_stitch: bool = True
     slice_height: int = 2500
     overlap: int = 200
     min_score: float = 0.65
 
+    @field_validator("lang", mode="before")
+    @classmethod
+    def _validate_lang(cls, v: object) -> LangEnum:
+        return resolve_lang(v, allow_auto=True)
+
 
 class OCRBatchRequest(BaseModel):
     folders: List[str]
-    lang: str = "auto"
+    lang: LangEnum = LangEnum.AUTO
     auto_stitch: bool = True
     workers: int = 3
+
+    @field_validator("lang", mode="before")
+    @classmethod
+    def _validate_lang(cls, v: object) -> LangEnum:
+        return resolve_lang(v, allow_auto=True)
 
 
 class TranslateRequest(BaseModel):
     folder: str
-    lang: str = "auto"
+    lang: LangEnum = LangEnum.AUTO
     series: Optional[str] = None
     server: str = LLAMA_SERVER_URL
     workers: int = 6
     ctx_window: int = 1
     glossary_path: Optional[str] = None
+
+    @field_validator("lang", mode="before")
+    @classmethod
+    def _validate_lang(cls, v: object) -> LangEnum:
+        return resolve_lang(v, allow_auto=True)
 
 
 class TypesetRequest(BaseModel):
@@ -74,8 +174,13 @@ class DatasetCollectRequest(BaseModel):
     bubble_idx: Optional[int] = None
     pages: Optional[List[dict]] = None
     auto_ocr: bool = True
-    lang: str = "korean"
+    lang: LangEnum = LangEnum.KR
     auto_stitch: bool = True
+
+    @field_validator("lang", mode="before")
+    @classmethod
+    def _validate_lang(cls, v: object) -> LangEnum:
+        return resolve_lang(v, allow_auto=True)
 
 
 class DatasetSampleUpdateRequest(BaseModel):
@@ -88,15 +193,20 @@ class AutoCollectChapterRequest(BaseModel):
     url: str = ""
     series: str = ""
     chapter: str = "01"
-    lang: str = "korean"
+    lang: LangEnum = LangEnum.KR
     auto_stitch: bool = True
     webp_quality: int = 80
     images: List[ImportImageItem]
 
+    @field_validator("lang", mode="before")
+    @classmethod
+    def _validate_lang(cls, v: object) -> LangEnum:
+        return resolve_lang(v, allow_auto=False)
+
 
 class PipelineJobRequest(BaseModel):
     folder: str
-    lang: str = "korean"
+    lang: LangEnum = LangEnum.KR
     series: Optional[str] = None
     auto_stitch: bool = True
     run_ocr: bool = True
@@ -107,25 +217,40 @@ class PipelineJobRequest(BaseModel):
     ctx_window: int = 1
     workers: int = 6
 
+    @field_validator("lang", mode="before")
+    @classmethod
+    def _validate_lang(cls, v: object) -> LangEnum:
+        return resolve_lang(v, allow_auto=True)
+
 
 class SeriesPipelineRequest(BaseModel):
     folders: List[str]
     series: Optional[str] = None
-    lang: str = "auto"
+    lang: LangEnum = LangEnum.AUTO
     auto_stitch: bool = True
     resume: bool = True
     ctx_window: int = 1
     workers: int = 6
 
+    @field_validator("lang", mode="before")
+    @classmethod
+    def _validate_lang(cls, v: object) -> LangEnum:
+        return resolve_lang(v, allow_auto=True)
+
 
 class OvernightQueueRequest(BaseModel):
     series_urls: List[str]
     chapters_per_series: int = 10
-    lang: str = "auto"
+    lang: LangEnum = LangEnum.AUTO
     auto_stitch: bool = True
     ocr_workers: int = 3
     collect_dataset: bool = True
     skip_existing: bool = True
+
+    @field_validator("lang", mode="before")
+    @classmethod
+    def _validate_lang(cls, v: object) -> LangEnum:
+        return resolve_lang(v, allow_auto=True)
 
 
 class ChapterCacheWriteRequest(BaseModel):

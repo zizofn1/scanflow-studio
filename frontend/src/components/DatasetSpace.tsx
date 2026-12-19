@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, CheckCircle2, Database, Download, Loader2, Trash2 } from 'lucide-react';
 import type { DatasetSample, DatasetStats, LangCode } from '../types/scanflow';
+import { LANG_FILTER_OPTIONS } from '../utils/lang';
 import {
   deleteDatasetSample,
   fetchDatasetStats,
@@ -163,7 +164,7 @@ export function DatasetSpace({ onNotify, onLog }: DatasetSpaceProps) {
       {/* Filter Bar */}
       <div className="flex items-center justify-between gap-3">
         <div className="inline-flex p-1 rounded-lg bg-slate-200/70 dark:bg-[#131722] border border-slate-200 dark:border-[#23293a]">
-          {(['ALL', 'KR', 'ZH', 'EN'] as const).map((lang) => (
+          {LANG_FILTER_OPTIONS.map((lang) => (
             <button
               key={lang}
               type="button"

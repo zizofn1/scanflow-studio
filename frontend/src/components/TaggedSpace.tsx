@@ -3,10 +3,10 @@ import { Bookmark, BookOpen, ExternalLink, RefreshCw, Search, Sparkles } from 'l
 import type {
   CaptureSummary,
   CatalogTagEntry,
-  LangCode,
   MangaSearchResult,
   SeriesGroup,
 } from '../types/scanflow';
+import { normalizeLangCode } from '../utils/lang';
 import {
   API_BASE,
   fetchCatalogTags,
@@ -136,7 +136,7 @@ export function TaggedSpace({
           cover: entry.cover || '',
           source: (source || 'webtoons_en') as MangaSearchResult['source'],
           source_label: source || 'catalog',
-          lang: (entry.lang || 'EN') as LangCode,
+          lang: normalizeLangCode(entry.lang, 'EN'),
           author: entry.author,
           chapters_count: entry.chapters_count,
           latest_chapter: entry.latest_chapter,

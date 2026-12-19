@@ -17,11 +17,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import translator as tr
+from core.models import resolve_lang, to_ocr_lang, to_translator_lang
 from typesetter import find_arabic_font, render_translated_image
-
-
-LANG_TO_TR = {"korean": "kr", "kr": "kr", "ch": "cn", "cn": "cn", "en": "en"}
-LANG_TO_OCR = {"korean": "korean", "kr": "korean", "ch": "ch", "cn": "ch", "en": "ch"}
 
 
 def _translator_glossary(raw: Dict[str, object]) -> Dict[str, object]:
@@ -99,6 +96,7 @@ def run_translate_stage(
     tm_cache_path: Optional[str],
     out_json: Path,
 ) -> List[dict]:
+    tr_lang = to_translator_lang(tr_lang)
     print(f"\n[2/3] Translate ({tr_lang}) -> {server} (workers={workers})")
     t0 = time.perf_counter()
     pool = tr.ThreadLocalHTTPPool(server)
@@ -114,7 +112,8 @@ def run_translate_stage(
     for p_idx, page in enumerate(pages):
         for b_idx, bubble in enumerate(page.get("bubbles", [])):
             txt = (bubble.get("text") or "").strip()
-            b_lang = LANG_TO_TR.get(bubble.get("script", ""), tr_lang)
+            raw_script = (bubble.get("script") or "").strip()
+            b_lang = to_translator_lang(raw_script) if raw_script else tr_lang
             prev_ctx = flat_texts[max(0, len(flat_texts) - ctx_window):] if ctx_window > 0 else []
             tasks.append((len(flat_texts), p_idx, b_idx, txt, prev_ctx, b_lang))
             flat_texts.append(txt)
@@ -287,7 +286,7 @@ def run_typeset_stage(pages: List[dict], out_dir: Path) -> None:
 def main():
     parser = argparse.ArgumentParser(description="End-to-end Webtoon/Manhwa Translation Pipeline")
     parser.add_argument("--folder", required=True, help="Folder with chapter images")
-    parser.add_argument("--lang", default="korean", choices=["korean", "kr", "ch", "cn", "en"])
+    parser.add_argument("--lang", default="kr", help="Source language (kr/korean, zh/cn/ch, en/english)")
     parser.add_argument("--series", default=None, help="Series name (loads glossaries/<series>.json)")
     parser.add_argument("--glossary", default=None, help="Explicit glossary JSON path")
     parser.add_argument("--server", default=tr.DEFAULT_SERVER, help="llama-server base URL")
@@ -320,8 +319,12 @@ def main():
     typeset_dir = out_root / "translated"
     review_html = out_root / "review.html"
 
-    ocr_lang = LANG_TO_OCR[args.lang]
-    tr_lang = LANG_TO_TR[args.lang]
+    try:
+        resolved_lang = resolve_lang(args.lang, allow_auto=False)
+    except ValueError as e:
+        parser.error(str(e))
+    ocr_lang = to_ocr_lang(resolved_lang)
+    tr_lang = to_translator_lang(resolved_lang)
     glossary = resolve_glossary(args.series, args.glossary)
     tm_path = args.tm_cache or None
 

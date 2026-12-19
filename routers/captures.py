@@ -76,7 +76,7 @@ async def receive_capture(payload: CapturePayload):
                 meta = {}
         meta.setdefault("title", payload.title)
         meta.setdefault("url", payload.url)
-        meta.setdefault("lang", payload.lang)
+        meta.setdefault("lang", payload.lang.value)
         files = meta.setdefault("files", [])
         if filename not in [f.get("file") if isinstance(f, dict) else f for f in files]:
             files.append({
@@ -188,7 +188,7 @@ async def import_chapter(req: ImportChapterRequest):
         "series": req.series or "",
         "chapter": req.chapter or "",
         "url": req.url or "",
-        "lang": req.lang or "korean",
+        "lang": req.lang.value,
         "image_count": len(saved_files),
         "raw_count": len(saved_files),
         "has_prepared": False,

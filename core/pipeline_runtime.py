@@ -25,7 +25,15 @@ from core.config import (
     PURGE_AFTER_SECONDS,
     VALID_IMG_EXTS,
 )
-from core.models import OCRRequest, PipelineJobRequest, TranslateRequest
+from core.models import (
+    LangEnum,
+    OCRRequest,
+    PipelineJobRequest,
+    TranslateRequest,
+    resolve_lang,
+    to_ocr_lang,
+    to_translator_lang,
+)
 from core.storage import atomic_write_json, read_capture_json
 from routers.glossaries import resolve_series_glossary
 
@@ -146,35 +154,64 @@ def get_ocr_engine(
     return eng
 
 
-def auto_detect_chapter_lang(target_dir: Path, meta: dict, slot_id: int = 0) -> str:
-    """Fast detection of 'korean' vs 'ch' (CN/EN) from URL/title hints or a single middle-page probe."""
-    saved_lang = (meta.get("lang") or "").strip().lower()
-    if saved_lang in ("ch", "cn", "zh", "en"):
-        return "ch"
+def auto_detect_chapter_lang(target_dir: Path, meta: dict, slot_id: int = 0) -> LangEnum:
+    """Fast detection of canonical LangEnum from metadata, URL/title hints, or a single middle-page probe."""
+    saved_lang = (meta.get("lang") or "").strip()
+    if saved_lang:
+        try:
+            resolved_saved = resolve_lang(saved_lang, allow_auto=True)
+            if resolved_saved is not LangEnum.AUTO:
+                return resolved_saved
+        except ValueError:
+            pass
     hint = f"{meta.get('url', '')} {meta.get('title', '')} {target_dir.name}"
     if re.search(r"[\uAC00-\uD7AF]", hint) or re.search(r"webtoons\.com/ko/|naver\.com|kakaopage|ridibooks", hint, re.I):
-        return "korean"
+        return LangEnum.KR
     if re.search(r"/zh(?:-hant|-hans)?/|webtoons\.com/zh|ac\.qq\.com|bilibili", hint, re.I):
-        return "ch"
+        return LangEnum.ZH
     if re.search(r"[\u4E00-\u9FFF]", hint) and not re.search(r"[\uAC00-\uD7AF]", hint):
-        return "ch"
+        return LangEnum.ZH
     if re.search(r"webtoons\.com/en/|mangadex\.org|comix\.li|vortexscans|asuracomic|flamecomics|reaperscans", hint, re.I):
-        return "ch"
+        return LangEnum.EN
 
     all_imgs = sorted(
         p for p in target_dir.iterdir()
         if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS
     )
     if not all_imgs:
-        return "korean"
+        raise ValueError(f"Cannot auto-detect language for empty chapter folder: {target_dir.name}")
     probe_img = all_imgs[min(len(all_imgs) // 2, len(all_imgs) - 1)]
 
     eng_kr = get_ocr_engine("korean", slot_id=slot_id)
     res_kr = eng_kr.process_image(str(probe_img))
     for b in res_kr.get("bubbles", []):
-        if any("\uac00" <= c <= "\ud7a3" for c in b.get("text", "")):
-            return "korean"
-    return "ch"
+        txt = b.get("text", "")
+        if any("\uac00" <= c <= "\ud7a3" for c in txt):
+            return LangEnum.KR
+    for b in res_kr.get("bubbles", []):
+        txt = b.get("text", "")
+        if any("\u4e00" <= c <= "\u9fff" for c in txt):
+            return LangEnum.ZH
+    return LangEnum.ZH
+
+
+def _resolve_ocr_and_canonical_lang(
+    req_lang: object,
+    target_dir: Path,
+    meta: dict,
+    slot_id: int = 0,
+) -> Tuple[LangEnum, str]:
+    resolved = resolve_lang(req_lang, allow_auto=True)
+    if resolved is LangEnum.AUTO:
+        resolved = auto_detect_chapter_lang(target_dir, meta, slot_id=slot_id)
+    elif resolved is LangEnum.KR:
+        hint = f"{meta.get('url', '')} {meta.get('title', '')} {target_dir.name}"
+        if (
+            re.search(r"/zh(?:-hant|-hans)?/|webtoons\.com/zh|ac\.qq\.com|bilibili", hint, re.I)
+            or (re.search(r"[\u4E00-\u9FFF]", hint) and not re.search(r"[\uAC00-\uD7AF]", hint))
+        ):
+            resolved = LangEnum.ZH
+    return resolved, to_ocr_lang(resolved)
 
 
 def cleanup_redundant_raw_images(target_dir: Path) -> int:
@@ -306,8 +343,8 @@ def verify_translated_chapter_for_drive(target_dir: Path) -> Tuple[bool, str]:
             pages_with_bubbles[-1],
         })
         meta = read_capture_json(target_dir / "chapter_info.json", {}) or {}
-        src_lang = (meta.get("lang") or "ch").lower()
-        ocr_lang = "korean" if src_lang in ("korean", "kr") else "ch"
+        raw_meta_lang = (meta.get("lang") or "").strip()
+        ocr_lang = to_ocr_lang(raw_meta_lang) if raw_meta_lang else to_ocr_lang(LangEnum.ZH)
         eng = get_ocr_engine(ocr_lang, 2500, 200, 0.72, slot_id=0)
 
         for p_idx in sample_indices:
@@ -430,16 +467,7 @@ def run_ocr_sync(target_dir: Path, req: OCRRequest, progress_cb=None, slot_id: i
     meta_path = target_dir / "chapter_info.json"
     meta = read_capture_json(meta_path, {}) or {}
 
-    if (req.lang or "auto").lower() == "auto":
-        ocr_lang = auto_detect_chapter_lang(target_dir, meta, slot_id=slot_id)
-    else:
-        ocr_lang = "korean" if req.lang in ("korean", "kr") else "ch"
-        hint = f"{meta.get('url', '')} {meta.get('title', '')} {target_dir.name}"
-        if ocr_lang == "korean" and (
-            re.search(r"/zh(?:-hant|-hans)?/|webtoons\.com/zh|ac\.qq\.com|bilibili", hint, re.I)
-            or (re.search(r"[\u4E00-\u9FFF]", hint) and not re.search(r"[\uAC00-\uD7AF]", hint))
-        ):
-            ocr_lang = "ch"
+    resolved_lang, ocr_lang = _resolve_ocr_and_canonical_lang(req.lang, target_dir, meta, slot_id=slot_id)
     eng = get_ocr_engine(ocr_lang, req.slice_height, req.overlap, req.min_score, slot_id=slot_id)
 
     ocr_input_dir = target_dir
@@ -456,7 +484,7 @@ def run_ocr_sync(target_dir: Path, req: OCRRequest, progress_cb=None, slot_id: i
         if stitch_manifest.get("prepared_count", 0) > 0:
             ocr_input_dir = prep_dir
 
-    meta["lang"] = ocr_lang
+    meta["lang"] = resolved_lang.value
     meta["auto_stitch"] = bool(req.auto_stitch and stitch_manifest)
     if stitch_manifest:
         meta["stitch_manifest"] = stitch_manifest
@@ -507,7 +535,7 @@ def run_ocr_sync(target_dir: Path, req: OCRRequest, progress_cb=None, slot_id: i
     return {
         "ok": True,
         "folder": target_dir.name,
-        "lang": ocr_lang,
+        "lang": resolved_lang.value,
         "auto_stitch": meta["auto_stitch"],
         "stitch_manifest": stitch_manifest,
         "pages": pages,
@@ -517,7 +545,6 @@ def run_ocr_sync(target_dir: Path, req: OCRRequest, progress_cb=None, slot_id: i
 
 
 def run_translate_sync(target_dir: Path, req: TranslateRequest, progress_cb=None, cancel_check=None) -> dict:
-    import pipeline as pl
     import translator as tr
 
     ocr_path = target_dir / "ocr_bubbles.json"
@@ -525,7 +552,31 @@ def run_translate_sync(target_dir: Path, req: TranslateRequest, progress_cb=None
         raise FileNotFoundError("ocr_bubbles.json missing — run OCR first.")
 
     pages = read_capture_json(ocr_path, [])
-    tr_lang = pl.LANG_TO_TR.get(req.lang, "kr")
+    resolved = resolve_lang(req.lang, allow_auto=True)
+    if resolved is LangEnum.AUTO:
+        meta = read_capture_json(target_dir / "chapter_info.json", {}) or {}
+        meta_lang = (meta.get("lang") or "").strip()
+        if meta_lang:
+            resolved = resolve_lang(meta_lang, allow_auto=True)
+        if resolved is LangEnum.AUTO:
+            script_counts: Dict[LangEnum, int] = {}
+            for page in pages:
+                for b in page.get("bubbles", []):
+                    s = (b.get("script") or "").strip()
+                    if s:
+                        try:
+                            sl = resolve_lang(s, allow_auto=False)
+                            script_counts[sl] = script_counts.get(sl, 0) + 1
+                        except ValueError:
+                            pass
+            if script_counts:
+                resolved = max(script_counts.items(), key=lambda kv: kv[1])[0]
+            else:
+                raise ValueError(
+                    f"Cannot resolve 'auto' translation language for {target_dir.name}: "
+                    "no valid language in chapter_info.json or OCR bubble scripts"
+                )
+    tr_lang = to_translator_lang(resolved)
     glossary = resolve_series_glossary(req.series, req.glossary_path)
     out_json = target_dir / "translated_bubbles.json"
 
@@ -539,7 +590,8 @@ def run_translate_sync(target_dir: Path, req: TranslateRequest, progress_cb=None
     for p_idx, page in enumerate(pages):
         for b_idx, bubble in enumerate(page.get("bubbles", [])):
             txt = (bubble.get("text") or "").strip()
-            b_lang = pl.LANG_TO_TR.get(bubble.get("script", ""), tr_lang)
+            raw_script = (bubble.get("script") or "").strip()
+            b_lang = to_translator_lang(raw_script) if raw_script else tr_lang
             prev_ctx = flat_texts[max(0, len(flat_texts) - req.ctx_window):] if req.ctx_window > 0 else []
             tasks.append((len(flat_texts), p_idx, b_idx, txt, prev_ctx, b_lang))
             flat_texts.append(txt)
@@ -679,7 +731,6 @@ def run_typeset_sync(target_dir: Path, page_idx: Optional[int] = None, progress_
 
 def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: dict) -> dict:
     """Turbo Overlapped Pipeline: 2-slot OpenVINO OCR overlapped with 6-slot Vulkan LLM & live typesetting."""
-    import pipeline as pl
     import smart_stitcher as ss
     import translator as tr
     from typesetter import find_arabic_font, render_translated_image
@@ -688,16 +739,7 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
     meta_path = target_dir / "chapter_info.json"
     meta = read_capture_json(meta_path, {}) or {}
 
-    if (req.lang or "auto").lower() == "auto":
-        ocr_lang = auto_detect_chapter_lang(target_dir, meta, slot_id=0)
-    else:
-        ocr_lang = "korean" if req.lang in ("korean", "kr") else "ch"
-        hint = f"{meta.get('url', '')} {meta.get('title', '')} {target_dir.name}"
-        if ocr_lang == "korean" and (
-            re.search(r"/zh(?:-hant|-hans)?/|webtoons\.com/zh|ac\.qq\.com|bilibili", hint, re.I)
-            or (re.search(r"[\u4E00-\u9FFF]", hint) and not re.search(r"[\uAC00-\uD7AF]", hint))
-        ):
-            ocr_lang = "ch"
+    resolved_lang, ocr_lang = _resolve_ocr_and_canonical_lang(req.lang, target_dir, meta, slot_id=0)
 
     per_slot_threads = max(2, (os.cpu_count() or 8) // 3)
     eng0 = get_ocr_engine(ocr_lang, 2500, 200, 0.65, slot_id=0, num_threads=per_slot_threads)
@@ -731,7 +773,7 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
             ocr_input_dir = prep_dir
         pct_offset = 6
 
-    meta["lang"] = ocr_lang
+    meta["lang"] = resolved_lang.value
     meta["auto_stitch"] = bool(req.auto_stitch and stitch_manifest)
     if stitch_manifest:
         meta["stitch_manifest"] = stitch_manifest
@@ -751,7 +793,7 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
     if ocr_input_dir != target_dir:
         cleanup_redundant_raw_images(target_dir)
 
-    tr_lang = pl.LANG_TO_TR.get(ocr_lang, "kr")
+    tr_lang = to_translator_lang(resolved_lang)
     glossary = resolve_series_glossary(req.series, None)
     pool = tr.ThreadLocalHTTPPool(LLAMA_SERVER_URL)
     srv_info = tr.fetch_server_info(pool)
@@ -831,7 +873,8 @@ def run_streaming_pipeline_sync(target_dir: Path, req: PipelineJobRequest, job: 
             bubble_futs: List[Future] = []
             for b_idx, bubble in enumerate(bubbles):
                 txt = (bubble.get("text") or "").strip()
-                b_lang = pl.LANG_TO_TR.get(bubble.get("script", ""), tr_lang)
+                raw_script = (bubble.get("script") or "").strip()
+                b_lang = to_translator_lang(raw_script) if raw_script else tr_lang
                 prev_ctx = flat_texts[max(0, len(flat_texts) - req.ctx_window):] if req.ctx_window > 0 else []
                 use_ctx = bool(prev_ctx) and len(txt) > 12
                 eff_ctx = tuple(prev_ctx) if use_ctx else ()

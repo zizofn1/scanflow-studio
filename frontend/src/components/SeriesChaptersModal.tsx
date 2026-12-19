@@ -28,6 +28,7 @@ import {
   saveCachedMangaChapters,
   trackDownloadJob,
 } from '../services/api';
+import { toConcretePipelineLang } from '../utils/lang';
 import { REQUIRED_EXTENSION_VERSION, useExtensionVersion } from '../hooks/useExtensionVersion';
 
 export const TAG_OPTIONS = [
@@ -55,13 +56,6 @@ type ExtFetchPhase = {
   phase: 'idle' | 'background' | 'captcha' | 'paginating';
   message: string;
   captchaDetected?: boolean;
-};
-
-const toPipelineLang = (lang?: string): 'ch' | 'en' | 'korean' => {
-  const low = (lang || '').toLowerCase();
-  if (low === 'ch' || low === 'zh') return 'ch';
-  if (low === 'en') return 'en';
-  return 'korean';
 };
 
 const normalizeChapterUrl = (raw?: string): string => {
@@ -395,7 +389,7 @@ export function SeriesChaptersModal({
         onNotify('Extraction bloquée', 'Cloudflare ou 0 images trouvées — utilise WebtoonSnap.', 'warning');
         return;
       }
-      const pipelineLang = toPipelineLang(series.lang);
+      const pipelineLang = toConcretePipelineLang(series.lang);
       const imported = await importChapterToWorkspace({
         title: `${series.title} — ${ch.title}`,
         url: ch.url,
@@ -495,7 +489,7 @@ export function SeriesChaptersModal({
           const imported = await importChapterToWorkspace({
             title: `${series.title} — ${ch.title}`,
             url: ch.url,
-            lang: toPipelineLang(series.lang),
+            lang: toConcretePipelineLang(series.lang),
             series: series.title,
             chapter: ch.chapter,
             cover_url: series.cover || undefined,

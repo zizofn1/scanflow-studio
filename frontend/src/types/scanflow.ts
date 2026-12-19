@@ -13,8 +13,8 @@ export interface CatalogTagEntry {
   updated_at?: string;
 }
 
-export type LangCode = 'KR' | 'ZH' | 'EN';
-export type PipelineLang = 'auto' | 'korean' | 'ch' | 'en';
+import type { LangCode, PipelineLang } from '../utils/lang';
+export type { LangCode, PipelineLang };
 export type SearchSource = 'all' | 'webtoons_en' | 'webtoons_zh' | 'naver_kr' | 'mangadex';
 export type StudioViewMode = 'webtoon' | 'lecture' | 'editor' | 'grid' | 'single';
 
@@ -34,7 +34,7 @@ export interface CaptureSummary {
   series: string;
   chapter: string;
   url: string;
-  lang: string; // 'korean' | 'ch' | 'en' | 'KR' | 'ZH' | 'EN'
+  lang: string; // canonical 'kr' | 'zh' | 'en' (or legacy aliases)
   image_count: number;
   has_prepared: boolean;
   has_ocr: boolean;

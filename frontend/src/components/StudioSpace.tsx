@@ -31,6 +31,7 @@ import type {
   PipelineLang,
   StudioViewMode,
 } from '../types/scanflow';
+import { normalizePipelineLang, PIPELINE_LANG_OPTIONS, toPipelineLang } from '../utils/lang';
 import {
   API_BASE,
   autoGenerateGlossary,
@@ -90,7 +91,7 @@ export function StudioSpace({
   }, []);
 
   const [viewMode, setViewMode] = useState<StudioViewMode>(initialViewMode);
-  const [pipelineLang, setPipelineLang] = useState<PipelineLang>((savedPrefs.pipelineLang as PipelineLang) || 'auto');
+  const [pipelineLang, setPipelineLang] = useState<PipelineLang>(normalizePipelineLang(savedPrefs.pipelineLang, 'auto'));
   const [selectedGlossary, setSelectedGlossary] = useState<string>('');
   const [autoGlossaryBusy, setAutoGlossaryBusy] = useState(false);
   const [smartStitch, setSmartStitch] = useState<boolean>(savedPrefs.smartStitch !== undefined ? Boolean(savedPrefs.smartStitch) : true);
@@ -506,7 +507,7 @@ export function StudioSpace({
         {
           folder: detail.folder,
           title: detail.title,
-          lang: detail.lang,
+          lang: toPipelineLang(detail.lang, { allowAuto: true, fallback: 'kr' }),
           pages: detail.translated_pages,
         },
         null,
@@ -643,10 +644,11 @@ export function StudioSpace({
               onChange={(e) => setPipelineLang(e.target.value as PipelineLang)}
               className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-slate-800 dark:text-slate-200"
             >
-              <option value="auto">Lang: Auto</option>
-              <option value="korean">Korean (KR)</option>
-              <option value="ch">Chinese (ZH)</option>
-              <option value="en">English (EN)</option>
+              {PIPELINE_LANG_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
 
             <select
