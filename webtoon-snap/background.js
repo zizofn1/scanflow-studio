@@ -823,28 +823,67 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
     if (msg.type === 'EXT_FETCH_CHAPTERS') {
       const targetUrl = msg.url;
+      const requestId = msg.requestId || '';
       const senderTabId = sender?.tab?.id || null;
+      const cacheEndpoint = msg.cacheEndpoint || 'http://127.0.0.1:8000/api/manga/chapters/cache';
       if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
-        sendResponse({ ok: false, error: 'Invalid URL.' });
+        sendResponse({ ok: false, error: 'Invalid URL.', chapters: [] });
         return;
       }
+
+      const notifyFetchStatus = async (payload) => {
+        if (!senderTabId) return;
+        try {
+          await chrome.tabs.sendMessage(senderTabId, {
+            type: 'EXT_FETCH_CHAPTERS_STATUS',
+            requestId,
+            ...payload
+          });
+        } catch {}
+      };
+
+      const CF_TITLE_RE = /(just a moment|attention required|checking your browser|cloudflare|verify you are human|ddos-guard)/i;
       let newTab = null;
+      let promotedToVisible = false;
+      let captchaDetected = false;
+      let pagesScanned = 1;
+      let cached = false;
+
       try {
-        // Open in foreground (active: true) so user can immediately complete any Cloudflare/Turnstile CAPTCHA
-        newTab = await chrome.tabs.create({ url: targetUrl, active: true });
+        // Open in background tab by default; promote to visible ONLY if Cloudflare/CAPTCHA is detected
+        newTab = await chrome.tabs.create({ url: targetUrl, active: false });
+        await notifyFetchStatus({
+          phase: 'background',
+          captchaDetected: false,
+          message: 'Récupération des chapitres en arrière-plan...'
+        });
+
         const deadline = Date.now() + 90000;
         let finalResult = null;
 
         while (Date.now() < deadline) {
           await sleep(1200);
-          // Check if tab was closed by user
+          let tabInfo;
           try {
-            const tabInfo = await chrome.tabs.get(newTab.id);
+            tabInfo = await chrome.tabs.get(newTab.id);
             if (!tabInfo) break;
-            if (tabInfo.status !== 'complete') continue;
           } catch {
             break;
           }
+
+          const isCfTitle = CF_TITLE_RE.test(tabInfo.title || '');
+          if (isCfTitle && !promotedToVisible) {
+            promotedToVisible = true;
+            captchaDetected = true;
+            try { await chrome.tabs.update(newTab.id, { active: true }); } catch {}
+            await notifyFetchStatus({
+              phase: 'captcha',
+              captchaDetected: true,
+              message: 'CAPTCHA / Cloudflare détecté — onglet ouvert pour validation...'
+            });
+          }
+
+          if (tabInfo.status !== 'complete') continue;
 
           try {
             const [{ result }] = await chrome.scripting.executeScript({
@@ -879,27 +918,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                           });
                         }
                       }
-                      if (out.length > 0) return { ready: true, title, chapters: out };
+                      if (out.length > 0) {
+                        return { ready: true, isChallenge: false, title, chapters: out, hasPagination: false };
+                      }
                     } catch {}
                   }
-                }
-
-                // On comix.li, wait until chapter links render (after user passes Turnstile if prompted)
-                if (location.hostname.includes('comix.li')) {
-                  const domChapters = Array.from(document.querySelectorAll('a[href*="chapter-"]'));
-                  if (domChapters.length === 0) {
-                    return { ready: false, title, chapters: [] };
-                  }
-                  for (const a of domChapters) {
-                    const href = a.href;
-                    if (!href || seen.has(href)) continue;
-                    seen.add(href);
-                    const text = (a.textContent || '').replace(/\s+/g, ' ').trim();
-                    const mCh = href.match(/chapter-(\d+(?:\.\d+)?)/i) || text.match(/(?:ch(?:apter)?\.?\s*)(\d+(?:\.\d+)?)/i);
-                    const chNum = mCh ? mCh[1] : String(out.length + 1);
-                    out.push({ chapter: chNum, title: text || `Ch.${chNum}`, url: href });
-                  }
-                  return { ready: out.length > 0, title, chapters: out, isComix: true };
                 }
 
                 const selectors = [
@@ -920,6 +943,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                   if (found.length >= 2) {
                     links = found;
                     break;
+                  }
+                }
+                if (links.length === 0) {
+                  for (const sel of selectors) {
+                    const found = Array.from(document.querySelectorAll(sel));
+                    if (found.length >= 1) {
+                      links = found;
+                      break;
+                    }
                   }
                 }
 
@@ -945,21 +977,60 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                     url: href
                   });
                 }
-                return { ready: out.length > 0, title, chapters: out };
+
+                const hasChallengeDom = Boolean(
+                  document.querySelector(
+                    '#challenge-form, #cf-challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"], iframe[src*="hcaptcha"], iframe[src*="recaptcha"]'
+                  )
+                );
+                const bodyText = (document.body?.innerText || '').slice(0, 1200);
+                const hasChallengeText = /(just a moment|checking your browser|verify you are human|attention required)/i.test(
+                  `${title} ${bodyText}`
+                );
+                const isChallenge = out.length === 0 && (hasChallengeDom || hasChallengeText);
+
+                const hasPageLinks = Array.from(
+                  document.querySelectorAll('a[href*="?page="], a[href*="&page="], .pagination a, nav[aria-label*="pagination" i] a')
+                ).some((a) => {
+                  const h = a.getAttribute('href') || '';
+                  const t = (a.textContent || '').trim();
+                  return /[?&]page=2\b/i.test(h) || /^(2|next|suivant|»|›)$/i.test(t);
+                });
+                const hasPagination = hasPageLinks || location.hostname.includes('comix.li');
+
+                return { ready: out.length > 0, isChallenge, title, chapters: out, hasPagination };
               }
             });
 
+            if (result?.isChallenge && !promotedToVisible) {
+              promotedToVisible = true;
+              captchaDetected = true;
+              try { await chrome.tabs.update(newTab.id, { active: true }); } catch {}
+              await notifyFetchStatus({
+                phase: 'captcha',
+                captchaDetected: true,
+                message: 'CAPTCHA / Cloudflare détecté — onglet ouvert pour validation...'
+              });
+            }
+
             if (result && result.ready && Array.isArray(result.chapters) && result.chapters.length > 0) {
               finalResult = result;
-              // For comix.li, collect remaining pages (page 2..30) inside the same verified tab!
-              if (result.isComix) {
+              // Generalized ?page=N pagination across ANY site with pagination inside the verified tab
+              if (result.hasPagination) {
                 const allCh = [...result.chapters];
                 const seenU = new Set(allCh.map((c) => c.url));
-                const baseU = targetUrl.split('?')[0].replace(/\/+$/, '');
                 for (let pNum = 2; pNum <= 30; pNum++) {
                   try {
-                    await chrome.tabs.update(newTab.id, { url: `${baseU}?page=${pNum}` });
-                    // Wait for page load + chapters render (up to 7s per page)
+                    const nextUrl = new URL(targetUrl);
+                    nextUrl.searchParams.set('page', String(pNum));
+                    await notifyFetchStatus({
+                      phase: 'paginating',
+                      captchaDetected,
+                      pagesScanned: pNum,
+                      message: `Pagination page ${pNum} (${allCh.length} chapitres)...`
+                    });
+                    await chrome.tabs.update(newTab.id, { url: nextUrl.toString() });
+
                     let pageAdded = 0;
                     const pDeadline = Date.now() + 7000;
                     while (Date.now() < pDeadline) {
@@ -969,10 +1040,41 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                       const [{ result: pRes }] = await chrome.scripting.executeScript({
                         target: { tabId: newTab.id },
                         func: () => {
-                          return Array.from(document.querySelectorAll('a[href*="chapter-"]')).map((a) => {
+                          const selectors = [
+                            'a[href*="/webtoon/detail"]',
+                            'li.wp-manga-chapter a',
+                            '#chapterlist li a',
+                            '.eplister li a',
+                            '#_listUl li a',
+                            'a[href*="episode_no="]',
+                            'a[href*="chapter-"]',
+                            'a[href*="chapter"]',
+                            'a[href*="/ch-"]',
+                            'a[href*="/ep-"]'
+                          ];
+                          let links = [];
+                          for (const sel of selectors) {
+                            const found = Array.from(document.querySelectorAll(sel));
+                            if (found.length >= 2) {
+                              links = found;
+                              break;
+                            }
+                          }
+                          if (links.length === 0) {
+                            for (const sel of selectors) {
+                              const found = Array.from(document.querySelectorAll(sel));
+                              if (found.length >= 1) {
+                                links = found;
+                                break;
+                              }
+                            }
+                          }
+                          return links.map((a) => {
                             const href = a.href;
                             const text = (a.textContent || '').replace(/\s+/g, ' ').trim();
-                            const mCh = href.match(/chapter-(\d+(?:\.\d+)?)/i) || text.match(/(?:ch(?:apter)?\.?\s*)(\d+(?:\.\d+)?)/i);
+                            const mCh =
+                              href.match(/(?:chapter|chapitre|ch|ep|episode|episode_no=|no=)[-_\/]?(\d+(?:\.\d+)?)/i) ||
+                              text.match(/(?:ch(?:apter)?|chapitre|ep(?:isode)?|#)\s*\.?\s*(\d+(?:\.\d+)?)/i);
                             return { chapter: mCh ? mCh[1] : '', title: text || href, url: href };
                           });
                         }
@@ -989,7 +1091,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                             pageAdded += 1;
                           }
                         }
-                        if (pageAdded > 0) break;
+                        if (pageAdded > 0) {
+                          pagesScanned = pNum;
+                          break;
+                        }
                       }
                     }
                     if (pageAdded === 0) break;
@@ -1007,17 +1112,53 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
 
         if (finalResult && finalResult.chapters.length > 0) {
-          sendResponse({ ok: true, title: finalResult.title || '', chapters: finalResult.chapters });
+          // Persist chapters into backend 6-hour cache so reopening avoids re-triggering CAPTCHA
+          try {
+            const cacheResp = await fetch(cacheEndpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                url: targetUrl,
+                title: finalResult.title || '',
+                chapters: finalResult.chapters,
+                source: 'extension'
+              })
+            });
+            cached = cacheResp.ok;
+          } catch {}
+
+          sendResponse({
+            ok: true,
+            title: finalResult.title || '',
+            chapters: finalResult.chapters,
+            cached,
+            captchaDetected,
+            pagesScanned
+          });
         } else {
-          sendResponse({ ok: false, error: 'Aucun chapitre récupéré (CAPTCHA non validé ou délai dépassé).', chapters: [] });
+          sendResponse({
+            ok: false,
+            error: 'Aucun chapitre récupéré (CAPTCHA non validé ou délai dépassé).',
+            chapters: [],
+            cached: false,
+            captchaDetected,
+            pagesScanned
+          });
         }
       } catch (err) {
-        sendResponse({ ok: false, error: err?.message || String(err), chapters: [] });
+        sendResponse({
+          ok: false,
+          error: err?.message || String(err),
+          chapters: [],
+          cached: false,
+          captchaDetected,
+          pagesScanned
+        });
       } finally {
         if (newTab && newTab.id) {
           try { await chrome.tabs.remove(newTab.id); } catch {}
         }
-        if (senderTabId) {
+        if (promotedToVisible && senderTabId) {
           try { await chrome.tabs.update(senderTabId, { active: true }); } catch {}
         }
       }

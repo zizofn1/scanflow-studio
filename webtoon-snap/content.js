@@ -534,39 +534,67 @@ if (!window.__WEBTOON_SNAP_V2__) {
     return true;
   });
 
-  // --- Bridge relay ONLY for local ScanFlow Studio (127.0.0.1:8000 / localhost:8000) ---
-  if ((location.hostname === '127.0.0.1' || location.hostname === 'localhost') && location.port === '8000') {
-    document.documentElement.dataset.webtoonsnapInstalled = '2.0.0';
+  // --- Bridge relay ONLY for local ScanFlow Studio (127.0.0.1 / localhost on 8000 or 3000) ---
+  const isScanFlowOrigin =
+    (location.hostname === '127.0.0.1' || location.hostname === 'localhost') &&
+    (location.port === '8000' || location.port === '3000');
+
+  if (isScanFlowOrigin) {
+    const EXT_VERSION = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '2.1';
+    document.documentElement.dataset.webtoonsnapInstalled = EXT_VERSION;
+
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg && msg.type === 'EXT_FETCH_CHAPTERS_STATUS') {
+        window.postMessage({
+          type: 'SCANFLOW_EXT_CHAPTERS_STATUS',
+          requestId: msg.requestId || '',
+          phase: msg.phase || '',
+          message: msg.message || '',
+          captchaDetected: Boolean(msg.captchaDetected),
+          pagesScanned: msg.pagesScanned || 0
+        }, '*');
+      }
+    });
 
     window.addEventListener('message', async (event) => {
       if (event.source !== window || !event.data || typeof event.data !== 'object') return;
       const { type, payload } = event.data;
 
       if (type === 'SCANFLOW_PING') {
-        window.postMessage({ type: 'SCANFLOW_PONG', version: '2.0.0' }, '*');
+        window.postMessage({ type: 'SCANFLOW_PONG', version: EXT_VERSION }, '*');
         return;
       }
 
       if (type === 'SCANFLOW_EXT_FETCH_CHAPTERS' && payload?.url) {
+        const requestId = payload.requestId || '';
         try {
           const res = await chrome.runtime.sendMessage({
             type: 'EXT_FETCH_CHAPTERS',
-            url: payload.url
+            url: payload.url,
+            requestId,
+            refresh: Boolean(payload.refresh),
+            cacheEndpoint: payload.cacheEndpoint || `${location.origin}/api/manga/chapters/cache`
           });
           window.postMessage({
             type: 'SCANFLOW_EXT_CHAPTERS_RESULT',
-            requestId: payload.requestId || '',
+            requestId,
             ok: Boolean(res?.ok),
             title: res?.title || '',
             chapters: res?.chapters || [],
+            cached: Boolean(res?.cached),
+            captchaDetected: Boolean(res?.captchaDetected),
+            pagesScanned: res?.pagesScanned || 1,
             error: res?.error || ''
           }, '*');
         } catch (err) {
           window.postMessage({
             type: 'SCANFLOW_EXT_CHAPTERS_RESULT',
-            requestId: payload.requestId || '',
+            requestId,
             ok: false,
             chapters: [],
+            cached: false,
+            captchaDetected: false,
+            pagesScanned: 0,
             error: err?.message || String(err)
           }, '*');
         }
@@ -604,6 +632,6 @@ if (!window.__WEBTOON_SNAP_V2__) {
     });
 
     // Announce presence immediately (solves DOMContentLoaded vs document_idle race!)
-    window.postMessage({ type: 'SCANFLOW_PONG', version: '2.0.0' }, '*');
+    window.postMessage({ type: 'SCANFLOW_PONG', version: EXT_VERSION }, '*');
   }
 }

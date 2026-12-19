@@ -42,6 +42,7 @@ import {
 import { groupCapturesBySeries } from './utils/grouping';
 import { LibrarySpace } from './components/LibrarySpace';
 import { BrowseSpace } from './components/BrowseSpace';
+import { REQUIRED_EXTENSION_VERSION, useExtensionVersion } from './hooks/useExtensionVersion';
 import { JobsSpace } from './components/JobsSpace';
 import { DiscoverSpace } from './components/DiscoverSpace';
 import { StudioSpace } from './components/StudioSpace';
@@ -146,6 +147,12 @@ export default function App() {
       return true;
     }
   });
+  const extVersion = useExtensionVersion();
+  const [extBannerDismissed, setExtBannerDismissed] = useState(false);
+
+  useEffect(() => {
+    setExtBannerDismissed(false);
+  }, [extVersion.version]);
   const [readChapters, setReadChapters] = useState<Set<string>>(() => {
     try {
       const arr = JSON.parse(localStorage.getItem('scanflow_read_chapters') || '[]');
@@ -669,6 +676,38 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        {/* Outdated WebtoonSnap extension banner (SITE-06) */}
+        {extVersion.isOutdated && !extBannerDismissed && (
+          <div className="px-4 sm:px-6 py-2 bg-amber-500/10 border-b border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <p className="text-amber-900 dark:text-amber-200">
+              <strong className="font-semibold">WebtoonSnap obsolète :</strong> version détectée{' '}
+              <code className="font-mono-tabular text-[11px]">
+                {extVersion.version ? `v${extVersion.version}` : 'inconnue'}
+              </code>{' '}
+              (requis : <code className="font-mono-tabular text-[11px]">v{REQUIRED_EXTENSION_VERSION}</code>). Ouvrez{' '}
+              <code className="font-mono-tabular text-[11px]">chrome://extensions</code> et cliquez sur{' '}
+              <strong>« Reload WebtoonSnap »</strong>, puis rechargez la page.
+            </p>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={extVersion.recheck}
+                className="text-amber-800 dark:text-amber-300 font-semibold hover:underline whitespace-nowrap"
+              >
+                Re-vérifier
+              </button>
+              <button
+                type="button"
+                onClick={() => setExtBannerDismissed(true)}
+                aria-label="Fermer l'alerte extension"
+                className="text-amber-700/80 dark:text-amber-300/80 hover:text-amber-900 dark:hover:text-amber-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Clean Demo / Preview Mode Banner when local Python bridge is unreachable */}
         {health.demoMode && (

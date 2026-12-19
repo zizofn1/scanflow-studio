@@ -427,6 +427,7 @@ export function TaggedSpace({
 
       <SeriesChaptersModal
         series={activeSeries}
+        libraryGroups={libraryGroups}
         onClose={() => setActiveSeries(null)}
         onImportedChapter={onImportedChapter}
         onNotify={onNotify}

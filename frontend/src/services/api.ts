@@ -627,9 +627,18 @@ export async function searchMangaOnline(
   return { ok: true, count: filtered.length, results: filtered };
 }
 
-export async function fetchMangaChapters(series: MangaSearchResult): Promise<MangaChaptersResponse> {
+export async function fetchMangaChapters(
+  series: MangaSearchResult,
+  options?: { refresh?: boolean; maxPages?: number }
+): Promise<MangaChaptersResponse> {
   if (!isDemoActive) {
-    const params = new URLSearchParams({ url: series.url, max_pages: '5' });
+    const params = new URLSearchParams({
+      url: series.url,
+      max_pages: String(options?.maxPages ?? 5),
+    });
+    if (options?.refresh) {
+      params.set('refresh', 'true');
+    }
     const res = await fetchWithTimeout(`${API_BASE}/api/manga/chapters?${params.toString()}`, {}, 45000);
     if (!res.ok) throw new Error(`Chapters fetch failed (${res.status})`);
     return res.json();
