@@ -224,3 +224,51 @@ export interface ActivityLogEntry {
   source: string;
   message: string;
 }
+
+export type SiteHealthStatus = 'ok' | 'cf' | 'fail' | 'unknown';
+export type SiteStageStatus = 'ok' | 'cf' | 'fail' | 'skipped' | 'unknown';
+
+export interface SiteStageResult {
+  status: SiteStageStatus;
+  count: number;
+  latency_ms: number;
+  reason: string;
+  sample_url?: string;
+  bytes?: number;
+}
+
+export interface SiteHealthEntry {
+  key: string;
+  id: string;
+  label: string;
+  host: string;
+  origin: string;
+  needs_browser_session: boolean;
+  status: SiteHealthStatus;
+  count: number;
+  latency_ms: number;
+  reason: string;
+  checked_at: string | null;
+  stages: {
+    browse: SiteStageResult;
+    chapters: SiteStageResult;
+    extract: SiteStageResult;
+    download: SiteStageResult;
+  };
+}
+
+export interface SitesHealthSummary {
+  total: number;
+  ok: number;
+  cf: number;
+  fail: number;
+  unknown: number;
+}
+
+export interface SitesHealthResponse {
+  ok: boolean;
+  running?: boolean;
+  updated_at: string | null;
+  summary: SitesHealthSummary;
+  sites: SiteHealthEntry[];
+}

@@ -21,6 +21,7 @@ FRONTEND_LEGACY_DIR = Path("frontend2")
 DISCOVER_SOURCES_PATH = Path("data") / "discover_sources.json"
 CHAPTERS_INDEX_PATH = Path("data") / "chapters_index.json"
 CATALOG_TAGS_PATH = Path("data") / "catalog_tags.json"
+SITE_HEALTH_PATH = Path("data") / "site_health.json"
 
 LLAMA_SERVER_URL = os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080")
 VALID_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}

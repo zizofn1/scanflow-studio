@@ -22,6 +22,7 @@ import type {
   PipelineJobEvent,
   PipelineRequest,
   SearchSource,
+  SitesHealthResponse,
 } from '../types/scanflow';
 import { renderDemoWebtoonPage } from '../utils/demoTypesetter';
 import { withCacheBuster } from '../utils/bubbleCanvas';
@@ -1075,4 +1076,24 @@ export async function confirmChapterRead(
   } catch {
     return { ok: false };
   }
+}
+
+export async function fetchSitesHealth(): Promise<SitesHealthResponse> {
+  const res = await fetchWithTimeout(`${API_BASE}/api/sites/health`, { method: 'GET' }, 8000);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+export async function triggerSitesHealthCheck(sites?: string[]): Promise<SitesHealthResponse> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/sites/health/check`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sites && sites.length > 0 ? { sites } : {}),
+    },
+    180000
+  );
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
 }

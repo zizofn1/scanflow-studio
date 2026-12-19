@@ -4,11 +4,11 @@ import asyncio
 import json
 import re
 import time
-from typing import List
+from typing import List, Optional
 from urllib.parse import parse_qs, urlparse
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import Response
 
 import vault
@@ -22,14 +22,13 @@ from core.storage import (
     resolve_capture_dir,
 )
 from sites import (
-    browse_custom_site,
+    BUILTIN_ADAPTERS,
     extract_chapter_for_url,
+    get_adapters_for_browse,
+    get_adapters_for_search,
     list_chapters_for_url,
-    mangadex,
-    naver,
-    search_custom_site,
-    webtoons,
 )
+from sites.health import get_sites_health_report, run_sites_health_audit
 from sites.utils import derive_series_url_from_chapter, enrich_latest_items, extract_chapters_from_html
 from sites.discovery import analyze_site_url
 
@@ -38,12 +37,8 @@ router = APIRouter()
 
 @router.get("/api/discover/sources")
 async def list_discover_sources():
-    built_in = [
-        {"id": "all", "label": "All Sources", "builtin": True},
-        {"id": "webtoons_en", "label": "Webtoons (EN)", "builtin": True},
-        {"id": "webtoons_zh", "label": "Webtoons (ZH)", "builtin": True},
-        {"id": "naver_kr", "label": "Naver (KR)", "builtin": True},
-        {"id": "mangadex", "label": "MangaDex", "builtin": True},
+    built_in = [{"id": "all", "label": "All Sources", "builtin": True}] + [
+        {"id": a.id, "label": a.label, "builtin": True} for a in BUILTIN_ADAPTERS
     ]
     custom = load_custom_discover_sources()
     return {"ok": True, "builtin": built_in, "custom": custom}
@@ -71,24 +66,9 @@ async def search_manga(
     query = q.strip()
     headers = {"User-Agent": DEFAULT_UA}
     custom_sources = load_custom_discover_sources()
+    adapters = get_adapters_for_search(source, custom_sources)
     async with httpx.AsyncClient(headers=headers, timeout=15.0, follow_redirects=True) as client:
-        tasks = []
-        if source in ("all", "webtoons_en"):
-            tasks.append(webtoons.search_webtoons(client, query, "en", "webtoons_en", "en"))
-        if source in ("all", "webtoons_zh"):
-            tasks.append(webtoons.search_webtoons(client, query, "zh-hant", "webtoons_zh", "ch"))
-        if source in ("all", "naver_kr"):
-            tasks.append(naver.search_naver_kr(client, query))
-        if source in ("all", "mangadex"):
-            tasks.append(mangadex.search_mangadex(client, query))
-        if source == "all":
-            for cs in custom_sources:
-                tasks.append(search_custom_site(client, cs, query))
-        elif source.startswith("custom:"):
-            for cs in custom_sources:
-                if cs.get("id") == source or cs.get("host") == source.removeprefix("custom:"):
-                    tasks.append(search_custom_site(client, cs, query))
-        chunks = await asyncio.gather(*tasks, return_exceptions=True)
+        chunks = await asyncio.gather(*(a.search(client, query) for a in adapters), return_exceptions=True)
 
     results: List[dict] = []
     for ch in chunks:
@@ -378,28 +358,14 @@ async def browse_catalog(
     page: int = Query(1, ge=1, le=20),
 ):
     """Aggregate front-page / popular / genre listings across selected manga sites."""
-    selected = {s.strip() for s in sites.split(",") if s.strip()}
-    use_all = not selected or "all" in selected
     headers = {"User-Agent": DEFAULT_UA}
     custom_sources = load_custom_discover_sources()
+    adapters = get_adapters_for_browse(sites, custom_sources, genre=genre)
     async with httpx.AsyncClient(headers=headers, timeout=15.0, follow_redirects=True) as client:
-        tasks = []
-        if genre.lower() != "18+":
-            if use_all or "webtoons_en" in selected:
-                tasks.append(webtoons.browse_webtoons(client, "en", "webtoons_en", genre, sort, page))
-            if use_all or "webtoons_zh" in selected:
-                tasks.append(webtoons.browse_webtoons(client, "zh-hant", "webtoons_zh", genre, sort, page))
-            if use_all or "naver_kr" in selected:
-                tasks.append(naver.browse_naver_kr(client, genre, sort, page))
-        for cs in custom_sources:
-            cid = cs.get("id", "")
-            host = cs.get("host", "").lower()
-            is_18 = any(k in host for k in ("hentai", "18", "nsfw", "adult"))
-            if genre.lower() == "18+" and use_all and not is_18:
-                continue
-            if use_all or cid in selected or host in selected:
-                tasks.append(browse_custom_site(client, cs, genre, sort, page))
-        chunks = await asyncio.gather(*tasks, return_exceptions=True)
+        chunks = await asyncio.gather(
+            *(a.browse(client, genre, sort, page) for a in adapters),
+            return_exceptions=True,
+        )
 
     results: List[dict] = []
     seen = set()
@@ -412,6 +378,21 @@ async def browse_catalog(
                     results.append(it)
     await enrich_latest_items(results, headers, limit=24)
     return {"ok": True, "page": page, "count": len(results), "results": results}
+
+
+@router.get("/api/sites/health")
+async def get_sites_health():
+    """Return persisted 4-stage site health report (Browse -> Chapters -> Extract -> Download)."""
+    return get_sites_health_report()
+
+
+@router.post("/api/sites/health/check")
+async def trigger_sites_health_check(payload: Optional[dict] = Body(default=None)):
+    """Re-run the 4-stage health audit for all sites or a selected subset."""
+    sites_filter = None
+    if isinstance(payload, dict) and isinstance(payload.get("sites"), list):
+        sites_filter = [str(s) for s in payload["sites"] if str(s).strip()]
+    return await run_sites_health_audit(site_keys=sites_filter)
 
 
 @router.get("/api/manga/chapters")

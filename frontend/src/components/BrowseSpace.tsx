@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   Bookmark,
   ChevronLeft,
   ChevronRight,
@@ -28,13 +29,14 @@ import {
   getTagKey,
   type TagFilterId,
 } from './SeriesChaptersModal';
+import { SitesHealthPanel } from './SitesHealthPanel';
 import { TaggedSpace } from './TaggedSpace';
 
 interface BrowseSpaceProps {
   onImportedChapter: (capture: CaptureSummary, openNow: boolean, autoTranslate?: boolean) => Promise<void>;
   onNotify: (title: string, message: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
   onLog: (source: string, message: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
-  initialTab?: 'explore' | 'tagged';
+  initialTab?: 'explore' | 'tagged' | 'health';
   onTabChange?: (tab: 'explore' | 'tagged') => void;
   libraryGroups?: SeriesGroup[];
   onOpenLibrarySeries?: (seriesId: string) => void;
@@ -68,7 +70,7 @@ export function BrowseSpace({
   libraryGroups = [],
   onOpenLibrarySeries,
 }: BrowseSpaceProps) {
-  const [activeSubTab, setActiveSubTab] = useState<'explore' | 'tagged'>(initialTab);
+  const [activeSubTab, setActiveSubTab] = useState<'explore' | 'tagged' | 'health'>(initialTab);
   const [siteOptions, setSiteOptions] = useState(DEFAULT_SITES);
   const [siteStates, setSiteStates] = useState<Record<string, 'neutral' | 'include' | 'exclude'>>({});
   const [genre, setGenre] = useState('all');
@@ -85,9 +87,11 @@ export function BrowseSpace({
     setActiveSubTab(initialTab);
   }, [initialTab]);
 
-  const switchSubTab = (tab: 'explore' | 'tagged') => {
+  const switchSubTab = (tab: 'explore' | 'tagged' | 'health') => {
     setActiveSubTab(tab);
-    onTabChange?.(tab);
+    if (tab === 'explore' || tab === 'tagged') {
+      onTabChange?.(tab);
+    }
   };
 
   const taggedVisibleCount = useMemo(
@@ -299,6 +303,20 @@ export function BrowseSpace({
                 {taggedVisibleCount}
               </span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSubTab === 'health'}
+              onClick={() => switchSubTab('health')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                activeSubTab === 'health'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              <span>Sites Health</span>
+            </button>
           </div>
         </div>
 
@@ -337,7 +355,9 @@ export function BrowseSpace({
         )}
       </div>
 
-      {activeSubTab === 'tagged' ? (
+      {activeSubTab === 'health' ? (
+        <SitesHealthPanel onNotify={onNotify} />
+      ) : activeSubTab === 'tagged' ? (
         <TaggedSpace
           embedded
           onImportedChapter={onImportedChapter}

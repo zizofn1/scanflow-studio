@@ -1,4 +1,4 @@
-"""MangaDex API scraper: search and chapter list."""
+"""MangaDex API scraper: search, browse, chapter list, and image extraction."""
 
 import re
 from typing import List, Optional
@@ -8,6 +8,8 @@ import httpx
 
 from sites.utils import google_translate_text
 
+_API_HEADERS = {"User-Agent": "ScanFlowStudio/1.0"}
+
 
 async def search_mangadex(client: httpx.AsyncClient, query: str) -> List[dict]:
     out: List[dict] = []
@@ -15,6 +17,7 @@ async def search_mangadex(client: httpx.AsyncClient, query: str) -> List[dict]:
         r = await client.get(
             "https://api.mangadex.org/manga",
             params={"title": query, "limit": 12, "includes[]": "cover_art"},
+            headers=_API_HEADERS,
         )
         if r.status_code != 200:
             return []
@@ -48,12 +51,58 @@ async def search_mangadex(client: httpx.AsyncClient, query: str) -> List[dict]:
     return out
 
 
+async def browse_mangadex(
+    client: httpx.AsyncClient, genre: str = "all", sort: str = "popular", page: int = 1
+) -> List[dict]:
+    out: List[dict] = []
+    try:
+        order_key = "order[latestUploadedChapter]" if sort == "latest" else "order[followedCount]"
+        params = {
+            "limit": 12,
+            "offset": (max(1, page) - 1) * 12,
+            "includes[]": "cover_art",
+            order_key: "desc",
+        }
+        r = await client.get("https://api.mangadex.org/manga", params=params, headers=_API_HEADERS)
+        if r.status_code != 200:
+            return []
+        for m in r.json().get("data", []):
+            mid = m.get("id")
+            attrs = m.get("attributes") or {}
+            titles = attrs.get("title") or {}
+            title = titles.get("en") or next(iter(titles.values()), "")
+            if not mid or not title:
+                continue
+            cover_fn = ""
+            for rel in m.get("relationships", []):
+                if rel.get("type") == "cover_art":
+                    cover_fn = (rel.get("attributes") or {}).get("fileName", "")
+                    break
+            raw_cover = f"https://uploads.mangadex.org/covers/{mid}/{cover_fn}.256.jpg" if cover_fn else ""
+            cover = f"/proxy-img?url={quote(raw_cover, safe='')}&referer={quote('https://mangadex.org/', safe='')}" if raw_cover else ""
+            orig_lang = attrs.get("originalLanguage", "en")
+            ocr_lang = "korean" if orig_lang == "ko" else "ch"
+            out.append({
+                "title": title,
+                "url": f"https://mangadex.org/title/{mid}",
+                "cover": cover,
+                "source": "mangadex",
+                "source_label": "MangaDex",
+                "lang": ocr_lang,
+                "author": "MangaDex",
+                "chapters_count": None,
+            })
+    except Exception:
+        pass
+    return out
+
+
 async def list_chapters(url: str) -> Optional[dict]:
     m_id = re.search(r"/title/([0-9a-fA-F-]{36})", urlparse(url).path)
     if not m_id:
         return None
     mid = m_id.group(1)
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+    async with httpx.AsyncClient(headers=_API_HEADERS, timeout=20.0, follow_redirects=True) as client:
         series_title = "MangaDex"
         series_desc = ""
         try:
@@ -98,3 +147,39 @@ async def list_chapters(url: str) -> Optional[dict]:
             "chapters": chapters_out,
             "total": len(chapters_out),
         }
+
+
+async def extract_images(url: str) -> Optional[dict]:
+    m_id = re.search(r"/chapter/([0-9a-fA-F-]{36})", urlparse(url).path)
+    if not m_id:
+        return None
+    cid = m_id.group(1)
+    try:
+        async with httpx.AsyncClient(headers=_API_HEADERS, timeout=20.0, follow_redirects=True) as client:
+            r = await client.get(f"https://api.mangadex.org/at-home/server/{cid}")
+            if r.status_code != 200:
+                return None
+            data = r.json()
+    except Exception:
+        return None
+    base_url = (data.get("baseUrl") or "").rstrip("/")
+    ch = data.get("chapter") or {}
+    ch_hash = (ch.get("hash") or "").strip()
+    files = ch.get("data") or []
+    mode = "data"
+    if not files:
+        files = ch.get("dataSaver") or []
+        mode = "data-saver"
+    if not base_url or not ch_hash or not files:
+        return None
+    imgs = [f"{base_url}/{mode}/{ch_hash}/{fn}" for fn in files if fn]
+    if not imgs:
+        return None
+    return {
+        "title": f"MangaDex Chapter {cid[:8]}",
+        "url": url,
+        "html": "",
+        "images": imgs,
+        "dom_images": imgs,
+        "intercepted_images": imgs,
+    }
