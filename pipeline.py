@@ -101,9 +101,11 @@ def run_translate_stage(
     t0 = time.perf_counter()
     pool = tr.ThreadLocalHTTPPool(server)
     info = tr.fetch_server_info(pool)
+    model_id = info.get("model", "")
     print(f"  Server: {info}")
 
-    tm_cache = tr.load_json_dict(tm_cache_path) if tm_cache_path else None
+    resolved_tm_path = tr.ensure_tm_cache_path(tm_cache_path) if tm_cache_path else None
+    tm_cache = tr.load_json_dict(resolved_tm_path) if resolved_tm_path else None
     tm_lock = threading.Lock() if tm_cache is not None else None
 
     # Flatten all bubbles with (global_idx, page_idx, bubble_idx, text, prev_ctx, bubble_lang)
@@ -139,7 +141,7 @@ def run_translate_stage(
         fut_map = {
             ex.submit(
                 tr.translate_one_instrumented,
-                pool, rep[0], rep[1], rep[2], rep[3], bool(rep[2]), max_ctx_chars, glossary, tm_cache, tm_lock,
+                pool, rep[0], rep[1], rep[2], rep[3], bool(rep[2]), max_ctx_chars, glossary, tm_cache, tm_lock, model=model_id,
             ): key
             for key, rep in unique_reps.items()
         }
@@ -185,7 +187,7 @@ def run_translate_stage(
                     results[i] = fixed
                     if tm_cache is not None and fixed["ar"].strip() and not fixed["needs_review"]:
                         with tm_lock:
-                            tm_cache[tr.tm_key(tasks[i][5], fixed["src"])] = fixed["ar"]
+                            tm_cache[tr.tm_key(tasks[i][5], fixed["src"], model=model_id)] = fixed["ar"]
 
     for g_idx, p_idx, b_idx, _, _, _ in tasks:
         res = results[g_idx]
@@ -196,8 +198,8 @@ def run_translate_stage(
     tmp_out = out_json.with_suffix(".json.tmp")
     tmp_out.write_text(json.dumps(pages, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp_out, out_json)
-    if tm_cache_path and tm_cache is not None:
-        tr.save_json_dict(tm_cache_path, tm_cache)
+    if resolved_tm_path and tm_cache is not None:
+        tr.save_json_dict(resolved_tm_path, tm_cache)
 
     hits = sum(1 for r in results if r and r["cache_hit"])
     review = sum(1 for r in results if r and r.get("needs_review"))
@@ -293,7 +295,7 @@ def main():
     parser.add_argument("--workers", type=int, default=8, help="Parallel translation slots")
     parser.add_argument("--ctx-window", type=int, default=1, help="Previous bubbles context (0 = off)")
     parser.add_argument("--max-ctx-chars", type=int, default=120)
-    parser.add_argument("--tm-cache", default="tm_cache.json", help="TM cache JSON path ('' to disable)")
+    parser.add_argument("--tm-cache", default=tr.DEFAULT_TM_CACHE_PATH, help="TM cache JSON path ('' to disable)")
     parser.add_argument("--out-dir", default=None, help="Output folder (default: output/chapters/<folder_name>)")
     parser.add_argument("--no-stitch", action="store_true", help="Disable Smart Stitch & Safe-Cut before OCR")
     parser.add_argument("--skip-ocr", action="store_true")

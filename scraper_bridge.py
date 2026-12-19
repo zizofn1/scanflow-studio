@@ -166,11 +166,18 @@ async def serve_auto_collector():
 
 
 if __name__ == "__main__":
+    import os
+    import sys
+
+    reload_enabled = (
+        "--dev" in sys.argv
+        or os.getenv("SCANFLOW_RELOAD", "0").strip().lower() in ("1", "true", "yes")
+    )
     uvicorn.run(
         "scraper_bridge:app",
         host="127.0.0.1",
         port=8000,
-        reload=True,
-        reload_includes=["*.py"],
-        reload_excludes=["data/*", "frontend/*", "frontend2/*", "models/*", "ocr-env/*"],
+        reload=reload_enabled,
+        reload_includes=["*.py"] if reload_enabled else None,
+        reload_excludes=["data/*", "frontend/*", "frontend2/*", "models/*", "ocr-env/*"] if reload_enabled else None,
     )

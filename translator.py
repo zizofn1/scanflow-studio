@@ -23,6 +23,8 @@ except ImportError:
     psutil = None
 
 DEFAULT_SERVER = "http://127.0.0.1:8080"
+DEFAULT_TM_CACHE_PATH = os.path.join("data", "cache", "tm_cache.json")
+LEGACY_TM_CACHE_PATH = "tm_cache.json"
 NON_TRANSLATABLE_RE = re.compile(r"^[\s\d\.\,\!\?\-\—\–\…\~\*\(\)\[\]\"\'\/\\:;+=#@%©]+$")
 # Ghir l-7orof l-3arabiya (bla tachkil/tar9im) bach AR% ma t-foutch 100%
 ARABIC_CHAR_RE = re.compile(r"[\u0621-\u064A]")
@@ -448,12 +450,29 @@ def has_context_bleed(prev_ar: str, cur_ar: str, prev_src: str = "", cur_src: st
     return False
 
 
-def tm_key(lang: str, text: str) -> str:
-    return hashlib.sha256(f"{lang}:{text.strip()}".encode("utf-8")).hexdigest()[:16]
+def ensure_tm_cache_path(path: Optional[str] = None) -> str:
+    """Resolve TM cache path, auto-create data/cache/, and migrate root tm_cache.json if present."""
+    import shutil
+
+    target = Path(path or DEFAULT_TM_CACHE_PATH)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    legacy = Path(LEGACY_TM_CACHE_PATH)
+    if target.resolve() != legacy.resolve() and legacy.exists() and not target.exists():
+        shutil.move(str(legacy), str(target))
+    return str(target)
+
+
+def tm_key(lang: str, text: str, model: str = "") -> str:
+    model_tag = (model or "default").strip().lower()
+    return hashlib.sha256(f"{model_tag}:{lang}:{text.strip()}".encode("utf-8")).hexdigest()[:16]
 
 
 def load_json_dict(path: Optional[str]) -> Dict[str, str]:
-    if not path or not os.path.exists(path):
+    if not path:
+        return {}
+    if Path(path).name == "tm_cache.json":
+        path = ensure_tm_cache_path(path)
+    if not os.path.exists(path):
         return {}
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -465,7 +484,9 @@ def load_json_dict(path: Optional[str]) -> Dict[str, str]:
 def save_json_dict(path: str, data: Dict[str, str]) -> None:
     from core.storage import atomic_write_json
 
-    atomic_write_json(Path(path), data)
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(target, data)
 
 
 _ARABIC_SANITIZE_RULES = (
@@ -558,6 +579,7 @@ def translate_one_instrumented(
     glossary: Optional[Dict[str, str]] = None,
     tm_cache: Optional[Dict[str, str]] = None,
     tm_lock: Optional[threading.Lock] = None,
+    model: str = "",
 ) -> dict:
     t0 = time.perf_counter()
 
@@ -598,7 +620,7 @@ def translate_one_instrumented(
             "error": None,
         }
 
-    cache_k = tm_key(lang, src_text) if tm_cache is not None else None
+    cache_k = tm_key(lang, src_text, model=model) if tm_cache is not None else None
     if tm_cache is not None and cache_k is not None:
         if tm_lock:
             with tm_lock:
@@ -716,6 +738,7 @@ def translate_batch_instrumented(
     glossary: Optional[Dict[str, str]] = None,
     tm_cache: Optional[Dict[str, str]] = None,
     tm_lock: Optional[threading.Lock] = None,
+    model: str = "",
 ) -> List[dict]:
     """Kay-tarjem batch dial 2..N segments f request wa7ed, m3a fallback fardi l-ay star naqes aw khayeb."""
     t0 = time.perf_counter()
@@ -771,7 +794,7 @@ def translate_batch_instrumented(
         )
         if bad:
             fb = translate_one_instrumented(
-                pool, idx, src_text, prev_ctx, lang, False, max_ctx_chars, glossary, tm_cache, tm_lock
+                pool, idx, src_text, prev_ctx, lang, False, max_ctx_chars, glossary, tm_cache, tm_lock, model=model
             )
             fb["batch_fallback"] = True
             if not (fb.get("ar") or "").strip() or fb.get("error") is not None:
@@ -779,7 +802,7 @@ def translate_batch_instrumented(
             out_results.append(fb)
         else:
             if tm_cache is not None:
-                cache_k = tm_key(lang, src_text)
+                cache_k = tm_key(lang, src_text, model=model)
                 if tm_lock:
                     with tm_lock:
                         tm_cache[cache_k] = ar
@@ -820,6 +843,7 @@ def benchmark_file(
     tm_cache: Optional[Dict[str, str]] = None,
     tm_lock: Optional[threading.Lock] = None,
     batch_size: int = 1,
+    model: str = "",
 ) -> dict:
     raw = Path(file_path).read_text(encoding="utf-8", errors="replace")
     all_segments = segment_text(raw, lang=lang)
@@ -848,15 +872,15 @@ def benchmark_file(
         for i, seg, prev_ctx in tasks:
             if not seg.strip() or NON_TRANSLATABLE_RE.match(seg.strip()) or match_sfx(seg) is not None:
                 results[i] = translate_one_instrumented(
-                    pool, i, seg, prev_ctx, lang, False, max_ctx_chars, glossary, tm_cache, tm_lock
+                    pool, i, seg, prev_ctx, lang, False, max_ctx_chars, glossary, tm_cache, tm_lock, model=model
                 )
                 done_count += 1
                 continue
             if tm_cache is not None:
-                cache_k = tm_key(lang, seg)
+                cache_k = tm_key(lang, seg, model=model)
                 if cache_k in tm_cache:
                     results[i] = translate_one_instrumented(
-                        pool, i, seg, prev_ctx, lang, False, max_ctx_chars, glossary, tm_cache, tm_lock
+                        pool, i, seg, prev_ctx, lang, False, max_ctx_chars, glossary, tm_cache, tm_lock, model=model
                     )
                     done_count += 1
                     continue
@@ -867,7 +891,7 @@ def benchmark_file(
             fut_map = {
                 ex.submit(
                     translate_batch_instrumented,
-                    pool, b, lang, max_ctx_chars, glossary, tm_cache, tm_lock
+                    pool, b, lang, max_ctx_chars, glossary, tm_cache, tm_lock, model=model
                 ): b
                 for b in batches
             }
@@ -885,7 +909,7 @@ def benchmark_file(
             fut_map = {
                 ex.submit(
                     translate_one_instrumented,
-                    pool, i, seg, prev_ctx, lang, use_context, max_ctx_chars, glossary, tm_cache, tm_lock
+                    pool, i, seg, prev_ctx, lang, use_context, max_ctx_chars, glossary, tm_cache, tm_lock, model=model
                 ): i
                 for i, seg, prev_ctx in tasks
             }
@@ -922,7 +946,7 @@ def benchmark_file(
                 fixed["leak_retried"] = True
                 results[i] = fixed
                 if tm_cache is not None and fixed["ar"].strip() and not fixed["needs_review"]:
-                    cache_k = tm_key(lang, fixed["src"])
+                    cache_k = tm_key(lang, fixed["src"], model=model)
                     if tm_lock:
                         with tm_lock:
                             tm_cache[cache_k] = fixed["ar"]
@@ -1065,7 +1089,7 @@ def main():
     parser.add_argument("--max-ctx-chars", type=int, default=120, help="Max chars in context")
     parser.add_argument("--out-dir", default="benchmarks/bench_out_latest", help="Folder for Arabic output texts")
     parser.add_argument("--glossary", default=None, help="Optional JSON glossary file (src -> ar)")
-    parser.add_argument("--tm-cache", default=None, help="Optional JSON TM cache file to read/write")
+    parser.add_argument("--tm-cache", default=None, help="Optional JSON TM cache file to read/write (e.g. data/cache/tm_cache.json)")
     parser.add_argument("--batch-size", type=int, default=1, help="Number of bubbles per LLM request (e.g. 5)")
     args = parser.parse_args()
 
@@ -1109,6 +1133,7 @@ def main():
             tm_cache=tm_cache,
             tm_lock=tm_lock,
             batch_size=args.batch_size,
+            model=server_info.get("model", ""),
         )
         reports.append(rep)
 
