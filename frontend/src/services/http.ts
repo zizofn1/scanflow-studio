@@ -1,7 +1,12 @@
-export const API_BASE =
-  typeof window !== 'undefined' && window.location.port === '8000'
-    ? ''
-    : 'http://127.0.0.1:8000';
+function resolveApiBase(): string {
+  const envBase = import.meta.env?.VITE_API_BASE;
+  if (envBase) return envBase;
+  if (typeof window === 'undefined') return 'http://127.0.0.1:8000';
+  if (window.location.port === '8000') return '';
+  return `${window.location.protocol}//${window.location.hostname}:8000`;
+}
+
+export const API_BASE = resolveApiBase();
 
 export function resolveBackendUrl(url?: string): string {
   if (!url) return '';

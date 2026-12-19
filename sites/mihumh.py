@@ -8,7 +8,7 @@ from urllib.parse import quote, urljoin
 import httpx
 
 from core.config import DEFAULT_UA
-from sites.utils import CloudflareBlockedError, detect_cloudflare, playwright_extract_images
+from sites.utils import CloudflareBlockedError, detect_cloudflare, google_translate_text, playwright_extract_images
 
 ORIGIN = "https://mihumh.com"
 _HEADERS = {
@@ -242,6 +242,9 @@ async def list_chapters(url: str) -> Optional[dict]:
 
     if not chapters:
         return None
+    if synopsis:
+        async with httpx.AsyncClient(timeout=6.0) as gt_c:
+            synopsis = await google_translate_text(gt_c, synopsis, "ar")
     return {
         "ok": True,
         "title": page_title,

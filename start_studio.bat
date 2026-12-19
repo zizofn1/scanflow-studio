@@ -88,6 +88,8 @@ echo.
 echo Starting ScanFlow Studio Backend (auto-reload %RELOAD_LABEL%) on http://127.0.0.1:8000/ ...
 start "ScanFlow Backend" /B "%PY%" scraper_bridge.py %RELOAD_FLAG%
 
+for /f "usebackq delims=" %%I in (`powershell -NoProfile -Command "$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -match '^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)' -and $_.InterfaceAlias -notmatch 'Loopback|vEthernet|Virtual' } | Select-Object -First 1).IPAddress; if ($ip) { $ip }"`) do echo LAN URL: http://%%I:8000/
+
 timeout /t 2 /nobreak >nul
 start "" "http://127.0.0.1:8000/"
 echo.

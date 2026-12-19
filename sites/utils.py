@@ -171,16 +171,35 @@ def is_browser_warm() -> bool:
 
 
 async def google_translate_text(client: httpx.AsyncClient, text: str, target: str = "ar") -> str:
-    """Translate short synopsis text via Google Translate GTX endpoint."""
+    """Translate short synopsis text via Google Translate endpoints with fallback."""
     clean = (text or "").strip()
     if not clean:
         return ""
     if re.search(r"[\u0600-\u06FF]", clean) and not re.search(r"[A-Za-z]{4,}", clean):
         return clean
+    snippet = clean[:1200]
+    # Primary: clients5 (dict-chrome-ex) — less prone to 429 than gtx
+    try:
+        r = await client.get(
+            "https://clients5.google.com/translate_a/t",
+            params={"client": "dict-chrome-ex", "sl": "auto", "tl": target, "q": snippet},
+            timeout=5.0,
+        )
+        if r.status_code == 200:
+            data = r.json()
+            if isinstance(data, list) and data:
+                first = data[0]
+                if isinstance(first, list) and first and first[0]:
+                    return str(first[0]).strip()
+                if isinstance(first, str) and first.strip():
+                    return first.strip()
+    except Exception:
+        pass
+    # Fallback: GTX endpoint
     try:
         r = await client.get(
             "https://translate.googleapis.com/translate_a/single",
-            params={"client": "gtx", "sl": "auto", "tl": target, "dt": "t", "q": clean[:1200]},
+            params={"client": "gtx", "sl": "auto", "tl": target, "dt": "t", "q": snippet},
             timeout=5.0,
         )
         if r.status_code == 200:

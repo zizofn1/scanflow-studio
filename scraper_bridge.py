@@ -60,7 +60,7 @@ app.add_middleware(
         "http://127.0.0.1:3000",
         "http://localhost:3000",
     ],
-    allow_origin_regex=r"^chrome-extension://.*$",
+    allow_origin_regex=r"^(chrome-extension://.*|http://(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?)$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -159,7 +159,7 @@ if __name__ == "__main__":
     )
     uvicorn.run(
         "scraper_bridge:app",
-        host="127.0.0.1",
+        host=os.environ.get("SCANFLOW_HOST", "0.0.0.0"),
         port=8000,
         reload=reload_enabled,
         reload_includes=["*.py"] if reload_enabled else None,
