@@ -1,0 +1,169 @@
+"""Batch translation stage for chapter OCR bubbles."""
+
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import vault
+from core.config import VALID_IMG_EXTS
+from core.models import LangEnum, TranslateRequest, resolve_lang, to_translator_lang
+from core.pipeline.ocr_stage import _merge_manual_edits_into_pages
+from core.storage import atomic_write_json, read_capture_json
+from routers.glossaries import resolve_series_glossary
+
+
+def run_translate_sync(
+    target_dir: Path,
+    req: TranslateRequest,
+    progress_cb=None,
+    cancel_check=None,
+    cancel_event: Optional[threading.Event] = None,
+) -> dict:
+    import translator as tr
+
+    def _cancelled() -> bool:
+        return bool(
+            (cancel_event is not None and cancel_event.is_set())
+            or (cancel_check is not None and cancel_check())
+        )
+
+    if _cancelled():
+        raise RuntimeError("Job cancelled by user")
+
+    ocr_path = target_dir / "ocr_bubbles.json"
+    if not ocr_path.exists():
+        raise FileNotFoundError("ocr_bubbles.json missing — run OCR first.")
+
+    pages = read_capture_json(ocr_path, [])
+    resolved = resolve_lang(req.lang, allow_auto=True)
+    if resolved is LangEnum.AUTO:
+        meta = read_capture_json(target_dir / "chapter_info.json", {}) or {}
+        meta_lang = (meta.get("lang") or "").strip()
+        if meta_lang:
+            resolved = resolve_lang(meta_lang, allow_auto=True)
+        if resolved is LangEnum.AUTO:
+            script_counts: Dict[LangEnum, int] = {}
+            for page in pages:
+                for b in page.get("bubbles", []):
+                    s = (b.get("script") or "").strip()
+                    if s:
+                        try:
+                            sl = resolve_lang(s, allow_auto=False)
+                            script_counts[sl] = script_counts.get(sl, 0) + 1
+                        except ValueError:
+                            pass
+            if script_counts:
+                resolved = max(script_counts.items(), key=lambda kv: kv[1])[0]
+            else:
+                raise ValueError(
+                    f"Cannot resolve 'auto' translation language for {target_dir.name}: "
+                    "no valid language in chapter_info.json or OCR bubble scripts"
+                )
+    tr_lang = to_translator_lang(resolved)
+    glossary = resolve_series_glossary(req.series, req.glossary_path)
+    out_json = target_dir / "translated_bubbles.json"
+    if not req.overwrite_manual_edits:
+        existing_tr = read_capture_json(out_json, None)
+        if isinstance(existing_tr, list):
+            _merge_manual_edits_into_pages(pages, existing_tr)
+
+    pool = tr.ThreadLocalHTTPPool(req.server)
+    tm_cache_path = "tm_cache.json"
+    tm_cache = tr.load_json_dict(tm_cache_path)
+    tm_lock = threading.Lock()
+
+    tasks = []
+    flat_texts: List[str] = []
+    for p_idx, page in enumerate(pages):
+        for b_idx, bubble in enumerate(page.get("bubbles", [])):
+            txt = (bubble.get("text") or "").strip()
+            raw_script = (bubble.get("script") or "").strip()
+            b_lang = to_translator_lang(raw_script) if raw_script else tr_lang
+            prev_ctx = flat_texts[max(0, len(flat_texts) - req.ctx_window):] if req.ctx_window > 0 else []
+            if not req.overwrite_manual_edits and bubble.get("edited_by") == "user":
+                flat_texts.append(txt)
+                continue
+            tasks.append((len(flat_texts), p_idx, b_idx, txt, prev_ctx, b_lang))
+            flat_texts.append(txt)
+
+    if tasks:
+        results: List[Optional[dict]] = [None] * len(tasks)
+        unique_groups: Dict[tuple, List[int]] = {}
+        unique_reps: Dict[tuple, tuple] = {}
+        for task_idx, (_g_idx, _p, _b, txt, prev_ctx, b_lang) in enumerate(tasks):
+            eff_ctx = tuple(prev_ctx) if (req.ctx_window > 0 and len(txt.strip()) > 10) else ()
+            key = (b_lang, txt.strip(), eff_ctx)
+            if key not in unique_groups:
+                unique_groups[key] = [task_idx]
+                unique_reps[key] = (task_idx, txt, list(eff_ctx), b_lang)
+            else:
+                unique_groups[key].append(task_idx)
+
+        with ThreadPoolExecutor(max_workers=min(req.workers, max(1, len(unique_reps)))) as ex:
+            fut_map = {
+                ex.submit(
+                    tr.translate_one_instrumented,
+                    pool, rep[0], rep[1], rep[2], rep[3], bool(rep[2]), 120, glossary, tm_cache, tm_lock,
+                ): key
+                for key, rep in unique_reps.items()
+            }
+            done = 0
+            for fut in as_completed(fut_map):
+                if cancel_check and cancel_check():
+                    raise RuntimeError("Job cancelled by user")
+                key = fut_map[fut]
+                base_res = fut.result()
+                for idx_copy in unique_groups[key]:
+                    r_copy = dict(base_res)
+                    r_copy["id"] = idx_copy
+                    results[idx_copy] = r_copy
+                    done += 1
+                if progress_cb:
+                    progress_cb(done, len(tasks))
+
+        if req.ctx_window > 0 and len(results) > 1:
+            bleed_indices = []
+            for i in range(1, len(results)):
+                cur = results[i]
+                if not cur or cur["bypassed"] or cur["cache_hit"] or cur["error"] is not None:
+                    continue
+                for j in range(max(0, i - req.ctx_window), i):
+                    prev = results[j]
+                    if prev and tr.has_context_bleed(prev["ar"], cur["ar"], prev["src"], cur["src"]):
+                        bleed_indices.append(i)
+                        break
+            if bleed_indices:
+                with ThreadPoolExecutor(max_workers=min(req.workers, len(bleed_indices))) as ex:
+                    fix_map = {
+                        ex.submit(
+                            tr.translate_one_instrumented,
+                            pool, i, results[i]["src"], [], tasks[i][5], False, 120, glossary, None, None,
+                        ): i
+                        for i in bleed_indices
+                    }
+                    for fut in as_completed(fix_map):
+                        i = fix_map[fut]
+                        fixed = fut.result()
+                        results[i] = fixed
+                        if fixed["ar"].strip() and not fixed["needs_review"]:
+                            with tm_lock:
+                                tm_cache[tr.tm_key(tasks[i][5], fixed["src"])] = fixed["ar"]
+
+        for task_idx, (_g_idx, p_idx, b_idx, _, _, _) in enumerate(tasks):
+            res = results[task_idx]
+            bubble = pages[p_idx]["bubbles"][b_idx]
+            bubble["translation"] = res["ar"] if res else ""
+            bubble["needs_review"] = bool(res.get("needs_review")) if res else True
+            if req.overwrite_manual_edits:
+                bubble.pop("edited_by", None)
+
+    atomic_write_json(out_json, pages)
+    tr.save_json_dict(tm_cache_path, tm_cache)
+    vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
+    return {
+        "ok": True,
+        "folder": target_dir.name,
+        "pages": pages,
+        "total_bubbles": sum(p.get("num_bubbles", 0) for p in pages),
+    }

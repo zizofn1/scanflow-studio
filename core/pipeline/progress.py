@@ -1,0 +1,194 @@
+"""Background job state, locks, persistence, cancellation, and progress tracking."""
+
+import asyncio
+import copy
+import json
+import logging
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from core.storage import atomic_write_json
+
+logger = logging.getLogger(__name__)
+
+ocr_lock = asyncio.Lock()
+translate_lock = asyncio.Lock()
+series_queue_lock = asyncio.Lock()
+
+jobs: Dict[str, dict] = {}
+JOBS_STATE_PATH = Path("data") / "jobs_state.json"
+_jobs_lock = threading.RLock()
+_jobs_persist_lock = threading.Lock()
+_last_jobs_save_ts = 0.0
+jobs_persistence_status: Dict[str, Any] = {
+    "ok": True,
+    "last_error": None,
+    "last_failed_at": None,
+    "last_saved_at": None,
+}
+
+
+def get_jobs_persistence_status() -> Dict[str, Any]:
+    """Return a copy of the latest jobs_state.json persistence health status."""
+    with _jobs_persist_lock:
+        return dict(jobs_persistence_status)
+
+
+def get_job_cancel_event(job: dict) -> threading.Event:
+    """Get or create the unified threading.Event cancellation token for a job."""
+    with _jobs_lock:
+        ev = job.get("_cancel_event")
+        if not isinstance(ev, threading.Event):
+            ev = threading.Event()
+            job["_cancel_event"] = ev
+        if job.get("cancelled"):
+            ev.set()
+        return ev
+
+
+def cancel_job_state(job: dict) -> None:
+    """Mark a job cancelled under lock and signal its cancellation event immediately."""
+    with _jobs_lock:
+        job["cancelled"] = True
+        job["paused"] = False
+        ev = job.get("_cancel_event")
+        if not isinstance(ev, threading.Event):
+            ev = threading.Event()
+            job["_cancel_event"] = ev
+        ev.set()
+
+
+def snapshot_job(job_id: str) -> Optional[dict]:
+    """Return a deep-copied, JSON-safe snapshot of a job dict under lock."""
+    with _jobs_lock:
+        job = jobs.get(job_id)
+        if job is None:
+            return None
+        return copy.deepcopy({k: v for k, v in job.items() if not k.startswith("_")})
+
+
+def serialize_job_snapshot(job_id: str) -> Tuple[Optional[str], Optional[str]]:
+    """Serialize a clean snapshot of a job under lock for SSE streaming."""
+    with _jobs_lock:
+        job = jobs.get(job_id)
+        if job is None:
+            return None, None
+        clean = copy.deepcopy({k: v for k, v in job.items() if not k.startswith("_")})
+        return json.dumps(clean, ensure_ascii=False), clean.get("status")
+
+
+def snapshot_all_jobs() -> List[dict]:
+    """Return deep-copied, JSON-safe snapshots of all jobs under lock."""
+    with _jobs_lock:
+        return [
+            copy.deepcopy({k: v for k, v in j.items() if not k.startswith("_")})
+            for j in jobs.values()
+        ]
+
+
+def save_jobs_state(
+    force: bool = False,
+    *,
+    jobs_state_path: Optional[Path] = None,
+    write_json_fn=None,
+) -> bool:
+    """Persist all jobs to data/jobs_state.json so progress survives crashes/restarts."""
+    global _last_jobs_save_ts
+    path = jobs_state_path if jobs_state_path is not None else JOBS_STATE_PATH
+    writer = write_json_fn if write_json_fn is not None else atomic_write_json
+    now = time.time()
+    if not force and (now - _last_jobs_save_ts) < 2.0:
+        return bool(jobs_persistence_status.get("ok", True))
+    with _jobs_persist_lock:
+        _last_jobs_save_ts = now
+        with _jobs_lock:
+            snapshot = {}
+            for jid, j in list(jobs.items())[-80:]:
+                clean = copy.deepcopy({k: v for k, v in j.items() if not k.startswith("_")})
+                clean.setdefault("category", "translation")
+                clean.setdefault("updated_at", time.strftime("%Y-%m-%d %H:%M:%S"))
+                snapshot[jid] = clean
+        try:
+            writer(path, snapshot)
+            jobs_persistence_status["ok"] = True
+            jobs_persistence_status["last_error"] = None
+            jobs_persistence_status["last_saved_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            return True
+        except Exception as exc:
+            logger.exception("Failed to save jobs state to %s", path)
+            jobs_persistence_status["ok"] = False
+            jobs_persistence_status["last_error"] = f"{type(exc).__name__}: {exc}"
+            jobs_persistence_status["last_failed_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            return False
+
+
+def load_jobs_state(*, jobs_state_path: Optional[Path] = None) -> bool:
+    """Load persisted jobs on startup and mark any interrupted running/queued jobs."""
+    path = jobs_state_path if jobs_state_path is not None else JOBS_STATE_PATH
+    if not path.exists():
+        return True
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        logger.exception("Failed to load jobs state from %s", path)
+        with _jobs_persist_lock:
+            jobs_persistence_status["ok"] = False
+            jobs_persistence_status["last_error"] = f"{type(exc).__name__}: {exc}"
+            jobs_persistence_status["last_failed_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        return False
+    if not isinstance(data, dict):
+        msg = f"Invalid jobs_state.json root type: expected dict, got {type(data).__name__}"
+        logger.error(msg)
+        with _jobs_persist_lock:
+            jobs_persistence_status["ok"] = False
+            jobs_persistence_status["last_error"] = msg
+            jobs_persistence_status["last_failed_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        return False
+    changed = False
+    with _jobs_lock:
+        for jid, j in data.items():
+            if not isinstance(j, dict):
+                continue
+            if j.get("status") in ("running", "queued"):
+                j["status"] = "interrupted"
+                j["message"] = "Interrompu (coupure/redémarrage) — cliquez Resume pour reprendre"
+                changed = True
+            j["_alive"] = False
+            j["_cancel_event"] = threading.Event()
+            jobs[jid] = j
+    if changed:
+        save_jobs_state(force=True, jobs_state_path=path)
+    return True
+
+
+load_jobs_state()
+
+
+def update_job_progress(
+    job: dict,
+    stage: str,
+    cur: int,
+    tot: int,
+    message: str,
+    stage_start_ts: float,
+    pct_offset: int = 0,
+    pct_span: int = 100,
+) -> None:
+    tot = max(1, tot)
+    frac = min(1.0, max(0.0, cur / tot))
+    elapsed = time.time() - stage_start_ts
+    with _jobs_lock:
+        job["stage"] = stage
+        job["current"] = cur
+        job["total"] = tot
+        job["pct"] = min(100, max(0, int(round(pct_offset + frac * pct_span))))
+        job["message"] = message
+        job["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        job["elapsed_sec"] = round(elapsed, 1)
+        if cur > 0 and cur < tot and elapsed > 0.3:
+            job["eta_sec"] = max(1, int(round((elapsed / cur) * (tot - cur))))
+        elif cur >= tot:
+            job["eta_sec"] = 0
+    save_jobs_state(force=False)

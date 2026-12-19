@@ -49,7 +49,7 @@ if "%MODEL_PATH%"=="" (
 )
 
 echo ==================================================
-echo   ScanFlow Studio v3 — Local Pipeline (%PROFILE%)
+echo   ScanFlow Studio v3 - Local Pipeline (%PROFILE%)
 echo ==================================================
 echo Using Python: %PY%
 echo Profile: %PROFILE%
