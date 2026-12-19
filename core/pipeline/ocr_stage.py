@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import vault
+from core.captures_cache import invalidate_captures_cache
 from core.config import VALID_IMG_EXTS
 from core.models import LangEnum, OCRRequest, resolve_lang, to_ocr_lang
 from core.storage import (
@@ -382,6 +383,7 @@ def run_ocr_sync(
         atomic_write_json(target_dir / "ocr_bubbles.json", pages)
     if ocr_input_dir != target_dir:
         cleanup_redundant_raw_images(target_dir)
+    invalidate_captures_cache(target_dir.name)
     total_bubbles = sum(p.get("num_bubbles", 0) for p in pages)
     return {
         "ok": True,

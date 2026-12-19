@@ -29,7 +29,7 @@ from core.pipeline_runtime import get_ocr_engine, ocr_lock, run_ocr_sync
 from core.storage import (
     StorageReadError,
     atomic_write_json,
-    get_folder_lock,
+    folder_lock,
     read_capture_json,
     resolve_capture_dir,
     safe_segment,
@@ -117,7 +117,7 @@ async def auto_collect_process_chapter(req: AutoCollectChapterRequest):
     ch_tag = f"ch{int(ch_clean):02d}" if ch_clean.isdigit() else safe_segment(ch_clean, "ch01")
 
     work_dir = AUTO_DATASET_DIR / series_slug / f"_work_{ch_tag}_{uuid.uuid4().hex[:6]}"
-    work_dir.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(work_dir.mkdir, parents=True, exist_ok=True)
     zip_out = AUTO_DATASET_DIR / series_slug / f"{ch_tag}.zip"
 
     eff_referer = infer_referer(req.images[0].url, req.url) if req.images[0].url else ""
@@ -142,7 +142,7 @@ async def auto_collect_process_chapter(req: AutoCollectChapterRequest):
                         ext = ".jpg"
                     elif "webp" in hdr:
                         ext = ".webp"
-                    img_bytes = base64.b64decode(b64)
+                    img_bytes = await asyncio.to_thread(base64.b64decode, b64)
                 elif item.url:
                     try:
                         r = await client.get(item.url, headers=headers)
@@ -156,11 +156,11 @@ async def auto_collect_process_chapter(req: AutoCollectChapterRequest):
                     except Exception:
                         continue
                 if img_bytes:
-                    (work_dir / f"{idx:03d}{ext}").write_bytes(img_bytes)
+                    await asyncio.to_thread((work_dir / f"{idx:03d}{ext}").write_bytes, img_bytes)
                     saved_count += 1
 
         if saved_count == 0:
-            shutil.rmtree(work_dir, ignore_errors=True)
+            await asyncio.to_thread(shutil.rmtree, work_dir, True)
             raise HTTPException(status_code=502, detail="Failed to download any images for chapter")
 
         async with ocr_lock:
@@ -170,12 +170,12 @@ async def auto_collect_process_chapter(req: AutoCollectChapterRequest):
     except HTTPException:
         raise
     except Exception as e:
-        shutil.rmtree(work_dir, ignore_errors=True)
+        await asyncio.to_thread(shutil.rmtree, work_dir, True)
         raise HTTPException(status_code=500, detail=f"Auto-collector error: {e}")
 
 
 @router.get("/api/auto-collector/list")
-async def auto_collect_list():
+def auto_collect_list():
     AUTO_DATASET_DIR.mkdir(parents=True, exist_ok=True)
     items = []
     total_bytes = 0
@@ -207,7 +207,7 @@ async def auto_collect_list():
 
 
 @router.get("/api/auto-collector/download/{series}/{filename}")
-async def auto_collect_download(series: str, filename: str):
+def auto_collect_download(series: str, filename: str):
     target = (AUTO_DATASET_DIR / safe_segment(series, "") / safe_segment(filename, "")).resolve()
     if AUTO_DATASET_DIR.resolve() not in target.parents or not target.is_file():
         raise HTTPException(status_code=404, detail="Archive not found")
@@ -215,7 +215,7 @@ async def auto_collect_download(series: str, filename: str):
 
 
 @router.delete("/api/auto-collector/{series}/{filename}")
-async def auto_collect_delete(series: str, filename: str):
+def auto_collect_delete(series: str, filename: str):
     target = (AUTO_DATASET_DIR / safe_segment(series, "") / safe_segment(filename, "")).resolve()
     if AUTO_DATASET_DIR.resolve() not in target.parents or not target.is_file():
         raise HTTPException(status_code=404, detail="Archive not found")
@@ -228,27 +228,34 @@ async def dataset_stats(limit: int = 120, script: str = "all", series: str = "al
     return await asyncio.to_thread(dm.get_dataset_summary, limit, script, series, chapter_folder)
 
 
+def _write_collect_pages_sync(target_dir: Path, save_target: Path, pages: list) -> None:
+    with folder_lock(target_dir.name):
+        atomic_write_json(save_target, pages)
+
+
+def _read_collect_pages_sync(target_dir: Path, path: Path):
+    with folder_lock(target_dir.name):
+        return read_capture_json(path, None)
+
+
 @router.post("/api/dataset/collect")
 async def dataset_collect(req: DatasetCollectRequest):
-    target_dir = resolve_capture_dir(req.folder)
+    target_dir = await asyncio.to_thread(resolve_capture_dir, req.folder)
     tr_path = target_dir / "translated_bubbles.json"
     ocr_path = target_dir / "ocr_bubbles.json"
 
     if req.pages is not None:
         save_target = tr_path if tr_path.exists() else ocr_path
-        async with await get_folder_lock(target_dir.name):
-            atomic_write_json(save_target, req.pages)
+        await asyncio.to_thread(_write_collect_pages_sync, target_dir, save_target, req.pages)
         pages = req.pages
     elif tr_path.exists():
         try:
-            async with await get_folder_lock(target_dir.name):
-                pages = read_capture_json(tr_path, None)
+            pages = await asyncio.to_thread(_read_collect_pages_sync, target_dir, tr_path)
         except StorageReadError as exc:
             raise HTTPException(status_code=500, detail=str(exc))
     elif ocr_path.exists():
         try:
-            async with await get_folder_lock(target_dir.name):
-                pages = read_capture_json(ocr_path, None)
+            pages = await asyncio.to_thread(_read_collect_pages_sync, target_dir, ocr_path)
         except StorageReadError as exc:
             raise HTTPException(status_code=500, detail=str(exc))
     elif req.auto_ocr:

@@ -21,41 +21,68 @@ export function useHealth(options: UseHealthOptions = {}) {
   onInitialCheckRef.current = onInitialCheck;
 
   const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      abortRef.current?.abort();
+      abortRef.current = null;
     };
   }, []);
 
-  const refreshHealth = useCallback(async () => {
-    const h = await checkHealth();
-    if (mountedRef.current) setHealth(h);
-    return h;
+  const fetchHealthImpl = useCallback(async (isPoll: boolean) => {
+    if (isPoll && inFlightRef.current) return null;
+    if (!isPoll) {
+      abortRef.current?.abort();
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    inFlightRef.current = true;
+    try {
+      const h = await checkHealth(controller.signal);
+      if (!mountedRef.current || controller.signal.aborted) return null;
+      setHealth(h);
+      return h;
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        inFlightRef.current = false;
+      }
+    }
   }, []);
 
-  useEffect(() => {
-    let active = true;
+  const refreshHealth = useCallback(async () => {
+    const h = await fetchHealthImpl(false);
+    return h ?? {
+      online: false,
+      bridgeOnline: false,
+      llamaOnline: false,
+      capturesCount: 0,
+      lastChecked: Date.now(),
+    };
+  }, [fetchHealthImpl]);
 
+  useEffect(() => {
     const initial = async () => {
-      const h = await checkHealth();
-      if (!active) return;
-      setHealth(h);
-      onInitialCheckRef.current?.(h);
+      const h = await fetchHealthImpl(false);
+      if (h && mountedRef.current) {
+        onInitialCheckRef.current?.(h);
+      }
     };
 
     void initial();
 
-    const interval = setInterval(async () => {
-      const h = await checkHealth();
-      if (active) setHealth(h);
+    const interval = setInterval(() => {
+      void fetchHealthImpl(true);
     }, pollIntervalMs);
 
     return () => {
-      active = false;
       clearInterval(interval);
     };
-  }, [pollIntervalMs]);
+  }, [pollIntervalMs, fetchHealthImpl]);
 
   return { health, refreshHealth };
 }

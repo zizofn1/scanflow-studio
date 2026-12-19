@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ActivityLogEntry,
   CaptureDetail,
@@ -39,6 +39,18 @@ export function useCaptures({ addLog, notify }: UseCapturesOptions) {
   const [activeDetail, setActiveDetail] = useState<CaptureDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
+  const mountedRef = useRef(true);
+  const capturesAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      capturesAbortRef.current?.abort();
+      capturesAbortRef.current = null;
+    };
+  }, []);
+
   const markChapterRead = useCallback((folder: string) => {
     if (!folder) return;
     setReadChapters((prev) => {
@@ -70,15 +82,24 @@ export function useCaptures({ addLog, notify }: UseCapturesOptions) {
   }, []);
 
   const refreshCaptures = useCallback(async () => {
+    capturesAbortRef.current?.abort();
+    const controller = new AbortController();
+    capturesAbortRef.current = controller;
     try {
-      const list = await fetchCaptures();
+      const list = await fetchCaptures(controller.signal);
+      if (!mountedRef.current || controller.signal.aborted) return;
       setCaptures(list);
       setCapturesError(null);
       setActiveChapter((prev) => (prev ? list.find((c) => c.folder === prev.folder) || prev : null));
     } catch (err) {
+      if (!mountedRef.current || controller.signal.aborted) return;
       const msg = err instanceof Error ? err.message : 'Impossible de contacter le backend local (127.0.0.1:8000).';
       setCapturesError(msg);
       addLog('Library', msg, 'error');
+    } finally {
+      if (capturesAbortRef.current === controller) {
+        capturesAbortRef.current = null;
+      }
     }
   }, [addLog]);
 

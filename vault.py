@@ -348,7 +348,7 @@ def list_vault_files(chapter_dir: Path, prefix: str = "") -> List[str]:
     """List relative paths inside `chapter_vault.sflow` in <0.5ms (zero decryption!)."""
     vault_path = chapter_dir / VAULT_FILENAME
     names = set()
-    if vault_path.exists() and _is_zip_vault(vault_path):
+    if vault_path.exists():
         try:
             with zipfile.ZipFile(vault_path, "r") as zf:
                 for n in zf.namelist():
@@ -356,11 +356,23 @@ def list_vault_files(chapter_dir: Path, prefix: str = "") -> List[str]:
                         names.add(n)
         except Exception:
             pass
-    for p in chapter_dir.rglob("*"):
-        if p.is_file() and p.name != VAULT_FILENAME and not p.name.endswith(".json"):
-            rel = p.relative_to(chapter_dir).as_posix()
-            if not prefix or rel.startswith(prefix):
-                names.add(rel)
+    root_str = str(chapter_dir)
+    stack = [root_str]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+                    elif entry.is_file(follow_symlinks=False):
+                        if entry.name == VAULT_FILENAME or entry.name.endswith(".json"):
+                            continue
+                        rel = os.path.relpath(entry.path, root_str).replace("\\", "/")
+                        if not prefix or rel.startswith(prefix):
+                            names.add(rel)
+        except OSError:
+            continue
     return sorted(names)
 
 

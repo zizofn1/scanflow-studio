@@ -12,6 +12,7 @@ from typing import Dict, List, Optional
 
 import gdrive_sync
 import vault
+from core.captures_cache import invalidate_captures_cache
 from core.config import LLAMA_SERVER_URL, VALID_IMG_EXTS
 from core.models import PipelineJobRequest, to_translator_lang
 from core.pipeline.ocr_stage import (
@@ -20,7 +21,7 @@ from core.pipeline.ocr_stage import (
     cleanup_redundant_raw_images,
     get_ocr_engine,
 )
-from core.pipeline.progress import get_job_cancel_event, update_job_progress
+from core.pipeline.progress import _jobs_lock, get_job_cancel_event, update_job_progress
 from core.pipeline.typeset_stage import sync_chapter_to_drive_sync
 from core.storage import atomic_write_json, folder_lock, natural_sort_key, read_capture_json
 from routers.glossaries import resolve_series_glossary
@@ -262,7 +263,8 @@ def run_streaming_pipeline_sync(
 
         for idx in range(total_pages):
             while job.get("paused") and not job["cancelled"]:
-                job["status"] = "paused"
+                with _jobs_lock:
+                    job["status"] = "paused"
                 time.sleep(0.4)
             if job["cancelled"]:
                 break
@@ -282,12 +284,13 @@ def run_streaming_pipeline_sync(
                         "ar": (pb.get("translation") or "").strip(),
                     })
                 translated_pages.append(page_ocr)
-                job["completed_pages"].append({
-                    "page_idx": idx,
-                    "file": out_name,
-                    "url": f"/captures/{target_dir.name}/translated/{out_name}",
-                    "bubbles": len(prev_bubbles),
-                })
+                with _jobs_lock:
+                    job["completed_pages"].append({
+                        "page_idx": idx,
+                        "file": out_name,
+                        "url": f"/captures/{target_dir.name}/translated/{out_name}",
+                        "bubbles": len(prev_bubbles),
+                    })
                 update_job_progress(
                     job, "stream", idx + 1, total_pages,
                     f"Reprise: Page {idx + 1}/{total_pages} déjà prête ✓",
@@ -342,12 +345,13 @@ def run_streaming_pipeline_sync(
 
             atomic_write_json(target_dir / "translated_bubbles.json", translated_pages)
 
-            job["completed_pages"].append({
-                "page_idx": idx,
-                "file": out_name,
-                "url": f"/captures/{target_dir.name}/translated/{out_name}",
-                "bubbles": n_b,
-            })
+            with _jobs_lock:
+                job["completed_pages"].append({
+                    "page_idx": idx,
+                    "file": out_name,
+                    "url": f"/captures/{target_dir.name}/translated/{out_name}",
+                    "bubbles": n_b,
+                })
             update_job_progress(
                 job, "stream", idx + 1, total_pages,
                 f"Page {idx + 1}/{total_pages} prête (AR ✓)",
@@ -373,12 +377,15 @@ def run_streaming_pipeline_sync(
 
     tr.save_json_dict(tm_cache_path, tm_cache)
     vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
+    invalidate_captures_cache(target_dir.name)
     if not job["cancelled"] and len(translated_pages) == total_pages and gdrive_sync.is_authorized():
         try:
-            job["message"] = "Vérification OCR (AR) & envoi Google Drive..."
+            with _jobs_lock:
+                job["message"] = "Vérification OCR (AR) & envoi Google Drive..."
             d_res = sync_chapter_to_drive_sync(target_dir, expect_translated=True, force=False)
             if not d_res.get("ok"):
-                job["message"] = f"Traduction terminée · Drive bloqué ({d_res.get('reason', 'vérif. échouée')})"
+                with _jobs_lock:
+                    job["message"] = f"Traduction terminée · Drive bloqué ({d_res.get('reason', 'vérif. échouée')})"
         except Exception:
             pass
     return {

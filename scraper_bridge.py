@@ -67,6 +67,12 @@ app.add_middleware(
 )
 
 
+def _count_captures_sync() -> int:
+    if not CAPTURES_DIR.exists():
+        return 0
+    return sum(1 for d in CAPTURES_DIR.iterdir() if d.is_dir())
+
+
 @app.get("/health")
 async def health_check():
     llama_online = False
@@ -88,9 +94,7 @@ async def health_check():
     except Exception:
         pass
 
-    captures_count = 0
-    if CAPTURES_DIR.exists():
-        captures_count = sum(1 for d in CAPTURES_DIR.iterdir() if d.is_dir())
+    captures_count = await asyncio.to_thread(_count_captures_sync)
 
     return {
         "status": "ok",
@@ -135,7 +139,7 @@ if FRONTEND_DIR.exists():
 @app.get("/settings")
 @app.get("/studio")
 @app.get("/studio/{folder:path}")
-async def serve_frontend(folder: str = "", series_id: str = ""):
+def serve_frontend(folder: str = "", series_id: str = ""):
     dist_idx = FRONTEND_DIST_DIR / "index.html"
     if dist_idx.exists():
         return FileResponse(str(dist_idx))

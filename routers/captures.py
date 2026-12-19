@@ -21,6 +21,7 @@ from fastapi.responses import Response, StreamingResponse
 import dataset_manager as dm
 import gdrive_sync
 import vault
+from core.captures_cache import get_captures_list, invalidate_captures_cache
 from core.config import CAPTURES_DIR, DEFAULT_UA, VALID_IMG_EXTS
 from core.http_images import fetch_image_bytes_smart, infer_referer
 from core.models import BubblesUpdateRequest, CapturePayload, ImportChapterRequest, ImportImageItem
@@ -34,6 +35,7 @@ from core.settings import load_settings
 from core.storage import (
     StorageReadError,
     atomic_write_json,
+    folder_lock,
     get_folder_lock,
     natural_sort_key,
     read_capture_json,
@@ -47,7 +49,7 @@ router = APIRouter()
 
 
 @router.post("/api/capture")
-async def receive_capture(payload: CapturePayload):
+def receive_capture(payload: CapturePayload):
     """Receives images/slices from WebtoonSnap extension safely with per-folder lock."""
     effective_source_url = payload.source_url or payload.url
     if effective_source_url:
@@ -68,15 +70,9 @@ async def receive_capture(payload: CapturePayload):
     out_path = target_dir / filename
     out_path.write_bytes(img_bytes)
 
-    lock = await get_folder_lock(folder)
-    async with lock:
+    with folder_lock(folder):
         meta_path = target_dir / "chapter_info.json"
-        meta = {}
-        if meta_path.exists():
-            try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            except Exception:
-                meta = {}
+        meta = read_capture_json(meta_path, {}, raise_on_error=False) or {}
         meta.setdefault("title", payload.title)
         meta.setdefault("url", payload.url)
         meta.setdefault("lang", payload.lang.value)
@@ -90,7 +86,43 @@ async def receive_capture(payload: CapturePayload):
             })
         atomic_write_json(meta_path, meta)
 
+    invalidate_captures_cache(folder, CAPTURES_DIR)
     return {"ok": True, "saved": str(out_path), "bytes": len(img_bytes)}
+
+
+def _prepare_import_sync(req: ImportChapterRequest, folder: str) -> Path:
+    if req.url:
+        record_discover_source(req.url)
+        record_chapter_link(req.url, title=req.title, series=req.series, chapter=req.chapter, folder=folder)
+    target_dir = CAPTURES_DIR / folder
+    target_dir.mkdir(parents=True, exist_ok=True)
+    return target_dir
+
+
+def _finalize_import_sync(
+    target_dir: Path,
+    folder: str,
+    req: ImportChapterRequest,
+    saved_files: list,
+) -> tuple[str | None, bool, bool]:
+    atomic_write_json(target_dir / "chapter_info.json", {
+        "title": req.title,
+        "url": req.url,
+        "lang": req.lang,
+        "series": req.series,
+        "chapter": req.chapter,
+        "files": saved_files,
+    })
+    vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
+    all_files = vault.list_vault_files(target_dir)
+    custom_cover = next((c for c in ("cover.webp", "cover.jpg", "cover.png") if c in all_files), None)
+    cover_url_out = f"/captures/{folder}/{custom_cover}" if custom_cover else (
+        f"/captures/{folder}/{saved_files[0]['file']}" if saved_files else None
+    )
+    is_locked = (target_dir / vault.VAULT_FILENAME).exists()
+    gdrive_ok = gdrive_sync.is_authorized()
+    invalidate_captures_cache(folder, CAPTURES_DIR)
+    return cover_url_out, is_locked, gdrive_ok
 
 
 @router.post("/api/chapters/import")
@@ -101,11 +133,7 @@ async def import_chapter(req: ImportChapterRequest):
 
     ts = time.strftime("%Y-%m-%d_%H-%M")
     folder = f"{safe_segment(req.title, 'chapter')}_{ts}"
-    if req.url:
-        record_discover_source(req.url)
-        record_chapter_link(req.url, title=req.title, series=req.series, chapter=req.chapter, folder=folder)
-    target_dir = CAPTURES_DIR / folder
-    target_dir.mkdir(parents=True, exist_ok=True)
+    target_dir = await asyncio.to_thread(_prepare_import_sync, req, folder)
 
     def _unwrap_proxy_url(raw_u: str) -> tuple[str, str]:
         if not raw_u:
@@ -130,7 +158,7 @@ async def import_chapter(req: ImportChapterRequest):
                 ext = ".jpg"
             elif "webp" in header_part:
                 ext = ".webp"
-            img_bytes = base64.b64decode(b64)
+            img_bytes = await asyncio.to_thread(base64.b64decode, b64)
         elif item.url:
             target_url, item_ref = _unwrap_proxy_url(item.url)
             if not target_url:
@@ -142,7 +170,7 @@ async def import_chapter(req: ImportChapterRequest):
                     img_bytes, _ct, ext = fetched
         if img_bytes:
             fname = f"{idx:03d}{ext}"
-            (target_dir / fname).write_bytes(img_bytes)
+            await asyncio.to_thread((target_dir / fname).write_bytes, img_bytes)
             return {"file": fname, "slice_index": idx}
         return None
 
@@ -157,31 +185,20 @@ async def import_chapter(req: ImportChapterRequest):
                     )
                     if fetched_cov:
                         c_bytes, _ct, c_ext = fetched_cov
-                        (target_dir / f"cover{c_ext}").write_bytes(c_bytes)
+                        await asyncio.to_thread((target_dir / f"cover{c_ext}").write_bytes, c_bytes)
             except Exception:
                 pass
     saved_files = [r for r in results if r is not None]
 
     if not saved_files:
-        shutil.rmtree(target_dir, ignore_errors=True)
+        await asyncio.to_thread(shutil.rmtree, target_dir, True)
         raise HTTPException(status_code=502, detail="Failed to download/decode any images")
 
-    atomic_write_json(target_dir / "chapter_info.json", {
-        "title": req.title,
-        "url": req.url,
-        "lang": req.lang,
-        "series": req.series,
-        "chapter": req.chapter,
-        "files": saved_files,
-    })
-    vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
-    all_files = vault.list_vault_files(target_dir)
-    custom_cover = next((c for c in ("cover.webp", "cover.jpg", "cover.png") if c in all_files), None)
-    cover_url_out = f"/captures/{folder}/{custom_cover}" if custom_cover else (
-        f"/captures/{folder}/{saved_files[0]['file']}" if saved_files else None
+    cover_url_out, is_locked, gdrive_ok = await asyncio.to_thread(
+        _finalize_import_sync, target_dir, folder, req, saved_files
     )
 
-    if gdrive_sync.is_authorized():
+    if gdrive_ok:
         asyncio.create_task(asyncio.to_thread(sync_chapter_to_drive_sync, target_dir, False, False))
 
     capture_summary = {
@@ -198,73 +215,72 @@ async def import_chapter(req: ImportChapterRequest):
         "has_ocr": False,
         "has_translation": False,
         "has_typeset": False,
-        "is_locked": (target_dir / vault.VAULT_FILENAME).exists(),
+        "is_locked": is_locked,
         "in_dataset": False,
         "cover_url": cover_url_out,
-        "drive_status": "uploading" if gdrive_sync.is_authorized() else "",
+        "drive_status": "uploading" if gdrive_ok else "",
     }
     return {"ok": True, "folder": folder, "saved_count": len(saved_files), "capture": capture_summary}
 
 
+def _build_capture_summary(d: Path) -> dict:
+    all_files = vault.list_vault_files(d)
+    imgs = sorted((Path(f).name for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
+    prep_imgs = sorted((Path(f).name for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
+    has_typeset = any(f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS for f in all_files)
+    storage_error = None
+    try:
+        meta = read_capture_json(d / "chapter_info.json", {}) or {}
+    except StorageReadError as exc:
+        meta = {}
+        storage_error = str(exc)
+    custom_cover = next((c for c in ("cover.webp", "cover.jpg", "cover.png") if c in all_files), None)
+    if custom_cover:
+        cover_url = f"/captures/{d.name}/{custom_cover}"
+    elif prep_imgs:
+        pick = prep_imgs[min(3, len(prep_imgs) - 1)] if len(prep_imgs) >= 4 else prep_imgs[len(prep_imgs) // 2]
+        cover_url = f"/captures/{d.name}/prepared/{pick}"
+    elif imgs:
+        pick = imgs[min(3, len(imgs) - 1)] if len(imgs) >= 4 else imgs[len(imgs) // 2]
+        cover_url = f"/captures/{d.name}/{pick}"
+    else:
+        cover_url = None
+    return {
+        "folder": d.name,
+        "path": str(d),
+        "title": meta.get("title", d.name),
+        "series": meta.get("series", ""),
+        "chapter": meta.get("chapter", ""),
+        "url": meta.get("url", ""),
+        "lang": meta.get("lang", "korean"),
+        "image_count": len(prep_imgs) if prep_imgs else len(imgs),
+        "raw_count": len(imgs),
+        "has_prepared": bool(prep_imgs),
+        "has_ocr": (d / "ocr_bubbles.json").exists(),
+        "has_translation": (d / "translated_bubbles.json").exists(),
+        "has_typeset": has_typeset,
+        "is_locked": (d / vault.VAULT_FILENAME).exists(),
+        "cover_url": cover_url,
+        "drive_status": meta.get("drive_status", ""),
+        "drive_file_id": meta.get("drive_file_id", ""),
+        "drive_verify_reason": meta.get("drive_verify_reason", ""),
+        "local_images_purged": bool(meta.get("local_images_purged")),
+        "read_confirmed_at": meta.get("read_confirmed_at"),
+        **({"storage_error": storage_error} if storage_error else {}),
+    }
+
+
 @router.get("/api/captures")
-async def list_captures():
+def list_captures():
     if not CAPTURES_DIR.exists():
         return {"chapters": []}
-    chapters = []
     dataset_folders = dm.get_dataset_folders_set()
-    for d in sorted(CAPTURES_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
-        if not d.is_dir():
-            continue
-        all_files = vault.list_vault_files(d)
-        imgs = sorted((Path(f).name for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
-        prep_imgs = sorted((Path(f).name for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
-        has_typeset = any(f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS for f in all_files)
-        storage_error = None
-        try:
-            meta = read_capture_json(d / "chapter_info.json", {}) or {}
-        except StorageReadError as exc:
-            meta = {}
-            storage_error = str(exc)
-        custom_cover = next((c for c in ("cover.webp", "cover.jpg", "cover.png") if c in all_files), None)
-        if custom_cover:
-            cover_url = f"/captures/{d.name}/{custom_cover}"
-        elif prep_imgs:
-            pick = prep_imgs[min(3, len(prep_imgs) - 1)] if len(prep_imgs) >= 4 else prep_imgs[len(prep_imgs) // 2]
-            cover_url = f"/captures/{d.name}/prepared/{pick}"
-        elif imgs:
-            pick = imgs[min(3, len(imgs) - 1)] if len(imgs) >= 4 else imgs[len(imgs) // 2]
-            cover_url = f"/captures/{d.name}/{pick}"
-        else:
-            cover_url = None
-        chapters.append({
-            "folder": d.name,
-            "path": str(d),
-            "title": meta.get("title", d.name),
-            "series": meta.get("series", ""),
-            "chapter": meta.get("chapter", ""),
-            "url": meta.get("url", ""),
-            "lang": meta.get("lang", "korean"),
-            "image_count": len(prep_imgs) if prep_imgs else len(imgs),
-            "raw_count": len(imgs),
-            "has_prepared": bool(prep_imgs),
-            "has_ocr": (d / "ocr_bubbles.json").exists(),
-            "has_translation": (d / "translated_bubbles.json").exists(),
-            "has_typeset": has_typeset,
-            "is_locked": (d / vault.VAULT_FILENAME).exists(),
-            "in_dataset": d.name in dataset_folders,
-            "cover_url": cover_url,
-            "drive_status": meta.get("drive_status", ""),
-            "drive_file_id": meta.get("drive_file_id", ""),
-            "drive_verify_reason": meta.get("drive_verify_reason", ""),
-            "local_images_purged": bool(meta.get("local_images_purged")),
-            "read_confirmed_at": meta.get("read_confirmed_at"),
-            **({"storage_error": storage_error} if storage_error else {}),
-        })
+    chapters = get_captures_list(CAPTURES_DIR, dataset_folders, _build_capture_summary)
     return {"chapters": chapters}
 
 
 @router.post("/api/captures/lock-all")
-async def lock_all_captures():
+def lock_all_captures():
     """Encrypt & pack all chapters in data/captures/ into locked vaults + locked JSONs."""
     if not CAPTURES_DIR.exists():
         return {"ok": True, "locked_chapters": 0}
@@ -281,11 +297,12 @@ async def lock_all_captures():
         res = vault.pack_chapter_vault(d, VALID_IMG_EXTS)
         if res.get("packed", 0) > 0:
             count += 1
+    invalidate_captures_cache(None, CAPTURES_DIR)
     return {"ok": True, "locked_chapters": count}
 
 
 @router.get("/api/captures/{folder}")
-async def get_capture_detail(folder: str):
+def get_capture_detail(folder: str):
     target_dir = resolve_capture_dir(folder)
     meta_path = target_dir / "chapter_info.json"
     try:
@@ -298,15 +315,15 @@ async def get_capture_detail(folder: str):
 
     if not prep_imgs and not raw_imgs and meta.get("drive_file_id") and gdrive_sync.is_authorized():
         try:
-            await asyncio.to_thread(
-                gdrive_sync.download_vault,
+            gdrive_sync.download_vault(
                 str(meta["drive_file_id"]),
                 target_dir / vault.VAULT_FILENAME,
             )
-            async with await get_folder_lock(target_dir.name):
+            with folder_lock(target_dir.name):
                 meta = read_capture_json(meta_path, {}) or {}
                 meta["local_images_purged"] = False
                 atomic_write_json(meta_path, meta)
+            invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
             all_files = set(vault.list_vault_files(target_dir))
             raw_imgs = sorted((Path(f).name for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS and Path(f).stem != "cover"), key=natural_sort_key)
             prep_imgs = sorted((Path(f).name for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
@@ -351,23 +368,23 @@ async def get_capture_detail(folder: str):
 
 
 @router.delete("/api/captures/{folder}")
-async def delete_capture(folder: str):
+def delete_capture(folder: str):
     """Rule 1: Archive all JSONs for model training and delete only the heavy images."""
     target_dir = resolve_capture_dir(folder)
-    res = await asyncio.to_thread(archive_jsons_and_purge_images, target_dir, True)
+    res = archive_jsons_and_purge_images(target_dir, True)
+    invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
     return {"ok": True, "deleted": target_dir.name, "archived_jsons": res.get("archived_jsons", [])}
 
 
 @router.post("/api/captures/{folder}/confirm-read")
-async def confirm_chapter_read(folder: str, mark_previous_only: bool = Query(False)):
+def confirm_chapter_read(folder: str, mark_previous_only: bool = Query(False)):
     """Rule 1: Record confirmed read timestamp (triggers 3-day local image auto-purge)."""
     target_dir = resolve_capture_dir(folder)
     meta_path = target_dir / "chapter_info.json"
-    async with await get_folder_lock(target_dir.name):
+    now = time.time()
+    confirmed: List[str] = []
+    with folder_lock(target_dir.name):
         meta = read_capture_json(meta_path, {}) or {}
-        now = time.time()
-        confirmed: List[str] = []
-
         if not mark_previous_only:
             if not meta.get("read_confirmed_at"):
                 meta["read_confirmed_at"] = now
@@ -381,30 +398,36 @@ async def confirm_chapter_read(folder: str, mark_previous_only: bool = Query(Fal
             if not d.is_dir() or d.name == target_dir.name:
                 continue
             m_path = d / "chapter_info.json"
-            m = read_capture_json(m_path, {}) or {}
-            if (m.get("series") or "").strip().lower() != series_key:
-                continue
-            other_num = parse_ch_num_simple(m.get("chapter", ""), m.get("title", ""), d.name)
-            if 0 <= other_num < cur_num and not m.get("read_confirmed_at"):
-                m["read_confirmed_at"] = now
-                atomic_write_json(m_path, m)
-                confirmed.append(d.name)
+            with folder_lock(d.name):
+                m = read_capture_json(m_path, {}) or {}
+                if (m.get("series") or "").strip().lower() != series_key:
+                    continue
+                other_num = parse_ch_num_simple(m.get("chapter", ""), m.get("title", ""), d.name)
+                if 0 <= other_num < cur_num and not m.get("read_confirmed_at"):
+                    m["read_confirmed_at"] = now
+                    atomic_write_json(m_path, m)
+                    confirmed.append(d.name)
 
+    for c_folder in confirmed:
+        invalidate_captures_cache(c_folder, CAPTURES_DIR)
     return {"ok": True, "confirmed": confirmed, "purge_after_days": load_settings()["purge_after_days"]}
 
 
 @router.post("/api/captures/purge-expired")
-async def purge_expired_captures(force: bool = Query(False)):
-    return await asyncio.to_thread(purge_expired_local_images_sync, force=force)
+def purge_expired_captures(force: bool = Query(False)):
+    res = purge_expired_local_images_sync(force=force)
+    if res.get("count", 0) > 0:
+        invalidate_captures_cache(None, CAPTURES_DIR)
+    return res
 
 
 @router.put("/api/captures/{folder}/bubbles")
-async def update_capture_bubbles(folder: str, req: BubblesUpdateRequest):
+def update_capture_bubbles(folder: str, req: BubblesUpdateRequest):
     target_dir = resolve_capture_dir(folder)
     tr_path = target_dir / "translated_bubbles.json"
     ocr_path = target_dir / "ocr_bubbles.json"
     target_file = tr_path if tr_path.exists() else ocr_path
-    async with await get_folder_lock(target_dir.name):
+    with folder_lock(target_dir.name):
         try:
             existing_pages = read_capture_json(target_file, []) or []
         except StorageReadError as exc:
@@ -430,11 +453,12 @@ async def update_capture_bubbles(folder: str, req: BubblesUpdateRequest):
                 ):
                     bubble["edited_by"] = "user"
         atomic_write_json(target_file, req.pages)
+    invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
     return {"ok": True, "saved": str(target_file)}
 
 
 @router.get("/api/series/export-zip")
-async def export_series_zip(
+def export_series_zip(
     folders: str = Query(..., description="Comma-separated chapter folders"),
     series: str = Query("manhwa", description="Series name for zip filename"),
     mode: str = Query("translated", description="translated | raw"),
@@ -481,7 +505,7 @@ async def export_series_zip(
 
 
 @router.get("/captures/{folder}/{subpath:path}")
-async def serve_capture_file(folder: str, subpath: str):
+def serve_capture_file(folder: str, subpath: str):
     """Serve chapter images transparently from either disk or encrypted chapter_vault.sflow."""
     target_dir = resolve_capture_dir(folder)
     data = vault.read_vault_file(target_dir, subpath)

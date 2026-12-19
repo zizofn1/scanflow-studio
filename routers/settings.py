@@ -7,7 +7,8 @@ import httpx
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
-from core.config import LLAMA_SERVER_URL
+from core.captures_cache import invalidate_captures_cache
+from core.config import CAPTURES_DIR, LLAMA_SERVER_URL
 from core.pipeline_runtime import (
     get_captures_disk_usage_sync,
     preview_purge_local_images_sync,
@@ -113,5 +114,7 @@ async def purge_preview_endpoint(days: Optional[int] = Query(default=None, ge=1,
 @router.post("/api/settings/purge-execute")
 async def purge_execute_endpoint(days: Optional[int] = Query(default=None, ge=1, le=365)):
     result = await asyncio.to_thread(purge_expired_local_images_sync, True, days)
+    if result.get("count", 0) > 0:
+        invalidate_captures_cache(None, CAPTURES_DIR)
     disk_usage = await asyncio.to_thread(get_captures_disk_usage_sync, days)
     return {**result, "disk_usage": disk_usage}

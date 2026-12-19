@@ -362,18 +362,22 @@ export function StudioSpace({
             }
 
             if (event.status === 'done') {
+              unsubscribeRef.current = null;
               onLog('Pipeline', `${opts.label} terminé en ${event.elapsed_sec}s.`, 'success');
               onNotify(`${opts.label} terminé`, event.message, 'success');
               onRefreshCaptures();
             } else if (event.status === 'cancelled') {
+              unsubscribeRef.current = null;
               onLog('Pipeline', `${opts.label} annulé.`, 'warn');
               onNotify('Pipeline annulé', 'Le traitement en cours a été arrêté.', 'warning');
             } else if (event.status === 'error') {
+              unsubscribeRef.current = null;
               onLog('Pipeline', `Erreur: ${event.error || event.message}`, 'error');
               onNotify('Pipeline error', event.error || event.message, 'error');
             }
           },
           (errMsg) => {
+            unsubscribeRef.current = null;
             onNotify('Stream error', errMsg, 'error');
             setActiveJob((prev) => (prev ? { ...prev, status: 'error', message: errMsg } : null));
           }
@@ -435,15 +439,22 @@ export function StudioSpace({
             setShowArabic(true);
           }
           if (event.status === 'done') {
+            unsubscribeRef.current = null;
             onNotify('Auto All terminé', event.message, 'success');
             onRefreshCaptures();
+          } else if (event.status === 'cancelled' || event.status === 'error') {
+            unsubscribeRef.current = null;
           }
         },
-        () => {}
+        () => {
+          unsubscribeRef.current = null;
+        }
       );
     });
     return () => {
       cancelled = true;
+      unsubscribeRef.current?.();
+      unsubscribeRef.current = null;
     };
   }, [chapter?.folder]);
 

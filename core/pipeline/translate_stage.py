@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import vault
+from core.captures_cache import invalidate_captures_cache
 from core.config import VALID_IMG_EXTS
 from core.models import LangEnum, TranslateRequest, resolve_lang, to_translator_lang
 from core.pipeline.ocr_stage import _merge_manual_edits_into_pages
@@ -161,6 +162,7 @@ def run_translate_sync(
     atomic_write_json(out_json, pages)
     tr.save_json_dict(tm_cache_path, tm_cache)
     vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
+    invalidate_captures_cache(target_dir.name)
     return {
         "ok": True,
         "folder": target_dir.name,

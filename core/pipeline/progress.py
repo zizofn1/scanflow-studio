@@ -21,6 +21,7 @@ jobs: Dict[str, dict] = {}
 JOBS_STATE_PATH = Path("data") / "jobs_state.json"
 _jobs_lock = threading.RLock()
 _jobs_persist_lock = threading.Lock()
+_jobs_status_lock = threading.Lock()
 _last_jobs_save_ts = 0.0
 jobs_persistence_status: Dict[str, Any] = {
     "ok": True,
@@ -32,7 +33,7 @@ jobs_persistence_status: Dict[str, Any] = {
 
 def get_jobs_persistence_status() -> Dict[str, Any]:
     """Return a copy of the latest jobs_state.json persistence health status."""
-    with _jobs_persist_lock:
+    with _jobs_status_lock:
         return dict(jobs_persistence_status)
 
 
@@ -100,8 +101,13 @@ def save_jobs_state(
     writer = write_json_fn if write_json_fn is not None else atomic_write_json
     now = time.time()
     if not force and (now - _last_jobs_save_ts) < 2.0:
-        return bool(jobs_persistence_status.get("ok", True))
+        with _jobs_status_lock:
+            return bool(jobs_persistence_status.get("ok", True))
     with _jobs_persist_lock:
+        now = time.time()
+        if not force and (now - _last_jobs_save_ts) < 2.0:
+            with _jobs_status_lock:
+                return bool(jobs_persistence_status.get("ok", True))
         _last_jobs_save_ts = now
         with _jobs_lock:
             snapshot = {}
@@ -112,15 +118,17 @@ def save_jobs_state(
                 snapshot[jid] = clean
         try:
             writer(path, snapshot)
-            jobs_persistence_status["ok"] = True
-            jobs_persistence_status["last_error"] = None
-            jobs_persistence_status["last_saved_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            with _jobs_status_lock:
+                jobs_persistence_status["ok"] = True
+                jobs_persistence_status["last_error"] = None
+                jobs_persistence_status["last_saved_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
             return True
         except Exception as exc:
             logger.exception("Failed to save jobs state to %s", path)
-            jobs_persistence_status["ok"] = False
-            jobs_persistence_status["last_error"] = f"{type(exc).__name__}: {exc}"
-            jobs_persistence_status["last_failed_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            with _jobs_status_lock:
+                jobs_persistence_status["ok"] = False
+                jobs_persistence_status["last_error"] = f"{type(exc).__name__}: {exc}"
+                jobs_persistence_status["last_failed_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
             return False
 
 
@@ -133,7 +141,7 @@ def load_jobs_state(*, jobs_state_path: Optional[Path] = None) -> bool:
         data = json.loads(path.read_text(encoding="utf-8"))
     except Exception as exc:
         logger.exception("Failed to load jobs state from %s", path)
-        with _jobs_persist_lock:
+        with _jobs_status_lock:
             jobs_persistence_status["ok"] = False
             jobs_persistence_status["last_error"] = f"{type(exc).__name__}: {exc}"
             jobs_persistence_status["last_failed_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -141,7 +149,7 @@ def load_jobs_state(*, jobs_state_path: Optional[Path] = None) -> bool:
     if not isinstance(data, dict):
         msg = f"Invalid jobs_state.json root type: expected dict, got {type(data).__name__}"
         logger.error(msg)
-        with _jobs_persist_lock:
+        with _jobs_status_lock:
             jobs_persistence_status["ok"] = False
             jobs_persistence_status["last_error"] = msg
             jobs_persistence_status["last_failed_at"] = time.strftime("%Y-%m-%d %H:%M:%S")

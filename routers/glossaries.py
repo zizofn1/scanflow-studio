@@ -1,5 +1,6 @@
 """Series & general glossary management + LLM auto-glossary extraction."""
 
+import asyncio
 import json
 import os
 import re
@@ -52,7 +53,7 @@ def _glossary_file_for(series: str, force_private: bool = False) -> tuple[Path, 
 
 
 @router.get("/api/glossaries")
-async def list_glossaries():
+def list_glossaries():
     GLOSSARIES_DIR.mkdir(parents=True, exist_ok=True)
     PRIVATE_GLOSSARIES_DIR.mkdir(parents=True, exist_ok=True)
     pub = sorted(p.stem for p in GLOSSARIES_DIR.glob("*.json"))
@@ -66,7 +67,7 @@ async def list_glossaries():
 
 
 @router.get("/api/glossaries/{series}")
-async def get_glossary(series: str):
+def get_glossary(series: str):
     p, is_priv = _glossary_file_for(series)
     if not p.exists():
         return {"series": series, "entries": {}, "private": is_priv}
@@ -74,7 +75,7 @@ async def get_glossary(series: str):
 
 
 @router.put("/api/glossaries/{series}")
-async def save_glossary(series: str, payload: dict):
+def save_glossary(series: str, payload: dict):
     entries = payload.get("entries", payload)
     if not isinstance(entries, dict):
         raise HTTPException(status_code=400, detail="Glossary must be a JSON object")
@@ -86,16 +87,28 @@ async def save_glossary(series: str, payload: dict):
     return {"ok": True, "series": series, "count": len(entries), "private": is_priv}
 
 
+def _read_glossary_auto_inputs_sync(folder: str) -> tuple[dict, Any]:
+    target_dir = resolve_capture_dir(folder)
+    meta = read_capture_json(target_dir / "chapter_info.json", {}) or {}
+    pages = read_capture_json(target_dir / "translated_bubbles.json") or read_capture_json(target_dir / "ocr_bubbles.json")
+    return meta, pages
+
+
+def _read_existing_glossary_sync(series: str, is_priv_site: bool) -> tuple[Path, bool, dict, set]:
+    p, is_priv = _glossary_file_for(series, force_private=is_priv_site)
+    existing = vault.read_json_locked(p, {}) or {}
+    general_keys = set((vault.read_json_locked(Path("glossary.json"), {}) or {}).keys())
+    return p, is_priv, existing, general_keys
+
+
 @router.post("/api/glossaries/{series}/auto")
 async def auto_generate_glossary(series: str, payload: dict):
     """Use llama-server to automatically extract character names, terms, and gender hints from a chapter."""
     folder = (payload.get("folder") or "").strip()
     if not folder:
         raise HTTPException(status_code=400, detail="Missing 'folder' in request body")
-    target_dir = resolve_capture_dir(folder)
-    meta = read_capture_json(target_dir / "chapter_info.json", {}) or {}
+    meta, pages = await asyncio.to_thread(_read_glossary_auto_inputs_sync, folder)
     is_priv_site = is_private_site(meta.get("url", ""), meta.get("title", "") + " " + folder)
-    pages = read_capture_json(target_dir / "translated_bubbles.json") or read_capture_json(target_dir / "ocr_bubbles.json")
     if not pages:
         raise HTTPException(status_code=400, detail="Run OCR on this chapter first before generating a glossary.")
 
@@ -151,9 +164,7 @@ async def auto_generate_glossary(series: str, payload: dict):
         except Exception:
             extracted = {}
 
-    p, is_priv = _glossary_file_for(series, force_private=is_priv_site)
-    existing = vault.read_json_locked(p, {}) or {}
-    general_keys = set((vault.read_json_locked(Path("glossary.json"), {}) or {}).keys())
+    p, is_priv, existing, general_keys = await asyncio.to_thread(_read_existing_glossary_sync, series, is_priv_site)
     draft_entries: Dict[str, Any] = {}
     for k, v in extracted.items():
         k_clean = str(k).strip()

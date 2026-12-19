@@ -39,9 +39,9 @@ export async function fetchActiveJobs(folder?: string): Promise<PipelineJobEvent
   }
 }
 
-export async function fetchAllJobs(): Promise<Array<Record<string, unknown>>> {
+export async function fetchAllJobs(signal?: AbortSignal): Promise<Array<Record<string, unknown>>> {
   try {
-    const res = await apiRequest('/api/jobs/active?include_recent=true', {}, 4000);
+    const res = await apiRequest('/api/jobs/active?include_recent=true', { signal }, 4000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data.jobs) ? data.jobs : [];
@@ -134,7 +134,17 @@ export function subscribeToPipelineJob(
   onError?: (err: string) => void
 ): () => void {
   const es = new EventSource(`${API_BASE}/api/jobs/${encodeURIComponent(jobId)}/stream`);
+  let closed = false;
+
+  const closeStream = () => {
+    if (!closed) {
+      closed = true;
+      es.close();
+    }
+  };
+
   es.onmessage = (msg) => {
+    if (closed) return;
     try {
       const parsed: PipelineJobEvent = JSON.parse(msg.data);
       const normalized: PipelineJobEvent = {
@@ -145,18 +155,20 @@ export function subscribeToPipelineJob(
         })),
       };
       onEvent(normalized);
-      if (normalized.status !== 'running') {
-        es.close();
+      const st = normalized.status as string;
+      if (st === 'done' || st === 'error' || st === 'cancelled' || st === 'interrupted') {
+        closeStream();
       }
     } catch {
       // Ignore malformed SSE heartbeats
     }
   };
   es.onerror = () => {
-    es.close();
+    if (closed) return;
+    closeStream();
     onError?.('Connexion SSE interrompue avec le pont local.');
   };
-  return () => es.close();
+  return closeStream;
 }
 
 export async function runBatchOcr(folders: string[]): Promise<{ ok: boolean; count: number }> {

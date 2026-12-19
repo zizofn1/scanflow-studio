@@ -12,6 +12,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import Response
 
 import vault
+from core.captures_cache import invalidate_captures_cache
 from core.config import CAPTURES_DIR, CATALOG_TAGS_PATH, DEFAULT_UA, VALID_IMG_EXTS
 from core.ext_cache import get_cached_chapters, invalidate_cached_chapters, set_cached_chapters
 from core.http_images import fetch_image_bytes_smart, get_proxy_client, infer_referer
@@ -40,7 +41,7 @@ router = APIRouter()
 
 
 @router.get("/api/discover/sources")
-async def list_discover_sources():
+def list_discover_sources():
     built_in = [{"id": "all", "label": "All Sources", "builtin": True}] + [
         {"id": a.id, "label": a.label, "builtin": True} for a in BUILTIN_ADAPTERS
     ]
@@ -69,7 +70,7 @@ async def search_manga(
     """Search online across Webtoons EN/ZH, Naver KR, MangaDex, and custom discovered sites."""
     query = q.strip()
     headers = {"User-Agent": DEFAULT_UA}
-    custom_sources = load_custom_discover_sources()
+    custom_sources = await asyncio.to_thread(load_custom_discover_sources)
     adapters = get_adapters_for_search(source, custom_sources)
 
     async def _search_adapter(client: httpx.AsyncClient, adapter):
@@ -139,6 +140,28 @@ async def search_manga(
     }
 
 
+def _apply_cover_to_folders_sync(folders: list, img_bytes: bytes) -> tuple[int, str]:
+    updated = 0
+    first_url = ""
+    for f in folders:
+        try:
+            d = resolve_capture_dir(str(f))
+            vault.unpack_chapter_vault(d)
+            for old_c in ("cover.jpg", "cover.png", "cover.webp"):
+                p = d / old_c
+                if p.exists():
+                    p.unlink()
+            (d / "cover.jpg").write_bytes(img_bytes)
+            vault.pack_chapter_vault(d, VALID_IMG_EXTS)
+            invalidate_captures_cache(d.name, CAPTURES_DIR)
+            if not first_url:
+                first_url = f"/captures/{d.name}/cover.jpg"
+            updated += 1
+        except Exception:
+            continue
+    return updated, first_url
+
+
 @router.post("/api/series/fetch-cover")
 async def fetch_series_cover(payload: dict):
     """Search online for a series cover and save it directly into the chapter vault(s)."""
@@ -168,23 +191,7 @@ async def fetch_series_cover(payload: dict):
             raise HTTPException(status_code=502, detail="Failed to download cover image")
         img_bytes, _ct, _ext = fetched
 
-    updated = 0
-    first_url = ""
-    for f in folders:
-        try:
-            d = resolve_capture_dir(str(f))
-            vault.unpack_chapter_vault(d)
-            for old_c in ("cover.jpg", "cover.png", "cover.webp"):
-                p = d / old_c
-                if p.exists():
-                    p.unlink()
-            (d / "cover.jpg").write_bytes(img_bytes)
-            vault.pack_chapter_vault(d, VALID_IMG_EXTS)
-            if not first_url:
-                first_url = f"/captures/{d.name}/cover.jpg"
-            updated += 1
-        except Exception:
-            continue
+    updated, first_url = await asyncio.to_thread(_apply_cover_to_folders_sync, folders, img_bytes)
     return {"ok": True, "series": series_name, "matched_title": best.get("title"), "updated": updated, "cover_url": first_url}
 
 
@@ -284,7 +291,7 @@ async def get_series_remote_chapters(
 
 
 @router.get("/api/catalog/tags")
-async def get_catalog_tags():
+def get_catalog_tags():
     if not CATALOG_TAGS_PATH.exists():
         return {"ok": True, "tags": {}}
     try:
@@ -295,7 +302,7 @@ async def get_catalog_tags():
 
 
 @router.put("/api/catalog/tags")
-async def set_catalog_tag(payload: dict):
+def set_catalog_tag(payload: dict):
     key = (payload.get("key") or "").strip()
     tag = (payload.get("tag") or "").strip().lower()
     if not key:
@@ -328,16 +335,21 @@ async def set_catalog_tag(payload: dict):
     return {"ok": True, "key": key, "tag": tag, "tags": tags}
 
 
+def _read_catalog_tags_sync() -> dict:
+    if not CATALOG_TAGS_PATH.exists():
+        return {}
+    try:
+        data = json.loads(CATALOG_TAGS_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 @router.post("/api/catalog/tags/refresh")
 async def refresh_catalog_tags_metadata():
     """Auto-fetches missing covers, latest_chapter, and chapters_count for all tagged series."""
-    if not CATALOG_TAGS_PATH.exists():
-        return {"ok": True, "tags": {}, "updated": 0}
-    try:
-        tags = json.loads(CATALOG_TAGS_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        tags = {}
-    if not isinstance(tags, dict) or not tags:
+    tags = await asyncio.to_thread(_read_catalog_tags_sync)
+    if not tags:
         return {"ok": True, "tags": {}, "updated": 0}
 
     headers = {"User-Agent": DEFAULT_UA}
@@ -407,7 +419,7 @@ async def refresh_catalog_tags_metadata():
         await asyncio.gather(*(_refresh_one(client, k, v) for k, v in tags.items() if isinstance(v, dict)))
 
     if updated_count > 0:
-        atomic_write_json(CATALOG_TAGS_PATH, tags)
+        await asyncio.to_thread(atomic_write_json, CATALOG_TAGS_PATH, tags)
     return {"ok": True, "tags": tags, "updated": updated_count}
 
 
@@ -420,7 +432,7 @@ async def browse_catalog(
 ):
     """Aggregate front-page / popular / genre listings across selected manga sites."""
     headers = {"User-Agent": DEFAULT_UA}
-    custom_sources = load_custom_discover_sources()
+    custom_sources = await asyncio.to_thread(load_custom_discover_sources)
     adapters = get_adapters_for_browse(sites, custom_sources, genre=genre)
     async with httpx.AsyncClient(headers=headers, timeout=15.0, follow_redirects=True) as client:
         chunks = await asyncio.gather(
@@ -442,7 +454,7 @@ async def browse_catalog(
 
 
 @router.get("/api/sites/health")
-async def get_sites_health():
+def get_sites_health():
     """Return persisted 4-stage site health report (Browse -> Chapters -> Extract -> Download)."""
     return get_sites_health_report()
 
@@ -467,7 +479,7 @@ async def list_manga_chapters(
 
 
 @router.get("/api/manga/chapters/cache")
-async def get_manga_chapters_cache(url: str = Query(..., description="Series URL")):
+def get_manga_chapters_cache(url: str = Query(..., description="Series URL")):
     """Return cached chapter list if present and within the 6-hour TTL."""
     cached = get_cached_chapters(url)
     if cached is None:
@@ -476,7 +488,7 @@ async def get_manga_chapters_cache(url: str = Query(..., description="Series URL
 
 
 @router.post("/api/manga/chapters/cache")
-async def save_manga_chapters_cache(payload: ChapterCacheWriteRequest):
+def save_manga_chapters_cache(payload: ChapterCacheWriteRequest):
     """Persist extension-fetched chapter lists to disk with a 6-hour TTL."""
     raw_url = (payload.url or "").strip()
     if not raw_url.startswith(("http://", "https://")):
@@ -503,7 +515,7 @@ async def save_manga_chapters_cache(payload: ChapterCacheWriteRequest):
 
 
 @router.delete("/api/manga/chapters/cache")
-async def delete_manga_chapters_cache(url: str = Query(..., description="Series URL")):
+def delete_manga_chapters_cache(url: str = Query(..., description="Series URL")):
     """Invalidate the cached chapter list for a series URL."""
     deleted = invalidate_cached_chapters(url)
     return {"ok": True, "deleted": deleted}
@@ -519,7 +531,7 @@ async def list_series_chapters(
     if parsed_u.scheme not in ("http", "https"):
         raise HTTPException(status_code=400, detail="Invalid URL scheme")
     if not refresh:
-        cached = get_cached_chapters(url)
+        cached = await asyncio.to_thread(get_cached_chapters, url)
         if cached is not None:
             return cached
     headers = {"User-Agent": DEFAULT_UA, "Referer": f"{parsed_u.scheme}://{parsed_u.netloc}/"}
@@ -533,7 +545,8 @@ async def list_series_chapters(
             res = extract_chapters_from_html(r.text, str(r.url))
             chapters = res.get("chapters") or []
             if chapters:
-                set_cached_chapters(
+                await asyncio.to_thread(
+                    set_cached_chapters,
                     url,
                     chapters=chapters,
                     title=res.get("title") or "",
@@ -548,8 +561,8 @@ async def list_series_chapters(
 
 @router.get("/extract")
 async def extract_chapter(url: str = Query(..., description="URL du chapitre")):
-    record_discover_source(url)
-    record_chapter_link(url)
+    await asyncio.to_thread(record_discover_source, url)
+    await asyncio.to_thread(record_chapter_link, url)
     return await extract_chapter_for_url(url)
 
 

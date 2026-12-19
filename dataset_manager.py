@@ -15,6 +15,7 @@ import io
 import json
 import os
 import shutil
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -458,9 +459,26 @@ def delete_chapter_from_dataset(folder: str) -> dict:
     return {"ok": True, "deleted_folder": folder, "removed_crops": len(removed_samples), **counts}
 
 
+_DATASET_FOLDERS_CACHE_LOCK = threading.Lock()
+_DATASET_FOLDERS_CACHE: tuple = (None, set())
+
+
 def get_dataset_folders_set() -> set:
+    global _DATASET_FOLDERS_CACHE
+    try:
+        resolved = str(SAMPLES_INDEX.resolve())
+        st = os.stat(SAMPLES_INDEX)
+        key = (resolved, st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = (str(SAMPLES_INDEX.resolve()), None)
+    with _DATASET_FOLDERS_CACHE_LOCK:
+        if _DATASET_FOLDERS_CACHE[0] == key:
+            return set(_DATASET_FOLDERS_CACHE[1])
     idx = _load_index()
-    return {s.get("folder", "") for s in idx.get("samples", []) if s.get("folder")}
+    folders = {s.get("folder", "") for s in idx.get("samples", []) if s.get("folder")}
+    with _DATASET_FOLDERS_CACHE_LOCK:
+        _DATASET_FOLDERS_CACHE = (key, folders)
+    return set(folders)
 
 
 def get_dataset_summary(limit: int = 120, script: str = "all", series: str = "all", chapter_folder: str = "all") -> dict:

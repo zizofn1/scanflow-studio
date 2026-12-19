@@ -58,8 +58,8 @@ REM Check if llama-server is already running on 8080
 powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8080/health -TimeoutSec 1; exit 0 } catch { exit 1 }"
 if %errorlevel% neq 0 (
     if not "%MODEL_PATH%"=="" (
-        echo [LLM] Starting llama-server on Intel Graphics Vulkan ^(%MODEL_PATH%, 6 parallel slots^)...
-        start "ScanFlow LLM Server" /MIN /BELOWNORMAL llama-server -m "%MODEL_PATH%" -ngl 99 -t 6 -fa on -ctk q8_0 -ctv q8_0 -c 3072 -np 6 -b 512 -ub 512 -cb --port 8080
+        echo [LLM] Starting llama-server on Intel Graphics Vulkan ^(%MODEL_PATH%, 2 parallel slots^)...
+        start "ScanFlow LLM Server" /MIN /LOW llama-server -m "%MODEL_PATH%" -ngl 99 -t 2 -fa on -ctk q8_0 -ctv q8_0 -c 3072 -np 2 -b 256 -ub 256 -cb --port 8080
     ) else (
         echo [WARN] No GGUF model found in models\ folder. Start llama-server manually on port 8080.
     )

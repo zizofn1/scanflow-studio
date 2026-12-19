@@ -433,7 +433,7 @@ async def run_sites_health_audit(
                 "summary": _compute_summary(sites),
                 "sites": sites,
             }
-            atomic_write_json(SITE_HEALTH_PATH, payload)
+            await asyncio.to_thread(atomic_write_json, SITE_HEALTH_PATH, payload)
             return {"ok": True, "running": False, **payload}
         finally:
             _audit_running = False

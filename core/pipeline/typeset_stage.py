@@ -13,6 +13,7 @@ from fastapi import HTTPException
 
 import gdrive_sync
 import vault
+from core.captures_cache import invalidate_captures_cache
 from core.config import ARCHIVED_JSON_DIR, CAPTURES_DIR, PURGE_AFTER_SECONDS, VALID_IMG_EXTS
 from core.models import LangEnum, to_ocr_lang
 from core.pipeline.ocr_stage import get_ocr_engine
@@ -89,6 +90,7 @@ def archive_jsons_and_purge_images(target_dir: Path, remove_from_library: bool =
         meta["purged_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
         atomic_write_json(meta_path, meta)
 
+    invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
     return {"ok": True, "archived_jsons": archived_jsons, "removed_from_library": remove_from_library}
 
 
@@ -211,6 +213,7 @@ def sync_chapter_to_drive_sync(
     meta["drive_verify_reason"] = verify_msg
     meta["drive_synced_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
     atomic_write_json(meta_path, meta)
+    invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
     return {
         "ok": True,
         "verified": True,
@@ -455,6 +458,8 @@ def purge_expired_local_images_sync(
         archive_jsons_and_purge_images(d, remove_from_library=False)
         freed_bytes += stats["reclaimable_bytes"]
         purged.append(d.name)
+    if purged:
+        invalidate_captures_cache(None, CAPTURES_DIR)
     return {
         "ok": True,
         "skipped": False,
@@ -517,6 +522,7 @@ def run_typeset_sync(
             progress_cb(step_i + 1, len(indices))
 
     vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
+    invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
     if page_idx is None and gdrive_sync.is_authorized():
         try:
             sync_chapter_to_drive_sync(target_dir, expect_translated=True, force=False)

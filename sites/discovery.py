@@ -259,7 +259,7 @@ async def analyze_site_url(url: str, max_pages: int = 20) -> dict:
         profile["fetch_error"] = fetch_error
 
     profile_path = PROFILE_DIR / f"{host.replace('.', '_')}.json"
-    atomic_write_json(profile_path, profile)
-    record_discover_source(final_url)
+    await asyncio.to_thread(atomic_write_json, profile_path, profile)
+    await asyncio.to_thread(record_discover_source, final_url)
     profile["profile_path"] = str(profile_path)
     return profile

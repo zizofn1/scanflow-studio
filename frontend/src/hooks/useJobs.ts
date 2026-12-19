@@ -4,18 +4,41 @@ import { cancelPipelineJob, fetchAllJobs } from '../services/api';
 export function useJobs(pollIntervalMs = 2000) {
   const [jobs, setJobs] = useState<Array<Record<string, unknown>>>([]);
   const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      abortRef.current?.abort();
+      abortRef.current = null;
     };
   }, []);
 
-  const refreshJobs = useCallback(async () => {
-    const next = await fetchAllJobs();
-    if (mountedRef.current) setJobs(next);
+  const fetchJobsImpl = useCallback(async (isPoll: boolean) => {
+    if (isPoll && inFlightRef.current) return;
+    if (!isPoll) {
+      abortRef.current?.abort();
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    inFlightRef.current = true;
+    try {
+      const next = await fetchAllJobs(controller.signal);
+      if (!mountedRef.current || controller.signal.aborted) return;
+      setJobs(next);
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        inFlightRef.current = false;
+      }
+    }
   }, []);
+
+  const refreshJobs = useCallback(async () => {
+    await fetchJobsImpl(false);
+  }, [fetchJobsImpl]);
 
   const cancelJob = useCallback(
     async (jobId: string) => {
@@ -26,14 +49,14 @@ export function useJobs(pollIntervalMs = 2000) {
   );
 
   useEffect(() => {
-    void refreshJobs();
+    void fetchJobsImpl(false);
     const id = setInterval(() => {
-      void refreshJobs();
+      void fetchJobsImpl(true);
     }, pollIntervalMs);
     return () => {
       clearInterval(id);
     };
-  }, [pollIntervalMs, refreshJobs]);
+  }, [pollIntervalMs, fetchJobsImpl]);
 
   const runningJobsCount = useMemo(
     () => jobs.filter((j) => j.status === 'running').length,

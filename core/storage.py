@@ -51,6 +51,8 @@ _folder_locks: Dict[str, asyncio.Lock] = {}
 _folder_locks_guard = asyncio.Lock()
 _folder_thread_locks: Dict[str, threading.RLock] = {}
 _folder_thread_locks_guard = threading.Lock()
+_chapters_index_lock = threading.Lock()
+_discover_sources_lock = threading.Lock()
 
 
 async def get_folder_lock(folder: str) -> asyncio.Lock:
@@ -164,6 +166,8 @@ def atomic_write_json(path: Union[str, Path], data: Any) -> None:
                 vault.write_json_locked(p, data)
         else:
             vault.write_json_locked(p, data)
+        from core.captures_cache import invalidate_captures_cache
+        invalidate_captures_cache(folder_name, CAPTURES_DIR)
         return
     atomic_write_text(p, json.dumps(data, ensure_ascii=False, indent=2))
 
@@ -196,19 +200,20 @@ def record_chapter_link(
     try:
         parsed = urlparse(url)
         host = (parsed.hostname or "").lower().removeprefix("www.")
-        idx = vault.read_json_locked(CHAPTERS_INDEX_PATH, {}) or {}
-        if not isinstance(idx, dict):
-            idx = {}
-        idx[url] = {
-            "url": url,
-            "site": host,
-            "title": title,
-            "series": series,
-            "chapter": chapter,
-            "folder": folder,
-            "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-        }
-        vault.write_json_locked(CHAPTERS_INDEX_PATH, idx)
+        with _chapters_index_lock:
+            idx = vault.read_json_locked(CHAPTERS_INDEX_PATH, {}) or {}
+            if not isinstance(idx, dict):
+                idx = {}
+            idx[url] = {
+                "url": url,
+                "site": host,
+                "title": title,
+                "series": series,
+                "chapter": chapter,
+                "folder": folder,
+                "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            vault.write_json_locked(CHAPTERS_INDEX_PATH, idx)
     except Exception:
         pass
 
@@ -223,25 +228,23 @@ def record_discover_source(raw_url: str) -> None:
         if not host or host in ("127.0.0.1", "localhost", "webtoons.com", "comic.naver.com", "mangadex.org"):
             return
         origin = f"{parsed.scheme}://{parsed.netloc}"
-        sources = {}
-        if DISCOVER_SOURCES_PATH.exists():
-            try:
-                sources = json.loads(DISCOVER_SOURCES_PATH.read_text(encoding="utf-8"))
-            except Exception:
-                sources = {}
-        if not isinstance(sources, dict):
+        with _discover_sources_lock:
             sources = {}
-        sources[host] = {
-            "id": f"custom:{host}",
-            "host": host,
-            "origin": origin,
-            "label": host,
-            "last_used": time.strftime("%Y-%m-%d %H:%M:%S"),
-        }
-        DISCOVER_SOURCES_PATH.parent.mkdir(parents=True, exist_ok=True)
-        tmp = DISCOVER_SOURCES_PATH.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(sources, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, DISCOVER_SOURCES_PATH)
+            if DISCOVER_SOURCES_PATH.exists():
+                try:
+                    sources = json.loads(DISCOVER_SOURCES_PATH.read_text(encoding="utf-8"))
+                except Exception:
+                    sources = {}
+            if not isinstance(sources, dict):
+                sources = {}
+            sources[host] = {
+                "id": f"custom:{host}",
+                "host": host,
+                "origin": origin,
+                "label": host,
+                "last_used": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            atomic_write_text(DISCOVER_SOURCES_PATH, json.dumps(sources, ensure_ascii=False, indent=2))
     except Exception:
         pass
 
