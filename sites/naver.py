@@ -5,7 +5,6 @@ from typing import List, Optional
 from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
-from fastapi import HTTPException
 
 from core.config import DEFAULT_UA
 from sites.utils import CloudflareBlockedError, detect_cloudflare, google_translate_text
@@ -68,10 +67,11 @@ async def browse_naver_kr(client: httpx.AsyncClient, genre: str, sort: str, page
             thumb = (item.get("thumbnailUrl") or "").strip()
             if not tid or not title:
                 continue
+            cover = f"/proxy-img?url={quote(thumb, safe='')}&referer={quote('https://comic.naver.com/', safe='')}" if thumb else ""
             out.append({
                 "title": title[:120],
                 "url": f"https://comic.naver.com/webtoon/list?titleId={tid}",
-                "cover": thumb,
+                "cover": cover,
                 "source": "naver_kr",
                 "lang": "korean",
                 "author": "Naver KR",
@@ -107,13 +107,23 @@ async def list_chapters(url: str, max_pages: int = 30) -> Optional[dict]:
 
         total_pages = 1
         page_num = 1
+        pages_scanned = 0
         while page_num <= min(total_pages, max_pages):
-            r = await client.get("https://comic.naver.com/api/article/list", params={"titleId": title_id, "page": page_num})
-            if r.status_code != 200:
+            try:
+                r = await client.get("https://comic.naver.com/api/article/list", params={"titleId": title_id, "page": page_num})
+                if r.status_code != 200:
+                    break
+                data = r.json()
+            except Exception:
                 break
-            data = r.json()
+            if not isinstance(data, dict):
+                break
+            pages_scanned = page_num
             page_info = data.get("pageInfo") or {}
-            total_pages = int(page_info.get("totalPages") or 1)
+            try:
+                total_pages = int(page_info.get("totalPages") or 1)
+            except (TypeError, ValueError):
+                total_pages = 1
             articles = data.get("articleList") or []
             if not articles:
                 break
@@ -136,17 +146,55 @@ async def list_chapters(url: str, max_pages: int = 30) -> Optional[dict]:
         "title": series_title,
         "description": series_desc,
         "url": url,
+        "series_url": url,
+        "pages_scanned": pages_scanned,
         "chapters": all_chapters,
+        "total": len(all_chapters),
     }
 
 
 async def extract_images(url: str) -> dict:
     headers = {"User-Agent": DEFAULT_UA, "Referer": "https://comic.naver.com/"}
-    async with httpx.AsyncClient(headers=headers, timeout=20.0, follow_redirects=True) as client:
-        r = await client.get(url)
-        if r.status_code != 200:
-            raise HTTPException(status_code=r.status_code, detail="Naver Webtoon fetch failed")
-        html = r.text
+    try:
+        async with httpx.AsyncClient(headers=headers, timeout=20.0, follow_redirects=True) as client:
+            r = await client.get(url)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "title": "",
+            "url": url,
+            "html": "",
+            "images": [],
+            "dom_images": [],
+            "intercepted_images": [],
+            "cloudflare_blocked": False,
+            "error": f"Naver Webtoon fetch error: {exc}",
+        }
+    if detect_cloudflare(response=r):
+        return {
+            "ok": False,
+            "title": "",
+            "url": str(r.url),
+            "html": "",
+            "images": [],
+            "dom_images": [],
+            "intercepted_images": [],
+            "cloudflare_blocked": True,
+        }
+    if r.status_code != 200:
+        return {
+            "ok": False,
+            "title": "",
+            "url": str(r.url),
+            "html": "",
+            "images": [],
+            "dom_images": [],
+            "intercepted_images": [],
+            "cloudflare_blocked": False,
+            "status_code": r.status_code,
+            "error": f"Naver Webtoon fetch failed (HTTP {r.status_code})",
+        }
+    html = r.text
     m_title = re.search(r"<title>(.*?)</title>", html, re.I | re.S)
     page_title = m_title.group(1).strip() if m_title else "Naver Webtoon"
     raw_imgs = re.findall(
@@ -161,10 +209,12 @@ async def extract_images(url: str) -> dict:
             seen_n.add(u)
             imgs.append(u)
     return {
+        "ok": True,
         "title": page_title,
         "url": str(r.url),
         "html": "",
         "images": imgs,
         "dom_images": imgs,
         "intercepted_images": imgs,
+        "cloudflare_blocked": False,
     }

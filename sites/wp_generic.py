@@ -120,25 +120,38 @@ async def browse_custom_html(client: httpx.AsyncClient, src: dict, genre: str, s
     if not origin:
         return []
     order = "update" if sort == "latest" else "popular"
-    g_param = "" if genre.lower() in ("all", "18+") else f"&genre={genre.lower()}"
+    has_genre_filter = genre.lower() not in ("all", "18+")
+    g_param = f"&genre={genre.lower()}" if has_genre_filter else ""
     p_param = f"&page={page}" if page > 1 else ""
-    urls_to_try = (
-        [
-            f"{origin}/manga/?page={page}&status=&type=&order={order}{g_param}",
-            f"{origin}/manga/page/{page}/?status=&type=&order={order}{g_param}",
-            f"{origin}/series?page={page}",
-        ]
-        if page > 1
-        else [
-            f"{origin}/manga/?status=&type=&order={order}{g_param}{p_param}",
-            f"{origin}/series?page={page}",
-            f"{origin}/",
-        ]
-    )
+    if has_genre_filter:
+        urls_to_try = (
+            [
+                f"{origin}/manga/?page={page}&status=&type=&order={order}{g_param}",
+                f"{origin}/manga/page/{page}/?status=&type=&order={order}{g_param}",
+            ]
+            if page > 1
+            else [
+                f"{origin}/manga/?status=&type=&order={order}{g_param}",
+            ]
+        )
+    else:
+        urls_to_try = (
+            [
+                f"{origin}/manga/?page={page}&status=&type=&order={order}",
+                f"{origin}/manga/page/{page}/?status=&type=&order={order}",
+                f"{origin}/series?page={page}",
+            ]
+            if page > 1
+            else [
+                f"{origin}/manga/?status=&type=&order={order}{p_param}",
+                f"{origin}/series?page={page}",
+                f"{origin}/",
+            ]
+        )
     out: List[dict] = []
     seen = set()
     for u in urls_to_try:
-        if len(out) >= 12:
+        if len(out) > 0:
             break
         try:
             r = await client.get(u, timeout=8.0)
@@ -402,7 +415,7 @@ async def extract_images_httpx(url: str) -> Optional[dict]:
                                     "intercepted_images": imgs,
                                 }
 
-                m_ts = re.search(r"ts_reader\.run\(\s*(\{.*?\})\s*\);", html, re.S)
+                m_ts = re.search(r"ts_reader\.run\(\s*(\{.*?\})\s*\)\s*;?", html, re.S)
                 if m_ts:
                     try:
                         ts_data = json.loads(m_ts.group(1))
@@ -421,7 +434,14 @@ async def extract_images_httpx(url: str) -> Optional[dict]:
                         ul = u_clean.lower()
                         if u_clean in seen_g or ul.endswith((".gif", ".svg", ".ico")):
                             continue
-                        if AD_RE.search(ul) or any(k in ul for k in ("logo", "avatar", "banner", "icon", "gravatar", "emoji", "193x278", "214x306")):
+                        if AD_RE.search(ul) or any(
+                            k in ul
+                            for k in (
+                                "logo", "avatar", "banner", "icon", "gravatar", "emoji",
+                                "cover", "thumb", "thumbnail", "/covers/",
+                                "150x150", "193x278", "214x306", "300x400",
+                            )
+                        ):
                             continue
                         if re.search(r"\.(?:jpg|jpeg|png|webp|avif)(?:\?|$)", ul):
                             seen_g.add(u_clean)

@@ -62,6 +62,15 @@ class TestDetectCloudflare(unittest.TestCase):
             )
         )
 
+    def test_200_turnstile_modal_not_false_positive(self):
+        self.assertFalse(
+            detect_cloudflare(
+                status_code=200,
+                title="Chapter 1 - My Manga",
+                body="<html><body><div class='cf-turnstile'></div><script src='https://challenges.cloudflare.com/turnstile/v0/api.js'></script></body></html>",
+            )
+        )
+
     def test_plain_404_and_403_without_cf_are_false(self):
         self.assertFalse(detect_cloudflare(status_code=404, body="Not found"))
         self.assertFalse(detect_cloudflare(status_code=403, body="Access denied by app"))
@@ -159,9 +168,10 @@ class TestCloudflareFastFailAndPlaywrightCleanup(unittest.IsolatedAsyncioTestCas
         mock_browser.new_context = AsyncMock(return_value=mock_ctx)
 
         with patch.object(utils, "get_browser", new=AsyncMock(return_value=mock_browser)):
-            with self.assertRaises(HTTPException) as cm:
-                await utils.playwright_list_chapters("https://slow-site.example/series/1", overall_timeout=0.15)
-        self.assertEqual(cm.exception.status_code, 504)
+            res = await utils.playwright_list_chapters("https://slow-site.example/series/1", overall_timeout=0.15)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["status_code"], 504)
+        self.assertEqual(res["chapters"], [])
         mock_page.close.assert_awaited()
         mock_ctx.close.assert_awaited()
 
@@ -179,9 +189,10 @@ class TestCloudflareFastFailAndPlaywrightCleanup(unittest.IsolatedAsyncioTestCas
         mock_browser.new_context = AsyncMock(return_value=mock_ctx)
 
         with patch.object(utils, "get_browser", new=AsyncMock(return_value=mock_browser)):
-            with self.assertRaises(HTTPException) as cm:
-                await utils.playwright_extract_images("https://err-site.example/ch/1", overall_timeout=5.0)
-        self.assertEqual(cm.exception.status_code, 500)
+            res = await utils.playwright_extract_images("https://err-site.example/ch/1", overall_timeout=5.0)
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["status_code"], 500)
+        self.assertEqual(res["images"], [])
         mock_page.close.assert_awaited()
         mock_ctx.close.assert_awaited()
 

@@ -32,7 +32,7 @@ LLAMA_SERVER_URL = os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080")
 VALID_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
 AD_RE = re.compile(
-    r"(logo|avatar|icon|favicon|banner|discord|patreon|ads|doubleclick|gravatar|emoji|spinner|loading|bg_transparency|blank\.gif|pixel\.gif|\.svg)",
+    r"(logo|avatar|icon|favicon|banner|discord|patreon|ads|doubleclick|gravatar|emoji|spinner|loading|bg_transparency|blank\.gif|pixel\.gif|\.svg|/cover/|cover\.mihumh\.top)",
     re.I,
 )
 

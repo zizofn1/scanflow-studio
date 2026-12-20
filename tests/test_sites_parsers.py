@@ -130,7 +130,7 @@ async def test_webtoons_chapters_and_images(monkeypatch):
 
     def handler(request: httpx.Request) -> httpx.Response:
         u = str(request.url)
-        if "/list?" in u:
+        if "/list?" in u or "/episodeList?" in u:
             return httpx.Response(
                 200,
                 text="""
@@ -160,12 +160,25 @@ async def test_webtoons_chapters_and_images(monkeypatch):
     ch = await webtoons.list_chapters("https://www.webtoons.com/en/action/demo/list?title_no=1234")
     assert ch is not None and ch["ok"] is True
     assert ch["title"] == "Demo Webtoon"
-    assert ch["total"] == 4
-    assert [c["chapter"] for c in ch["chapters"]] == ["4", "3", "2", "1"]
+    # Real episodes only — no fabricated Ep 2 / Ep 3 gaps
+    assert ch["total"] == 2
+    assert [c["chapter"] for c in ch["chapters"]] == ["4", "1"]
+
+    # Accepts camelCase titleNo as well as title_no
+    ch_camel = await webtoons.list_chapters("https://www.webtoons.com/en/episodeList?titleNo=1234")
+    assert ch_camel is not None and ch_camel["ok"] is True
+    assert [c["chapter"] for c in ch_camel["chapters"]] == ["4", "1"]
+
+    # Non-200 returns structured error dict instead of raising HTTPException
+    err_res = await webtoons.extract_images("https://www.webtoons.com/en/missing/404")
+    assert err_res["ok"] is False
+    assert err_res["status_code"] == 404
+    assert err_res["images"] == []
 
     imgs = await webtoons.extract_images(
         "https://www.webtoons.com/en/action/demo/ep-1/viewer?title_no=1234&episode_no=1"
     )
+    assert imgs["ok"] is True
     assert imgs["images"] == [
         "https://webtoon-phinf.pstatic.net/2025/1.jpg?type=q90",
         "https://webtoon-phinf.pstatic.net/2025/2.jpg?type=q90",
@@ -314,3 +327,210 @@ def test_get_adapter_for_url_routing():
     assert isinstance(sites.get_adapter_for_url("https://comix.li/title/abc"), sites.ComixAdapter)
     assert isinstance(sites.get_adapter_for_url("https://mihumh.com/comic/42"), sites.MihumhAdapter)
     assert isinstance(sites.get_adapter_for_url("https://some-wp-site.test/manga/x/"), sites.WpGenericAdapter)
+    assert sites.MangaDexAdapter().supports_browse is True
+
+
+@pytest.mark.asyncio
+async def test_mihumh_excludes_cover_images(monkeypatch):
+    async def _fake_pw_extract(url: str):
+        return {
+            "ok": True,
+            "title": "Mihumh Ch1",
+            "url": url,
+            "html": f'<script id="__NUXT_DATA__">{json.dumps(["https://cover.mihumh.top/cover/42.jpg", "https://img.mihumh.top/comic/42/ch1/01.jpg", "https://img.mihumh.top/comic/42/ch1/02.webp"])}</script>',
+            "images": [
+                "https://cover.mihumh.top/cover/42.jpg",
+                "https://cdn.example.com/assets/cover/thumb.png",
+            ],
+            "dom_images": [],
+            "intercepted_images": [],
+            "cloudflare_blocked": False,
+        }
+
+    monkeypatch.setattr(mihumh, "playwright_extract_images", _fake_pw_extract)
+    res = await mihumh.extract_images("https://mihumh.com/comic/42/chapter/1")
+    assert res["ok"] is True
+    assert res["images"] == [
+        "https://img.mihumh.top/comic/42/ch1/01.jpg",
+        "https://img.mihumh.top/comic/42/ch1/02.webp",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_comix_adapter_falls_through_to_playwright_on_cf_dict(monkeypatch):
+    cf_dict = {
+        "ok": False,
+        "title": "",
+        "url": "https://comix.li/title/abc/1-chapter-1",
+        "html": "",
+        "images": [],
+        "dom_images": [],
+        "intercepted_images": [],
+        "cloudflare_blocked": True,
+    }
+    pw_dict = {
+        "ok": True,
+        "title": "Ch 1",
+        "url": "https://comix.li/title/abc/1-chapter-1",
+        "html": "",
+        "images": ["https://cdn.comix.li/p1.webp", "https://cdn.comix.li/p2.webp"],
+        "dom_images": [],
+        "intercepted_images": [],
+        "cloudflare_blocked": False,
+    }
+
+    async def _fake_httpx(url: str):
+        return cf_dict
+
+    async def _fake_pw(url: str):
+        return pw_dict
+
+    monkeypatch.setattr(wp_generic, "extract_images_httpx", _fake_httpx)
+    monkeypatch.setattr(sites, "playwright_extract_images", _fake_pw)
+
+    adapter = sites.ComixAdapter()
+    res = await adapter.extract_images("https://comix.li/title/abc/1-chapter-1")
+    assert res is pw_dict
+    assert res["ok"] is True
+    assert len(res["images"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_mangadex_list_chapters_offset_pagination_and_lang(monkeypatch):
+    monkeypatch.setattr(mangadex, "google_translate_text", _identity_translate)
+    mid = "11111111-2222-3333-4444-555555555555"
+    seen_offsets = []
+    seen_langs = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        u = str(request.url)
+        if u.endswith(f"/manga/{mid}"):
+            return httpx.Response(200, json={"data": {"attributes": {"title": {"en": "Long Series"}}}})
+        if f"/manga/{mid}/feed" in u:
+            off = int(request.url.params.get("offset", "0"))
+            seen_offsets.append(off)
+            seen_langs.append(request.url.params.get_list("translatedLanguage[]"))
+            if off == 0:
+                data = [
+                    {
+                        "id": f"cid-{i}",
+                        "attributes": {"chapter": str(i), "title": f"Ep {i}", "pages": 10, "externalUrl": None, "translatedLanguage": "fr"},
+                    }
+                    for i in range(1, 101)
+                ]
+                return httpx.Response(200, json={"data": data, "total": 102})
+            data = [
+                {
+                    "id": f"cid-{i}",
+                    "attributes": {"chapter": str(i), "title": f"Ep {i}", "pages": 10, "externalUrl": None, "translatedLanguage": "fr"},
+                }
+                for i in range(101, 103)
+            ]
+            return httpx.Response(200, json={"data": data, "total": 102})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(mangadex.httpx, "AsyncClient", _make_patched_client(handler))
+    res = await mangadex.list_chapters(f"https://mangadex.org/title/{mid}?lang=fr")
+    assert res is not None and res["ok"] is True
+    assert res["total"] == 102
+    assert res["pages_scanned"] == 2
+    assert seen_offsets == [0, 100]
+    assert seen_langs == [["fr"], ["fr"]]
+
+
+@pytest.mark.asyncio
+async def test_wp_generic_ts_reader_no_semicolon_and_cover_filter(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        u = str(request.url)
+        if u.endswith("/ch-no-semi/"):
+            return httpx.Response(
+                200,
+                text="""
+                <html><head><title>No Semi</title></head><body>
+                <script>
+                  ts_reader.run({"sources":[{"images":["https://cdn.scan.test/p1.jpg","https://cdn.scan.test/p2.jpg"]}]})
+                </script>
+                </body></html>
+                """,
+            )
+        if u.endswith("/ch-fallback/"):
+            return httpx.Response(
+                200,
+                text="""
+                <html><head><title>Fallback</title></head><body>
+                  <img src="https://cdn.scan.test/series-cover.jpg" />
+                  <img src="https://cdn.scan.test/thumb-01.jpg" />
+                  <img src="https://cdn.scan.test/page-01.jpg" />
+                  <img src="https://cdn.scan.test/page-02.jpg" />
+                </body></html>
+                """,
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr(wp_generic.httpx, "AsyncClient", _make_patched_client(handler))
+    r1 = await wp_generic.extract_images_httpx("https://scan.test/ch-no-semi/")
+    assert r1 is not None
+    assert r1["images"] == ["https://cdn.scan.test/p1.jpg", "https://cdn.scan.test/p2.jpg"]
+
+    r2 = await wp_generic.extract_images_httpx("https://scan.test/ch-fallback/")
+    assert r2 is not None
+    assert r2["images"] == ["https://cdn.scan.test/page-01.jpg", "https://cdn.scan.test/page-02.jpg"]
+
+
+@pytest.mark.asyncio
+async def test_wp_generic_browse_does_not_mix_homepage_for_genre():
+    requested_urls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested_urls.append(str(request.url))
+        if "genre=action" in str(request.url):
+            return httpx.Response(
+                200,
+                text='<a href="/manga/action-hero/" title="Action Hero"><img src="https://cdn.scan.test/a.jpg" /></a>',
+            )
+        return httpx.Response(
+            200,
+            text='<a href="/manga/home-only/" title="Home Only"><img src="https://cdn.scan.test/h.jpg" /></a>',
+        )
+
+    async with _REAL_ASYNC_CLIENT(transport=httpx.MockTransport(handler)) as client:
+        res = await wp_generic.browse_custom_html(
+            client, {"id": "custom:scan.test", "host": "scan.test", "origin": "https://scan.test"}, "action", "popular", 1
+        )
+    assert len(res) == 1
+    assert res[0]["title"] == "Action Hero"
+    assert requested_urls == ["https://scan.test/manga/?status=&type=&order=popular&genre=action"]
+
+
+@pytest.mark.asyncio
+async def test_naver_browse_proxies_covers_and_guards_pagination(monkeypatch):
+    monkeypatch.setattr(naver, "google_translate_text", _identity_translate)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        u = str(request.url)
+        if "/api/webtoon/titlelist/weekday" in u:
+            return httpx.Response(
+                200,
+                json={"titleList": [{"titleId": 77, "titleName": "KR Title", "thumbnailUrl": "https://image-comic.pstatic.net/t.jpg"}]},
+            )
+        if "/api/article/list/info" in u:
+            return httpx.Response(200, json={"titleName": "KR Title", "synopsis": ""})
+        if "/api/article/list" in u:
+            if request.url.params.get("page") == "1":
+                return httpx.Response(
+                    200,
+                    json={"pageInfo": {"totalPages": 2}, "articleList": [{"no": 1, "subtitle": "1화", "charge": False}]},
+                )
+            return httpx.Response(200, text="{broken json")
+        return httpx.Response(404)
+
+    monkeypatch.setattr(naver.httpx, "AsyncClient", _make_patched_client(handler))
+    async with _REAL_ASYNC_CLIENT(transport=httpx.MockTransport(handler)) as client:
+        items = await naver.browse_naver_kr(client, "all", "popular", 1)
+    assert len(items) == 1
+    assert items[0]["cover"].startswith("/proxy-img?url=")
+
+    ch = await naver.list_chapters("https://comic.naver.com/webtoon/list?titleId=77")
+    assert ch is not None and ch["ok"] is True
+    assert ch["total"] == 1
+    assert ch["pages_scanned"] == 1

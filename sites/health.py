@@ -26,16 +26,6 @@ TARGET_SITES: List[dict] = [
     {"key": "mihumh", "id": "custom:mihumh.com", "label": "mihumh.com", "host": "mihumh.com", "origin": "https://mihumh.com"},
 ]
 
-_CF_MARKERS = (
-    "cf-chl",
-    "cf-turnstile",
-    "just a moment",
-    "attention required! | cloudflare",
-    "challenge-platform",
-    "cf-browser-verification",
-    "ray id",
-)
-
 _BUILTIN_BY_ID = {a.id: a for a in BUILTIN_ADAPTERS}
 _audit_lock = asyncio.Lock()
 _audit_running = False
@@ -92,9 +82,10 @@ def _compute_summary(sites: List[dict]) -> dict:
     return counts
 
 
-async def _probe_cloudflare(client: httpx.AsyncClient, url: str) -> Tuple[bool, str]:
+async def _probe_cloudflare(client: httpx.AsyncClient, url: str, referer: str = "") -> Tuple[bool, str]:
     try:
-        r = await client.get(url, timeout=5.5)
+        hdrs = {"Referer": referer} if referer else None
+        r = await client.get(url, headers=hdrs, timeout=5.5)
         if detect_cloudflare(response=r):
             return True, f"cloudflare_http_{r.status_code}"
         return False, f"http_{r.status_code}"
@@ -286,7 +277,7 @@ async def audit_single_site(site_def: dict, timeout_per_stage: float = 25.0) -> 
                         "reason": "ok",
                     }
                 else:
-                    is_cf, probe_reason = await _probe_cloudflare(client, img_url)
+                    is_cf, probe_reason = await _probe_cloudflare(client, img_url, referer=referer)
                     stages["download"] = {
                         "status": "cf" if is_cf else "fail",
                         "count": 0,
@@ -408,7 +399,7 @@ async def run_sites_health_audit(
     async with _audit_lock:
         _audit_running = True
         try:
-            existing = load_sites_health()
+            existing = await asyncio.to_thread(load_sites_health)
             merged_by_key = {entry["key"]: entry for entry in existing.get("sites") or []}
             sem = asyncio.Semaphore(max(1, concurrency))
 

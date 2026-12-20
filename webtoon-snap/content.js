@@ -446,7 +446,21 @@ if (!window.__WEBTOON_SNAP_V2__) {
     });
   }
 
+  const HANDLED_CONTENT_TYPES = new Set([
+    'PING',
+    'SCAN_PAGE',
+    'START_PICKER',
+    'FETCH_IMAGE_IN_TAB',
+    'PREPARE_CAPTURE',
+    'SCROLL_NEXT',
+    'CHECK_VISIBLE_IMAGES',
+    'CLEANUP_CAPTURE'
+  ]);
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (!msg || !HANDLED_CONTENT_TYPES.has(msg.type)) {
+      return false;
+    }
     (async () => {
       if (msg.type === 'PING') {
         sendResponse({ ok: true });
@@ -542,9 +556,19 @@ if (!window.__WEBTOON_SNAP_V2__) {
   if (isScanFlowOrigin) {
     const EXT_VERSION = (chrome.runtime.getManifest && chrome.runtime.getManifest().version) || '2.1';
     document.documentElement.dataset.webtoonsnapInstalled = EXT_VERSION;
+    let extractPollTimer = null;
+
+    const clearExtractPoll = () => {
+      if (extractPollTimer) {
+        clearInterval(extractPollTimer);
+        extractPollTimer = null;
+      }
+    };
+    window.addEventListener('beforeunload', clearExtractPoll);
 
     chrome.runtime.onMessage.addListener((msg) => {
-      if (msg && msg.type === 'EXT_FETCH_CHAPTERS_STATUS') {
+      if (!msg) return;
+      if (msg.type === 'EXT_FETCH_CHAPTERS_STATUS') {
         window.postMessage({
           type: 'SCANFLOW_EXT_CHAPTERS_STATUS',
           requestId: msg.requestId || '',
@@ -552,6 +576,18 @@ if (!window.__WEBTOON_SNAP_V2__) {
           message: msg.message || '',
           captchaDetected: Boolean(msg.captchaDetected),
           pagesScanned: msg.pagesScanned || 0
+        }, '*');
+      } else if (msg.type === 'EXT_FETCH_CHAPTERS_DONE') {
+        window.postMessage({
+          type: 'SCANFLOW_EXT_CHAPTERS_RESULT',
+          requestId: msg.requestId || '',
+          ok: Boolean(msg.ok),
+          title: msg.title || '',
+          chapters: msg.chapters || [],
+          cached: Boolean(msg.cached),
+          captchaDetected: Boolean(msg.captchaDetected),
+          pagesScanned: msg.pagesScanned || 1,
+          error: msg.error || ''
         }, '*');
       }
     });
@@ -565,6 +601,16 @@ if (!window.__WEBTOON_SNAP_V2__) {
         return;
       }
 
+      if (type === 'SCANFLOW_EXT_CANCEL_FETCH_CHAPTERS') {
+        try {
+          await chrome.runtime.sendMessage({
+            type: 'EXT_CANCEL_FETCH_CHAPTERS',
+            requestId: payload?.requestId || event.data.requestId || ''
+          });
+        } catch {}
+        return;
+      }
+
       if (type === 'SCANFLOW_EXT_FETCH_CHAPTERS' && payload?.url) {
         const requestId = payload.requestId || '';
         try {
@@ -575,17 +621,18 @@ if (!window.__WEBTOON_SNAP_V2__) {
             refresh: Boolean(payload.refresh),
             cacheEndpoint: payload.cacheEndpoint || `${location.origin}/api/manga/chapters/cache`
           });
-          window.postMessage({
-            type: 'SCANFLOW_EXT_CHAPTERS_RESULT',
-            requestId,
-            ok: Boolean(res?.ok),
-            title: res?.title || '',
-            chapters: res?.chapters || [],
-            cached: Boolean(res?.cached),
-            captchaDetected: Boolean(res?.captchaDetected),
-            pagesScanned: res?.pagesScanned || 1,
-            error: res?.error || ''
-          }, '*');
+          if (!res || !res.ok) {
+            window.postMessage({
+              type: 'SCANFLOW_EXT_CHAPTERS_RESULT',
+              requestId,
+              ok: false,
+              chapters: [],
+              cached: false,
+              captchaDetected: false,
+              pagesScanned: 0,
+              error: res?.error || 'Failed to start chapter fetch.'
+            }, '*');
+          }
         } catch (err) {
           window.postMessage({
             type: 'SCANFLOW_EXT_CHAPTERS_RESULT',
@@ -601,14 +648,20 @@ if (!window.__WEBTOON_SNAP_V2__) {
         return;
       }
 
-      if (type === 'SCANFLOW_EXT_EXTRACT' && payload?.url) {
+      const extractUrl = payload?.url || event.data.url;
+      if (type === 'SCANFLOW_EXT_EXTRACT' && extractUrl) {
         try {
+          const autoSendLocal =
+            payload?.autoSendLocal !== undefined
+              ? Boolean(payload.autoSendLocal)
+              : event.data.autoSendLocal !== false;
           const res = await chrome.runtime.sendMessage({
             type: 'EXT_EXTRACT_URL',
-            url: payload.url,
-            lang: payload.lang || 'korean',
-            strategy: payload.strategy || 'auto',
-            outputMode: payload.outputMode || 'original',
+            url: extractUrl,
+            lang: payload?.lang || 'korean',
+            strategy: payload?.strategy || 'auto',
+            outputMode: payload?.outputMode || 'original',
+            autoSendLocal,
             localEndpoint: `${location.origin}/api/capture`
           });
           if (!res || !res.ok) {
@@ -616,13 +669,19 @@ if (!window.__WEBTOON_SNAP_V2__) {
             return;
           }
           window.postMessage({ type: 'SCANFLOW_EXT_STATUS', status: { running: true, progress: 5, statusText: 'Opening chapter tab...' } }, '*');
-          const poll = setInterval(async () => {
+          clearExtractPoll();
+          const pollStarted = Date.now();
+          extractPollTimer = setInterval(async () => {
+            if (Date.now() - pollStarted > 5 * 60 * 1000) {
+              clearExtractPoll();
+              return;
+            }
             try {
               const st = await chrome.runtime.sendMessage({ type: 'GET_STATUS' });
               window.postMessage({ type: 'SCANFLOW_EXT_STATUS', status: st }, '*');
-              if (!st || !st.running) clearInterval(poll);
+              if (!st || !st.running) clearExtractPoll();
             } catch {
-              clearInterval(poll);
+              clearExtractPoll();
             }
           }, 700);
         } catch (err) {

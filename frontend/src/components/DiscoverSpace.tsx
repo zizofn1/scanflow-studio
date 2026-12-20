@@ -57,9 +57,17 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog, embedded = f
         setExtConnected(true);
         onLog('WebtoonSnap', 'Extension Chrome détectée et prête pour le bypass Cloudflare.', 'success');
       } else if (data.type === 'SCANFLOW_EXT_STATUS') {
-        const msg = data.message || data.status || 'Capture en cours via WebtoonSnap...';
+        const st = data.status && typeof data.status === 'object' ? data.status : data;
+        const msg =
+          String(
+            st.error ||
+              st.statusText ||
+              data.message ||
+              (typeof data.status === 'string' ? data.status : '') ||
+              'Capture en cours via WebtoonSnap...'
+          );
         setExtStatusMsg(msg);
-        onLog('WebtoonSnap', msg, data.error ? 'error' : 'info');
+        onLog('WebtoonSnap', msg, st.error || data.error ? 'error' : 'info');
         if (data.done && Array.isArray(data.images)) {
           setExtractedPreview({
             title: data.title || 'WebtoonSnap Capture',
@@ -71,6 +79,19 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog, embedded = f
           });
           setCloudflareWarning(false);
           onNotify('Capture WebtoonSnap terminée', `${data.images.length} images prêtes à être importées.`, 'success');
+        } else if (
+          data.status &&
+          typeof data.status === 'object' &&
+          !st.running &&
+          !st.error &&
+          (Number(st.totalSaved || 0) > 0 || Boolean(st.lastFolder))
+        ) {
+          setCloudflareWarning(false);
+          onNotify(
+            'Capture WebtoonSnap terminée',
+            st.statusText || `${Number(st.totalSaved || 0)} fichiers envoyés vers ScanFlow Studio.`,
+            'success'
+          );
         }
       }
     };
@@ -182,7 +203,10 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog, embedded = f
   const handleTriggerExtension = () => {
     const target = directUrl.trim() || 'https://comic.naver.com/';
     window.postMessage({ type: 'SCANFLOW_PING' }, '*');
-    window.postMessage({ type: 'SCANFLOW_EXT_EXTRACT', url: target, autoSendLocal: true }, '*');
+    window.postMessage(
+      { type: 'SCANFLOW_EXT_EXTRACT', payload: { url: target, autoSendLocal: true } },
+      '*'
+    );
     setExtStatusMsg(
       extConnected
         ? `WebtoonSnap capturing ${target} in background tab...`

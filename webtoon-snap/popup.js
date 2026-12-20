@@ -198,9 +198,15 @@ async function loadSettings() {
     els.localEndpoint.value = s.localEndpoint || 'http://127.0.0.1:8000/api/capture';
     cropMode = s.cropMode || 'auto';
   }
-  if (data.wsManualCrop && tab && data.wsManualCrop.tabId === tab.id) {
-    manualCrop = data.wsManualCrop;
-    cropMode = 'manual';
+  if (data.wsManualCrop) {
+    const allTabs = await chrome.tabs.query({});
+    const exists = allTabs.some((t) => t.id === data.wsManualCrop.tabId);
+    if (!exists) {
+      await chrome.storage.local.remove('wsManualCrop');
+    } else if (tab && data.wsManualCrop.tabId === tab.id) {
+      manualCrop = data.wsManualCrop;
+      cropMode = 'manual';
+    }
   }
   updateOutputModeUI();
   updateCropLabel();

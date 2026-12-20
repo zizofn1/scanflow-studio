@@ -138,6 +138,7 @@ export function SeriesChaptersModal({
     const requestId = `ch_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
     let cancelled = false;
+    let extFetchActive = false;
     let extTimeout: ReturnType<typeof setTimeout> | null = null;
     setChaptersData(null);
     setSelectedChapterUrls([]);
@@ -159,6 +160,7 @@ export function SeriesChaptersModal({
       }
 
       if (d.type !== 'SCANFLOW_EXT_CHAPTERS_RESULT') return;
+      extFetchActive = false;
       if (extTimeout) clearTimeout(extTimeout);
       setLoadingChapters(false);
       setExtPhase({ phase: 'idle', message: '' });
@@ -171,6 +173,7 @@ export function SeriesChaptersModal({
             title: d.title || series.title,
             chapters: d.chapters,
             source: 'extension',
+            pages_scanned: Number(d.pagesScanned) || 1,
           }).catch(() => {});
         }
         setChaptersData({
@@ -190,7 +193,7 @@ export function SeriesChaptersModal({
           title: d.title || series.title,
           series_url: series.url,
           chapters: [],
-          cloudflare_blocked: true,
+          cloudflare_blocked: Boolean(d.captchaDetected || d.cloudflare_blocked),
         });
         if (d.error) onNotify('WebtoonSnap', String(d.error), 'warning');
       }
@@ -198,6 +201,7 @@ export function SeriesChaptersModal({
     window.addEventListener('message', onExtMsg);
 
     const triggerExtFetch = (refresh: boolean, fallbackData?: MangaChaptersResponse) => {
+      extFetchActive = true;
       setExtPhase({
         phase: 'background',
         message: 'Récupération des chapitres via WebtoonSnap (arrière-plan)...',
@@ -216,6 +220,7 @@ export function SeriesChaptersModal({
       );
       extTimeout = setTimeout(() => {
         if (!cancelled) {
+          extFetchActive = false;
           setLoadingChapters(false);
           setExtPhase({ phase: 'idle', message: '' });
           setChaptersData(
@@ -289,6 +294,12 @@ export function SeriesChaptersModal({
 
     return () => {
       cancelled = true;
+      if (extFetchActive) {
+        window.postMessage(
+          { type: 'SCANFLOW_EXT_CANCEL_FETCH_CHAPTERS', payload: { requestId } },
+          '*'
+        );
+      }
       if (extTimeout) clearTimeout(extTimeout);
       window.removeEventListener('message', onExtMsg);
     };

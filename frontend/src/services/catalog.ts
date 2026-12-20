@@ -59,6 +59,7 @@ export async function saveCachedMangaChapters(payload: {
   description?: string;
   chapters: MangaChaptersResponse['chapters'];
   source?: string;
+  pages_scanned?: number;
 }): Promise<{ ok: boolean; cached?: boolean; total?: number; expires_at?: number }> {
   const res = await apiRequest('/api/manga/chapters/cache', jsonInit('POST', payload));
   if (!res.ok) throw new Error(`Chapters cache write failed (${res.status})`);

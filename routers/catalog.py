@@ -554,6 +554,7 @@ def save_manga_chapters_cache(payload: ChapterCacheWriteRequest):
         synopsis=payload.synopsis,
         description=payload.description,
         source=payload.source or "extension",
+        pages_scanned=max(1, int(payload.pages_scanned or 1)),
     )
     if entry is None:
         raise HTTPException(status_code=400, detail="Unable to cache chapter list")

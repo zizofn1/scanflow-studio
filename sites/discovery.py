@@ -164,10 +164,17 @@ async def analyze_site_url(url: str, max_pages: int = 20) -> dict:
             await page.wait_for_timeout(1500)
             await page.evaluate(
                 """async () => {
-                    for (let y = 0; y < document.body.scrollHeight + 1200; y += 700) {
+                    const maxSteps = 40;
+                    const maxMs = 6000;
+                    const started = Date.now();
+                    const totalH = Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0);
+                    const step = Math.max(1200, Math.ceil((totalH + 1200) / maxSteps));
+                    for (let i = 0, y = 0; i < maxSteps && y < totalH + step; i++, y += step) {
+                        if (Date.now() - started > maxMs) break;
                         window.scrollTo(0, y);
-                        await new Promise(r => setTimeout(r, 120));
+                        await new Promise(r => setTimeout(r, 90));
                     }
+                    window.scrollTo(0, document.body?.scrollHeight || totalH);
                 }"""
             )
             await page.wait_for_timeout(1000)

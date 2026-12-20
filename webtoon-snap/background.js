@@ -13,11 +13,23 @@ let state = {
 };
 
 let activeDebugTabId = null;
+let activeChaptersFetch = null;
 
 chrome.debugger.onDetach.addListener((source) => {
   if (source.tabId === activeDebugTabId) {
     activeDebugTabId = null;
   }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  if (activeChaptersFetch && activeChaptersFetch.tabId === tabId) {
+    activeChaptersFetch.cancelled = true;
+  }
+  chrome.storage.local.get('wsManualCrop', (data) => {
+    if (data?.wsManualCrop?.tabId === tabId) {
+      chrome.storage.local.remove('wsManualCrop');
+    }
+  });
 });
 
 function sleep(ms) {
@@ -67,7 +79,7 @@ async function base64PngToBitmap(b64) {
   return createImageBitmap(blob);
 }
 
-async function setRefererRule(refererUrl, imageUrls = []) {
+async function setRefererRule(refererUrl, imageUrls = [], tabId = null) {
   let cleanOrigin = refererUrl;
   let originHeader = '';
   try {
@@ -94,12 +106,16 @@ async function setRefererRule(refererUrl, imageUrls = []) {
   }
 
   const condition = {
-    resourceTypes: ['xmlhttprequest', 'other', 'image', 'main_frame', 'sub_frame']
+    resourceTypes: ['xmlhttprequest', 'other', 'image', 'main_frame', 'sub_frame'],
+    excludedRequestDomains: ['127.0.0.1', 'localhost']
   };
   if (domains.length > 0) {
     condition.requestDomains = domains;
   } else {
     condition.urlFilter = '*';
+  }
+  if (typeof tabId === 'number' && tabId >= 0) {
+    condition.tabIds = [-1, tabId];
   }
 
   await chrome.declarativeNetRequest.updateSessionRules({
@@ -149,11 +165,14 @@ async function ensureContentScript(tabId) {
 async function sendToLocalServer(config, payload) {
   if (!config.sendToLocal || !config.localEndpoint) return true;
   for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
     try {
       const resp = await fetch(config.localEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        signal: controller.signal
       });
       if (!resp.ok) {
         const txt = await resp.text().catch(() => '');
@@ -166,6 +185,8 @@ async function sendToLocalServer(config, payload) {
         throw new Error(`Local server upload failed: ${err.message || err}`);
       }
       await sleep(300);
+    } finally {
+      clearTimeout(timer);
     }
   }
   return false;
@@ -339,7 +360,7 @@ async function downloadDirectImages(tabId, scan, folder, config) {
   const savedFiles = [];
   let failedCount = 0;
 
-  await setRefererRule(scan.url, urls);
+  await setRefererRule(scan.url, urls, tabId);
 
   try {
     if (!wantSlices) {
@@ -577,12 +598,12 @@ async function waitPastCloudflare(tabId, timeoutMs = 45000) {
   let cfSince = null;
   let focusedForCf = false;
   while (Date.now() - start < timeoutMs) {
-    if (state.stopRequested) return { ready: false, isCf: false };
+    if (state.stopRequested) return { ready: false, isCf: false, stopped: true };
     let tab;
     try {
       tab = await chrome.tabs.get(tabId);
     } catch {
-      return { ready: false, isCf: false };
+      return { ready: false, isCf: false, stopped: state.stopRequested };
     }
     const title = (tab.title || '').toLowerCase();
     const isCfTitle =
@@ -591,7 +612,23 @@ async function waitPastCloudflare(tabId, timeoutMs = 45000) {
       title.includes('checking your browser') ||
       title.includes('cloudflare');
 
-    if (isCfTitle) {
+    let isCfDom = false;
+    if (tab.status === 'complete' && !isCfTitle) {
+      try {
+        const [{ result: cfCheck }] = await chrome.scripting.executeScript({
+          target: { tabId },
+          func: () => Boolean(
+            document.querySelector(
+              '#challenge-form, #cf-challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"], iframe[src*="hcaptcha"], iframe[src*="recaptcha"]'
+            )
+          )
+        });
+        isCfDom = Boolean(cfCheck);
+      } catch {}
+    }
+    const isCf = isCfTitle || isCfDom;
+
+    if (isCf) {
       if (!cfSince) cfSince = Date.now();
       // If Cloudflare stalls in background for >4s, bring tab to front so Turnstile/JS can run
       if (!focusedForCf && Date.now() - cfSince > 4000) {
@@ -600,21 +637,21 @@ async function waitPastCloudflare(tabId, timeoutMs = 45000) {
       }
     }
 
-    if (tab.status === 'complete' && !isCfTitle) {
+    if (tab.status === 'complete' && !isCf) {
       try {
         await ensureContentScript(tabId);
         const scan = await chrome.tabs.sendMessage(tabId, { type: 'SCAN_PAGE' });
         if (scan && scan.ok && (scan.imgCount >= 2 || scan.canvasCount >= 1)) {
-          return { ready: true, isCf: false };
+          return { ready: true, isCf: false, stopped: false };
         }
       } catch {}
     }
-    state.statusText = isCfTitle
+    state.statusText = isCf
       ? 'Cloudflare detected — complete check in opened tab...'
       : 'Waiting for chapter page to load...';
     await sleep(1000);
   }
-  return { ready: false, isCf: Boolean(cfSince) };
+  return { ready: false, isCf: Boolean(cfSince), stopped: state.stopRequested };
 }
 
 async function processSingleTab(tabId, config) {
@@ -785,6 +822,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         try {
           newTab = await chrome.tabs.create({ url: targetUrl, active: false });
           const cfRes = await waitPastCloudflare(newTab.id, 45000);
+          if (state.stopRequested || cfRes.stopped) {
+            state.running = false;
+            state.statusText = 'Stopped.';
+            return;
+          }
           if (!cfRes.ready && cfRes.isCf) {
             throw new Error('Cloudflare challenge timed out. Complete the check in the tab and retry.');
           }
@@ -793,7 +835,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
           const config = {
             strategy: msg.strategy || 'auto',
-            outputMode: 'original',
+            outputMode: msg.outputMode || 'original',
             sliceHeight: 1800,
             overlap: 0,
             format: 'png',
@@ -802,7 +844,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             maxFrames: 140,
             hideSticky: true,
             saveMetadata: false,
-            sendToLocal: true,
+            sendToLocal: msg.autoSendLocal !== false,
             skipBrowserDownload: true,
             localEndpoint: msg.localEndpoint || 'http://127.0.0.1:8000/api/capture',
             cropMode: 'auto',
@@ -821,9 +863,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
+    if (msg.type === 'EXT_CANCEL_FETCH_CHAPTERS') {
+      const targetReqId = msg.requestId || '';
+      if (activeChaptersFetch && (!targetReqId || activeChaptersFetch.requestId === targetReqId)) {
+        activeChaptersFetch.cancelled = true;
+        const tabToClose = activeChaptersFetch.tabId;
+        if (tabToClose) {
+          try { await chrome.tabs.remove(tabToClose); } catch {}
+        }
+      }
+      sendResponse({ ok: true });
+      return;
+    }
+
     if (msg.type === 'EXT_FETCH_CHAPTERS') {
       const targetUrl = msg.url;
-      const requestId = msg.requestId || '';
+      const requestId = msg.requestId || `req_${Date.now()}`;
       const senderTabId = sender?.tab?.id || null;
       const cacheEndpoint = msg.cacheEndpoint || 'http://127.0.0.1:8000/api/manga/chapters/cache';
       if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
@@ -831,11 +886,36 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
 
+      // Cancel any prior in-flight chapter fetch before starting a new one
+      if (activeChaptersFetch && !activeChaptersFetch.cancelled) {
+        activeChaptersFetch.cancelled = true;
+        if (activeChaptersFetch.tabId) {
+          try { await chrome.tabs.remove(activeChaptersFetch.tabId); } catch {}
+        }
+      }
+
+      const fetchState = { requestId, tabId: null, cancelled: false };
+      activeChaptersFetch = fetchState;
+
+      // Ack immediately so MV3 never drops a long-lived sendResponse channel
+      sendResponse({ ok: true, accepted: true, requestId });
+
       const notifyFetchStatus = async (payload) => {
-        if (!senderTabId) return;
+        if (!senderTabId || fetchState.cancelled) return;
         try {
           await chrome.tabs.sendMessage(senderTabId, {
             type: 'EXT_FETCH_CHAPTERS_STATUS',
+            requestId,
+            ...payload
+          });
+        } catch {}
+      };
+
+      const sendFetchDone = async (payload) => {
+        if (!senderTabId) return;
+        try {
+          await chrome.tabs.sendMessage(senderTabId, {
+            type: 'EXT_FETCH_CHAPTERS_DONE',
             requestId,
             ...payload
           });
@@ -848,161 +928,35 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       let captchaDetected = false;
       let pagesScanned = 1;
       let cached = false;
+      let resolvedSeriesUrl = targetUrl;
 
-      try {
-        // Open in background tab by default; promote to visible ONLY if Cloudflare/CAPTCHA is detected
-        newTab = await chrome.tabs.create({ url: targetUrl, active: false });
-        await notifyFetchStatus({
-          phase: 'background',
-          captchaDetected: false,
-          message: 'Récupération des chapitres en arrière-plan...'
-        });
+      (async () => {
+        try {
+          // Open in background tab by default; promote to visible ONLY if Cloudflare/CAPTCHA is detected
+          newTab = await chrome.tabs.create({ url: targetUrl, active: false });
+          fetchState.tabId = newTab.id;
+          await notifyFetchStatus({
+            phase: 'background',
+            captchaDetected: false,
+            message: 'Récupération des chapitres en arrière-plan...'
+          });
 
-        const deadline = Date.now() + 90000;
-        let finalResult = null;
+          const deadline = Date.now() + 90000;
+          let finalResult = null;
 
-        while (Date.now() < deadline) {
-          await sleep(1200);
-          let tabInfo;
-          try {
-            tabInfo = await chrome.tabs.get(newTab.id);
-            if (!tabInfo) break;
-          } catch {
-            break;
-          }
+          while (Date.now() < deadline && !fetchState.cancelled) {
+            await sleep(1200);
+            if (fetchState.cancelled) break;
+            let tabInfo;
+            try {
+              tabInfo = await chrome.tabs.get(newTab.id);
+              if (!tabInfo) break;
+            } catch {
+              break;
+            }
 
-          const isCfTitle = CF_TITLE_RE.test(tabInfo.title || '');
-          if (isCfTitle && !promotedToVisible) {
-            promotedToVisible = true;
-            captchaDetected = true;
-            try { await chrome.tabs.update(newTab.id, { active: true }); } catch {}
-            await notifyFetchStatus({
-              phase: 'captcha',
-              captchaDetected: true,
-              message: 'CAPTCHA / Cloudflare détecté — onglet ouvert pour validation...'
-            });
-          }
-
-          if (tabInfo.status !== 'complete') continue;
-
-          try {
-            const [{ result }] = await chrome.scripting.executeScript({
-              target: { tabId: newTab.id },
-              func: async () => {
-                const title = (document.title || '').trim();
-                const out = [];
-                const seen = new Set();
-
-                // Fast same-origin API for Naver Webtoon (gets all pages)
-                if (location.hostname.includes('comic.naver.com')) {
-                  const titleId = new URLSearchParams(location.search).get('titleId');
-                  if (titleId) {
-                    try {
-                      let totalPages = 1;
-                      for (let p = 1; p <= Math.min(totalPages, 30); p++) {
-                        const r = await fetch(`/api/article/list?titleId=${encodeURIComponent(titleId)}&page=${p}`);
-                        if (!r.ok) break;
-                        const data = await r.json();
-                        totalPages = (data.pageInfo && data.pageInfo.totalPages) || 1;
-                        const articles = data.articleList || [];
-                        if (!articles.length) break;
-                        for (const art of articles) {
-                          if (art.charge) continue;
-                          const no = String(art.no || '').trim();
-                          if (!no || seen.has(no)) continue;
-                          seen.add(no);
-                          out.push({
-                            chapter: no,
-                            title: art.subtitle || `${no}화`,
-                            url: `https://comic.naver.com/webtoon/detail?titleId=${titleId}&no=${no}`
-                          });
-                        }
-                      }
-                      if (out.length > 0) {
-                        return { ready: true, isChallenge: false, title, chapters: out, hasPagination: false };
-                      }
-                    } catch {}
-                  }
-                }
-
-                const selectors = [
-                  'a[href*="/webtoon/detail"]',
-                  'li.wp-manga-chapter a',
-                  '#chapterlist li a',
-                  '.eplister li a',
-                  '#_listUl li a',
-                  'a[href*="episode_no="]',
-                  'a[href*="chapter-"]',
-                  'a[href*="chapter"]',
-                  'a[href*="/ch-"]',
-                  'a[href*="/ep-"]'
-                ];
-                let links = [];
-                for (const sel of selectors) {
-                  const found = Array.from(document.querySelectorAll(sel));
-                  if (found.length >= 2) {
-                    links = found;
-                    break;
-                  }
-                }
-                if (links.length === 0) {
-                  for (const sel of selectors) {
-                    const found = Array.from(document.querySelectorAll(sel));
-                    if (found.length >= 1) {
-                      links = found;
-                      break;
-                    }
-                  }
-                }
-
-                for (const a of links) {
-                  const href = a.href;
-                  if (!href || !/^https?:/i.test(href) || seen.has(href)) continue;
-                  seen.add(href);
-                  const text = (a.textContent || '').replace(/\s+/g, ' ').trim();
-                  let chNum = null;
-                  const mExplicit =
-                    text.match(/(?:第|제)\s*(\d+(?:\.\d+)?)\s*[話话回화회]?/i) ||
-                    text.match(/(\d+(?:\.\d+)?)\s*[話话回화회]/i) ||
-                    text.match(/(?:ch(?:apter)?|chapitre|ep(?:isode)?|#)\s*\.?\s*(\d+(?:\.\d+)?)/i) ||
-                    href.match(/(?:chapter|chapitre|ch|ep|episode|episode_no=|no=)[-_\/]?(\d+(?:\.\d+)?)/i);
-                  if (mExplicit) chNum = mExplicit[1];
-                  else {
-                    const mAny = text.match(/\b(\d{1,4}(?:\.\d+)?)\b/);
-                    if (mAny) chNum = mAny[1];
-                  }
-                  out.push({
-                    chapter: chNum || String(out.length + 1),
-                    title: text || href,
-                    url: href
-                  });
-                }
-
-                const hasChallengeDom = Boolean(
-                  document.querySelector(
-                    '#challenge-form, #cf-challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"], iframe[src*="hcaptcha"], iframe[src*="recaptcha"]'
-                  )
-                );
-                const bodyText = (document.body?.innerText || '').slice(0, 1200);
-                const hasChallengeText = /(just a moment|checking your browser|verify you are human|attention required)/i.test(
-                  `${title} ${bodyText}`
-                );
-                const isChallenge = out.length === 0 && (hasChallengeDom || hasChallengeText);
-
-                const hasPageLinks = Array.from(
-                  document.querySelectorAll('a[href*="?page="], a[href*="&page="], .pagination a, nav[aria-label*="pagination" i] a')
-                ).some((a) => {
-                  const h = a.getAttribute('href') || '';
-                  const t = (a.textContent || '').trim();
-                  return /[?&]page=2\b/i.test(h) || /^(2|next|suivant|»|›)$/i.test(t);
-                });
-                const hasPagination = hasPageLinks || location.hostname.includes('comix.li');
-
-                return { ready: out.length > 0, isChallenge, title, chapters: out, hasPagination };
-              }
-            });
-
-            if (result?.isChallenge && !promotedToVisible) {
+            const isCfTitle = CF_TITLE_RE.test(tabInfo.title || '');
+            if (isCfTitle && !promotedToVisible) {
               promotedToVisible = true;
               captchaDetected = true;
               try { await chrome.tabs.update(newTab.id, { active: true }); } catch {}
@@ -1013,155 +967,348 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               });
             }
 
-            if (result && result.ready && Array.isArray(result.chapters) && result.chapters.length > 0) {
-              finalResult = result;
-              // Generalized ?page=N pagination across ANY site with pagination inside the verified tab
-              if (result.hasPagination) {
-                const allCh = [...result.chapters];
-                const seenU = new Set(allCh.map((c) => c.url));
-                for (let pNum = 2; pNum <= 30; pNum++) {
-                  try {
-                    const nextUrl = new URL(targetUrl);
-                    nextUrl.searchParams.set('page', String(pNum));
-                    await notifyFetchStatus({
-                      phase: 'paginating',
-                      captchaDetected,
-                      pagesScanned: pNum,
-                      message: `Pagination page ${pNum} (${allCh.length} chapitres)...`
-                    });
-                    await chrome.tabs.update(newTab.id, { url: nextUrl.toString() });
+            if (tabInfo.status !== 'complete') continue;
 
-                    let pageAdded = 0;
-                    const pDeadline = Date.now() + 7000;
-                    while (Date.now() < pDeadline) {
-                      await sleep(700);
-                      const tInfo = await chrome.tabs.get(newTab.id);
-                      if (!tInfo || tInfo.status !== 'complete') continue;
-                      const [{ result: pRes }] = await chrome.scripting.executeScript({
-                        target: { tabId: newTab.id },
-                        func: () => {
-                          const selectors = [
-                            'a[href*="/webtoon/detail"]',
-                            'li.wp-manga-chapter a',
-                            '#chapterlist li a',
-                            '.eplister li a',
-                            '#_listUl li a',
-                            'a[href*="episode_no="]',
-                            'a[href*="chapter-"]',
-                            'a[href*="chapter"]',
-                            'a[href*="/ch-"]',
-                            'a[href*="/ep-"]'
-                          ];
-                          let links = [];
-                          for (const sel of selectors) {
-                            const found = Array.from(document.querySelectorAll(sel));
-                            if (found.length >= 2) {
-                              links = found;
-                              break;
-                            }
+            try {
+              const [{ result }] = await chrome.scripting.executeScript({
+                target: { tabId: newTab.id },
+                func: async () => {
+                  const title = (document.title || '').trim();
+                  const out = [];
+                  const seen = new Set();
+
+                  // Fast same-origin API for Naver Webtoon (gets all pages)
+                  if (location.hostname.includes('comic.naver.com')) {
+                    const titleId = new URLSearchParams(location.search).get('titleId');
+                    if (titleId) {
+                      try {
+                        let totalPages = 1;
+                        for (let p = 1; p <= Math.min(totalPages, 30); p++) {
+                          const r = await fetch(`/api/article/list?titleId=${encodeURIComponent(titleId)}&page=${p}`);
+                          if (!r.ok) break;
+                          const data = await r.json();
+                          totalPages = (data.pageInfo && data.pageInfo.totalPages) || 1;
+                          const articles = data.articleList || [];
+                          if (!articles.length) break;
+                          for (const art of articles) {
+                            if (art.charge) continue;
+                            const no = String(art.no || '').trim();
+                            if (!no || seen.has(no)) continue;
+                            seen.add(no);
+                            out.push({
+                              chapter: no,
+                              title: art.subtitle || `${no}화`,
+                              url: `https://comic.naver.com/webtoon/detail?titleId=${titleId}&no=${no}`
+                            });
                           }
-                          if (links.length === 0) {
+                        }
+                        if (out.length > 0) {
+                          return { ready: true, isChallenge: false, title, chapters: out, hasPagination: false };
+                        }
+                      } catch {}
+                    }
+                  }
+
+                  const selectors = [
+                    'a[href*="/webtoon/detail"]',
+                    'li.wp-manga-chapter a',
+                    '#chapterlist li a',
+                    '.eplister li a',
+                    '#_listUl li a',
+                    'a[href*="episode_no="]',
+                    'a[href*="chapter-"]',
+                    'a[href*="chapter"]',
+                    'a[href*="/ch-"]',
+                    'a[href*="/ep-"]'
+                  ];
+                  let links = [];
+                  for (const sel of selectors) {
+                    const found = Array.from(document.querySelectorAll(sel));
+                    if (found.length >= 2) {
+                      links = found;
+                      break;
+                    }
+                  }
+                  if (links.length === 0) {
+                    for (const sel of selectors) {
+                      const found = Array.from(document.querySelectorAll(sel));
+                      if (found.length >= 1) {
+                        links = found;
+                        break;
+                      }
+                    }
+                  }
+
+                  for (const a of links) {
+                    const href = a.href;
+                    if (!href || !/^https?:/i.test(href) || seen.has(href)) continue;
+                    seen.add(href);
+                    const text = (a.textContent || '').replace(/\s+/g, ' ').trim();
+                    let chNum = null;
+                    const mExplicit =
+                      text.match(/(?:第|제)\s*(\d+(?:\.\d+)?)\s*[話话回화회]?/i) ||
+                      text.match(/(\d+(?:\.\d+)?)\s*[話话回화회]/i) ||
+                      text.match(/(?:ch(?:apter)?|chapitre|ep(?:isode)?|#)\s*\.?\s*(\d+(?:\.\d+)?)/i) ||
+                      href.match(/(?:chapter|chapitre|ch|ep|episode|episode_no=|no=)[-_\/]?(\d+(?:\.\d+)?)/i);
+                    if (mExplicit) chNum = mExplicit[1];
+                    else {
+                      const mAny = text.match(/\b(\d{1,4}(?:\.\d+)?)\b/);
+                      if (mAny) chNum = mAny[1];
+                    }
+                    out.push({
+                      chapter: chNum || String(out.length + 1),
+                      title: text || href,
+                      url: href
+                    });
+                  }
+
+                  const hasChallengeDom = Boolean(
+                    document.querySelector(
+                      '#challenge-form, #cf-challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"], iframe[src*="hcaptcha"], iframe[src*="recaptcha"]'
+                    )
+                  );
+                  const bodyText = (document.body?.innerText || '').slice(0, 1200);
+                  const hasChallengeText = /(just a moment|checking your browser|verify you are human|attention required)/i.test(
+                    `${title} ${bodyText}`
+                  );
+                  const isChallenge = out.length === 0 && (hasChallengeDom || hasChallengeText);
+
+                  const hasPageLinks = Array.from(
+                    document.querySelectorAll('a[href*="?page="], a[href*="&page="], .pagination a, nav[aria-label*="pagination" i] a, .pagination button')
+                  ).some((el) => {
+                    const h = el.getAttribute('href') || '';
+                    const t = (el.textContent || '').trim();
+                    return /[?&]page=2\b/i.test(h) || /^(2|next|suivant|»|›)$/i.test(t);
+                  });
+
+                  return { ready: out.length > 0, isChallenge, title, chapters: out, hasPagination: hasPageLinks };
+                }
+              });
+
+              if (result?.isChallenge && !promotedToVisible) {
+                promotedToVisible = true;
+                captchaDetected = true;
+                try { await chrome.tabs.update(newTab.id, { active: true }); } catch {}
+                await notifyFetchStatus({
+                  phase: 'captcha',
+                  captchaDetected: true,
+                  message: 'CAPTCHA / Cloudflare détecté — onglet ouvert pour validation...'
+                });
+              }
+
+              if (result && result.ready && Array.isArray(result.chapters) && result.chapters.length > 0) {
+                resolvedSeriesUrl = tabInfo.url || targetUrl;
+                finalResult = result;
+                // Generalized ?page=N pagination across ANY site with pagination inside the verified tab
+                if (result.hasPagination) {
+                  const allCh = [...result.chapters];
+                  const seenU = new Set(allCh.map((c) => c.url));
+                  for (let pNum = 2; pNum <= 30; pNum++) {
+                    if (fetchState.cancelled) break;
+                    try {
+                      const nextUrl = new URL(resolvedSeriesUrl);
+                      nextUrl.searchParams.set('page', String(pNum));
+                      await notifyFetchStatus({
+                        phase: 'paginating',
+                        captchaDetected,
+                        pagesScanned: pNum,
+                        message: `Pagination page ${pNum} (${allCh.length} chapitres)...`
+                      });
+                      await chrome.tabs.update(newTab.id, { url: nextUrl.toString() });
+
+                      let pageAdded = 0;
+                      const pDeadline = Date.now() + 7000;
+                      while (Date.now() < pDeadline && !fetchState.cancelled) {
+                        await sleep(700);
+                        if (fetchState.cancelled) break;
+                        const tInfo = await chrome.tabs.get(newTab.id);
+                        if (!tInfo || tInfo.status !== 'complete') continue;
+
+                        if (CF_TITLE_RE.test(tInfo.title || '')) {
+                          captchaDetected = true;
+                          if (!promotedToVisible) {
+                            promotedToVisible = true;
+                            try { await chrome.tabs.update(newTab.id, { active: true }); } catch {}
+                          }
+                          await notifyFetchStatus({
+                            phase: 'captcha',
+                            captchaDetected: true,
+                            message: `CAPTCHA / Cloudflare détecté sur la page ${pNum}...`
+                          });
+                          continue;
+                        }
+
+                        const [{ result: pRes }] = await chrome.scripting.executeScript({
+                          target: { tabId: newTab.id },
+                          func: () => {
+                            const hasChallengeDom = Boolean(
+                              document.querySelector(
+                                '#challenge-form, #cf-challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"], iframe[src*="hcaptcha"], iframe[src*="recaptcha"]'
+                              )
+                            );
+                            const selectors = [
+                              'a[href*="/webtoon/detail"]',
+                              'li.wp-manga-chapter a',
+                              '#chapterlist li a',
+                              '.eplister li a',
+                              '#_listUl li a',
+                              'a[href*="episode_no="]',
+                              'a[href*="chapter-"]',
+                              'a[href*="chapter"]',
+                              'a[href*="/ch-"]',
+                              'a[href*="/ep-"]'
+                            ];
+                            let links = [];
                             for (const sel of selectors) {
                               const found = Array.from(document.querySelectorAll(sel));
-                              if (found.length >= 1) {
+                              if (found.length >= 2) {
                                 links = found;
                                 break;
                               }
                             }
-                          }
-                          return links.map((a) => {
-                            const href = a.href;
-                            const text = (a.textContent || '').replace(/\s+/g, ' ').trim();
-                            const mCh =
-                              href.match(/(?:chapter|chapitre|ch|ep|episode|episode_no=|no=)[-_\/]?(\d+(?:\.\d+)?)/i) ||
-                              text.match(/(?:ch(?:apter)?|chapitre|ep(?:isode)?|#)\s*\.?\s*(\d+(?:\.\d+)?)/i);
-                            return { chapter: mCh ? mCh[1] : '', title: text || href, url: href };
-                          });
-                        }
-                      });
-                      if (Array.isArray(pRes) && pRes.length > 0) {
-                        for (const ch of pRes) {
-                          if (ch.url && !seenU.has(ch.url)) {
-                            seenU.add(ch.url);
-                            allCh.push({
-                              chapter: ch.chapter || String(allCh.length + 1),
-                              title: ch.title,
-                              url: ch.url
+                            if (links.length === 0) {
+                              for (const sel of selectors) {
+                                const found = Array.from(document.querySelectorAll(sel));
+                                if (found.length >= 1) {
+                                  links = found;
+                                  break;
+                                }
+                              }
+                            }
+                            const items = links.map((a) => {
+                              const href = a.href;
+                              const text = (a.textContent || '').replace(/\s+/g, ' ').trim();
+                              const mExplicit =
+                                text.match(/(?:第|제)\s*(\d+(?:\.\d+)?)\s*[話话回화회]?/i) ||
+                                text.match(/(\d+(?:\.\d+)?)\s*[話话回화회]/i) ||
+                                text.match(/(?:ch(?:apter)?|chapitre|ep(?:isode)?|#)\s*\.?\s*(\d+(?:\.\d+)?)/i) ||
+                                href.match(/(?:chapter|chapitre|ch|ep|episode|episode_no=|no=)[-_\/]?(\d+(?:\.\d+)?)/i);
+                              let chNum = mExplicit ? mExplicit[1] : '';
+                              if (!chNum) {
+                                const mAny = text.match(/\b(\d{1,4}(?:\.\d+)?)\b/);
+                                if (mAny) chNum = mAny[1];
+                              }
+                              return { chapter: chNum, title: text || href, url: href };
                             });
-                            pageAdded += 1;
+                            return {
+                              isChallenge: items.length === 0 && hasChallengeDom,
+                              linksCount: items.length,
+                              items
+                            };
                           }
+                        });
+
+                        if (pRes?.isChallenge) {
+                          captchaDetected = true;
+                          if (!promotedToVisible) {
+                            promotedToVisible = true;
+                            try { await chrome.tabs.update(newTab.id, { active: true }); } catch {}
+                          }
+                          await notifyFetchStatus({
+                            phase: 'captcha',
+                            captchaDetected: true,
+                            message: `CAPTCHA / Cloudflare détecté sur la page ${pNum}...`
+                          });
+                          continue;
                         }
-                        if (pageAdded > 0) {
-                          pagesScanned = pNum;
+
+                        if (pRes && Array.isArray(pRes.items) && pRes.items.length > 0) {
+                          for (const ch of pRes.items) {
+                            if (ch.url && !seenU.has(ch.url)) {
+                              seenU.add(ch.url);
+                              allCh.push({
+                                chapter: ch.chapter || String(allCh.length + 1),
+                                title: ch.title,
+                                url: ch.url
+                              });
+                              pageAdded += 1;
+                            }
+                          }
+                          if (pageAdded > 0) {
+                            pagesScanned = pNum;
+                          }
+                          // Page finished loading and returned links (even if all duplicates) -> break immediately
                           break;
                         }
                       }
+                      if (pageAdded === 0) break;
+                    } catch {
+                      break;
                     }
-                    if (pageAdded === 0) break;
-                  } catch {
-                    break;
                   }
+                  finalResult = { title: result.title, chapters: allCh };
                 }
-                finalResult = { title: result.title, chapters: allCh };
+                break;
               }
-              break;
+            } catch {
+              // Page may still be navigating/reloading after Cloudflare check
             }
-          } catch {
-            // Page may still be navigating/reloading after Cloudflare check
+          }
+
+          if (fetchState.cancelled) {
+            return;
+          }
+
+          if (finalResult && finalResult.chapters.length > 0) {
+            // Persist chapters into backend 6-hour cache so reopening avoids re-triggering CAPTCHA
+            try {
+              const cacheResp = await fetch(cacheEndpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  url: resolvedSeriesUrl || targetUrl,
+                  title: finalResult.title || '',
+                  chapters: finalResult.chapters,
+                  source: 'extension',
+                  pages_scanned: pagesScanned
+                })
+              });
+              cached = cacheResp.ok;
+            } catch {}
+
+            await sendFetchDone({
+              ok: true,
+              title: finalResult.title || '',
+              chapters: finalResult.chapters,
+              cached,
+              captchaDetected,
+              pagesScanned
+            });
+          } else {
+            await sendFetchDone({
+              ok: false,
+              error: captchaDetected
+                ? 'CAPTCHA non validé ou délai dépassé.'
+                : 'Aucun chapitre récupéré sur cette page.',
+              chapters: [],
+              cached: false,
+              captchaDetected,
+              pagesScanned
+            });
+          }
+        } catch (err) {
+          if (!fetchState.cancelled) {
+            await sendFetchDone({
+              ok: false,
+              error: err?.message || String(err),
+              chapters: [],
+              cached: false,
+              captchaDetected,
+              pagesScanned
+            });
+          }
+        } finally {
+          if (newTab && newTab.id) {
+            try { await chrome.tabs.remove(newTab.id); } catch {}
+          }
+          if (promotedToVisible && senderTabId) {
+            try { await chrome.tabs.update(senderTabId, { active: true }); } catch {}
+          }
+          if (activeChaptersFetch === fetchState) {
+            activeChaptersFetch = null;
           }
         }
-
-        if (finalResult && finalResult.chapters.length > 0) {
-          // Persist chapters into backend 6-hour cache so reopening avoids re-triggering CAPTCHA
-          try {
-            const cacheResp = await fetch(cacheEndpoint, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                url: targetUrl,
-                title: finalResult.title || '',
-                chapters: finalResult.chapters,
-                source: 'extension'
-              })
-            });
-            cached = cacheResp.ok;
-          } catch {}
-
-          sendResponse({
-            ok: true,
-            title: finalResult.title || '',
-            chapters: finalResult.chapters,
-            cached,
-            captchaDetected,
-            pagesScanned
-          });
-        } else {
-          sendResponse({
-            ok: false,
-            error: 'Aucun chapitre récupéré (CAPTCHA non validé ou délai dépassé).',
-            chapters: [],
-            cached: false,
-            captchaDetected,
-            pagesScanned
-          });
-        }
-      } catch (err) {
-        sendResponse({
-          ok: false,
-          error: err?.message || String(err),
-          chapters: [],
-          cached: false,
-          captchaDetected,
-          pagesScanned
-        });
-      } finally {
-        if (newTab && newTab.id) {
-          try { await chrome.tabs.remove(newTab.id); } catch {}
-        }
-        if (promotedToVisible && senderTabId) {
-          try { await chrome.tabs.update(senderTabId, { active: true }); } catch {}
-        }
-      }
+      })();
       return;
     }
   })();

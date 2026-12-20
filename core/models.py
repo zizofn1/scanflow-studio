@@ -269,6 +269,7 @@ class ChapterCacheWriteRequest(BaseModel):
     description: str = ""
     chapters: List[dict]
     source: str = "extension"
+    pages_scanned: int = 1
 
 
 class ReadingProgressUpdateRequest(BaseModel):

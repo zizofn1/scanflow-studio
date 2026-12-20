@@ -1,5 +1,6 @@
 """Unified site adapter interface, registry, and dispatcher for all manga/manhwa sources."""
 
+import asyncio
 from typing import List, Optional, Tuple
 from urllib.parse import urlparse
 
@@ -76,7 +77,7 @@ class WebtoonsAdapter(SiteAdapter):
         return await webtoons.browse_webtoons(client, self.lang_path, self.id, genre, sort, page)
 
     async def list_chapters(self, url: str, max_pages: int = 30) -> Optional[dict]:
-        return await webtoons.list_chapters(url)
+        return await webtoons.list_chapters(url, max_pages=max_pages)
 
     async def extract_images(self, url: str) -> Optional[dict]:
         return await webtoons.extract_images(url)
@@ -111,7 +112,7 @@ class MangaDexAdapter(SiteAdapter):
     host = "mangadex.org"
     origin = "https://mangadex.org"
     builtin = True
-    supports_browse = False
+    supports_browse = True
     needs_browser_session = False
 
     async def search(self, client: httpx.AsyncClient, query: str) -> List[dict]:
@@ -121,7 +122,7 @@ class MangaDexAdapter(SiteAdapter):
         return await mangadex.browse_mangadex(client, genre, sort, page)
 
     async def list_chapters(self, url: str, max_pages: int = 30) -> Optional[dict]:
-        return await mangadex.list_chapters(url)
+        return await mangadex.list_chapters(url, max_pages=max_pages)
 
     async def extract_images(self, url: str) -> Optional[dict]:
         return await mangadex.extract_images(url)
@@ -152,7 +153,7 @@ class ComixAdapter(SiteAdapter):
 
     async def extract_images(self, url: str) -> Optional[dict]:
         res = await wp_generic.extract_images_httpx(url)
-        if res:
+        if isinstance(res, dict) and res.get("images") and not res.get("cloudflare_blocked"):
             return res
         return await playwright_extract_images(url)
 
@@ -215,7 +216,7 @@ class WpGenericAdapter(SiteAdapter):
 
     async def extract_images(self, url: str) -> Optional[dict]:
         res = await wp_generic.extract_images_httpx(url)
-        if res:
+        if isinstance(res, dict) and res.get("images") and not res.get("cloudflare_blocked"):
             return res
         return await playwright_extract_images(url)
 
@@ -301,7 +302,7 @@ async def browse_custom_site(client: httpx.AsyncClient, src: dict, genre: str, s
 
 async def list_chapters_for_url(url: str, max_pages: int = 30, use_cache: bool = True) -> dict:
     if use_cache:
-        cached = get_cached_chapters(url)
+        cached = await asyncio.to_thread(get_cached_chapters, url)
         if cached is not None:
             return cached
 
@@ -318,7 +319,8 @@ async def list_chapters_for_url(url: str, max_pages: int = 30, use_cache: bool =
         res.setdefault("cloudflare_blocked", False)
         if not res.get("cloudflare_blocked") and res.get("chapters"):
             pages_scanned = int(res.get("pages_scanned") or 1)
-            set_cached_chapters(
+            await asyncio.to_thread(
+                set_cached_chapters,
                 url,
                 chapters=res["chapters"],
                 title=res.get("title") or "",
@@ -329,7 +331,8 @@ async def list_chapters_for_url(url: str, max_pages: int = 30, use_cache: bool =
             )
             series_url = res.get("series_url") or ""
             if series_url and normalize_series_url(series_url) != normalize_series_url(url):
-                set_cached_chapters(
+                await asyncio.to_thread(
+                    set_cached_chapters,
                     series_url,
                     chapters=res["chapters"],
                     title=res.get("title") or "",

@@ -4,10 +4,9 @@ import html as _html
 import re
 from html.parser import HTMLParser
 from typing import List, Optional
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, urljoin, urlparse
 
 import httpx
-from fastapi import HTTPException
 
 from core.config import AD_RE, DEFAULT_UA
 from sites.utils import CloudflareBlockedError, detect_cloudflare, google_translate_text
@@ -155,57 +154,184 @@ async def browse_webtoons(
     return out[start : start + 18] if start < len(out) else []
 
 
-async def list_chapters(url: str) -> Optional[dict]:
+def _extract_webtoon_episodes_from_html(html: str, base_url: str) -> List[dict]:
+    """Extract real Webtoons episodes (no fabricated gaps) from a list page."""
+    out: List[dict] = []
+    seen_eps = set()
+    for m in re.finditer(
+        r'<a\b[^>]*href=["\']([^"\']*episode_no=(\d+)[^"\']*)["\'][^>]*>(.*?)</a>',
+        html or "",
+        re.S | re.I,
+    ):
+        href_raw, ep_no, inner = m.group(1), m.group(2), m.group(3)
+        if ep_no in seen_eps:
+            continue
+        seen_eps.add(ep_no)
+        full_href = urljoin(base_url, _html.unescape(href_raw.strip()))
+        subj_m = re.search(r'class=["\'][^"\']*\bsubj\b[^"\']*["\'][^>]*>(.*?)</', inner, re.S | re.I)
+        raw_title = subj_m.group(1) if subj_m else inner
+        clean_title = re.sub(r"\s+", " ", _html.unescape(re.sub(r"<[^>]+>", " ", raw_title))).strip()
+        if not clean_title:
+            clean_title = f"Episode {ep_no}"
+        out.append({
+            "chapter": str(int(ep_no)),
+            "title": clean_title[:120],
+            "url": full_href,
+        })
+    return out
+
+
+async def list_chapters(url: str, max_pages: int = 30) -> Optional[dict]:
     parsed = urlparse(url)
     qs = parse_qs(parsed.query)
-    title_no = (qs.get("title_no") or [None])[0]
+    title_no = (qs.get("title_no") or qs.get("titleNo") or [None])[0]
     if not title_no:
         return None
     headers = {"User-Agent": DEFAULT_UA, "Referer": "https://www.webtoons.com/"}
-    base_path = re.sub(r"/list/?$", "", parsed.path.rstrip("/"))
-    list_url = f"https://www.webtoons.com{base_path}/list?title_no={title_no}&page=1"
-    async with httpx.AsyncClient(headers=headers, timeout=15.0, follow_redirects=True) as client:
-        r = await client.get(list_url)
-        if r.status_code != 200:
-            return None
-        html = r.text
-        m_title = re.search(r'<h1[^>]*class="[^"]*subj[^"]*"[^>]*>(.*?)</h1>', html, re.S) or re.search(r"<title>(.*?)</title>", html, re.S)
-        series_title = re.sub(r"<[^>]+>", "", m_title.group(1)).strip() if m_title else f"Webtoon {title_no}"
-        series_title = re.sub(r"\s*\|\s*WEBTOON.*$", "", series_title).strip()
-        m_syn = re.search(r'<p[^>]*class="[^"]*summary[^"]*"[^>]*>(.*?)</p>', html, re.S | re.I)
-        synopsis = re.sub(r"<[^>]+>", "", m_syn.group(1)).strip() if m_syn else ""
-        if synopsis:
-            synopsis = await google_translate_text(client, synopsis, "ar")
-        eps = [int(x) for x in re.findall(r"episode_no=(\d+)", html)]
-        if not eps:
-            return None
-        max_ep = max(eps)
-        all_chapters = [
-            {
-                "chapter": str(n),
-                "title": f"Episode {n}",
-                "url": f"https://www.webtoons.com{base_path}/ep-{n}/viewer?title_no={title_no}&episode_no={n}",
+    if "/episodeList" in parsed.path:
+        list_url = f"https://www.webtoons.com{parsed.path}?title_no={title_no}&page=1"
+    else:
+        base_path = re.sub(r"/list/?$", "", parsed.path.rstrip("/"))
+        list_url = f"https://www.webtoons.com{base_path}/list?title_no={title_no}&page=1"
+
+    series_title = f"Webtoon {title_no}"
+    synopsis = ""
+    canonical_list_url = list_url
+    all_by_no = {}
+    pages_scanned = 0
+
+    try:
+        async with httpx.AsyncClient(headers=headers, timeout=15.0, follow_redirects=True) as client:
+            for page_num in range(1, max(1, max_pages) + 1):
+                if page_num == 1:
+                    page_url = list_url
+                elif re.search(r"([?&]page=)\d+", canonical_list_url, re.I):
+                    page_url = re.sub(r"([?&]page=)\d+", rf"\g<1>{page_num}", canonical_list_url, flags=re.I)
+                else:
+                    sep = "&" if "?" in canonical_list_url else "?"
+                    page_url = f"{canonical_list_url}{sep}page={page_num}"
+
+                r = await client.get(page_url)
+                if detect_cloudflare(response=r):
+                    return {
+                        "ok": False,
+                        "title": "",
+                        "synopsis": "",
+                        "series_url": str(r.url),
+                        "pages_scanned": pages_scanned,
+                        "chapters": [],
+                        "total": 0,
+                        "cloudflare_blocked": True,
+                    }
+                if r.status_code != 200:
+                    if page_num == 1:
+                        return {
+                            "ok": False,
+                            "title": "",
+                            "synopsis": "",
+                            "series_url": str(r.url),
+                            "pages_scanned": 0,
+                            "chapters": [],
+                            "total": 0,
+                            "cloudflare_blocked": False,
+                            "status_code": r.status_code,
+                            "error": f"Webtoons list fetch failed (HTTP {r.status_code})",
+                        }
+                    break
+
+                html = r.text
+                pages_scanned = page_num
+                if page_num == 1:
+                    canonical_list_url = str(r.url)
+                    m_title = re.search(r'<h1[^>]*class="[^"]*subj[^"]*"[^>]*>(.*?)</h1>', html, re.S) or re.search(r"<title>(.*?)</title>", html, re.S)
+                    series_title = re.sub(r"<[^>]+>", "", m_title.group(1)).strip() if m_title else series_title
+                    series_title = re.sub(r"\s*\|\s*WEBTOON.*$", "", series_title).strip()
+                    m_syn = re.search(r'<p[^>]*class="[^"]*summary[^"]*"[^>]*>(.*?)</p>', html, re.S | re.I)
+                    synopsis = re.sub(r"<[^>]+>", "", m_syn.group(1)).strip() if m_syn else ""
+                    if synopsis:
+                        synopsis = await google_translate_text(client, synopsis, "ar")
+
+                batch = _extract_webtoon_episodes_from_html(html, str(r.url))
+                added_here = 0
+                for ep in batch:
+                    if ep["chapter"] not in all_by_no:
+                        all_by_no[ep["chapter"]] = ep
+                        added_here += 1
+                if added_here == 0:
+                    break
+                if not re.search(rf"[?&]page={page_num + 1}\b", html, re.I):
+                    break
+    except Exception as exc:
+        if not all_by_no:
+            return {
+                "ok": False,
+                "title": "",
+                "synopsis": "",
+                "series_url": canonical_list_url,
+                "pages_scanned": pages_scanned,
+                "chapters": [],
+                "total": 0,
+                "cloudflare_blocked": False,
+                "error": f"Webtoons list error: {exc}",
             }
-            for n in range(max_ep, 0, -1)
-        ]
-        return {
-            "ok": True,
-            "title": series_title,
-            "synopsis": synopsis,
-            "series_url": list_url,
-            "pages_scanned": 1,
-            "chapters": all_chapters,
-            "total": len(all_chapters),
-        }
+
+    if not all_by_no:
+        return None
+    all_chapters = sorted(all_by_no.values(), key=lambda c: int(c["chapter"]), reverse=True)
+    return {
+        "ok": True,
+        "title": series_title,
+        "synopsis": synopsis,
+        "series_url": canonical_list_url,
+        "pages_scanned": pages_scanned,
+        "chapters": all_chapters,
+        "total": len(all_chapters),
+        "cloudflare_blocked": False,
+    }
 
 
 async def extract_images(url: str) -> dict:
     headers = {"User-Agent": DEFAULT_UA, "Referer": "https://www.webtoons.com/"}
-    async with httpx.AsyncClient(headers=headers, timeout=20.0, follow_redirects=True) as client:
-        r = await client.get(url)
-        if r.status_code != 200:
-            raise HTTPException(status_code=r.status_code, detail="Webtoons fetch failed")
-        html = r.text
+    try:
+        async with httpx.AsyncClient(headers=headers, timeout=20.0, follow_redirects=True) as client:
+            r = await client.get(url)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "title": "",
+            "url": url,
+            "html": "",
+            "images": [],
+            "dom_images": [],
+            "intercepted_images": [],
+            "cloudflare_blocked": False,
+            "error": f"Webtoons fetch error: {exc}",
+        }
+    if detect_cloudflare(response=r):
+        return {
+            "ok": False,
+            "title": "",
+            "url": str(r.url),
+            "html": "",
+            "images": [],
+            "dom_images": [],
+            "intercepted_images": [],
+            "cloudflare_blocked": True,
+        }
+    if r.status_code != 200:
+        return {
+            "ok": False,
+            "title": "",
+            "url": str(r.url),
+            "html": "",
+            "images": [],
+            "dom_images": [],
+            "intercepted_images": [],
+            "cloudflare_blocked": False,
+            "status_code": r.status_code,
+            "error": f"Webtoons fetch failed (HTTP {r.status_code})",
+        }
+    html = r.text
     m_title = re.search(r"<title>(.*?)</title>", html, re.I | re.S)
     page_title = m_title.group(1).strip() if m_title else "Webtoons"
     raw_imgs = re.findall(r"https://webtoon-phinf\.pstatic\.net/[^\s\"'<>\\]+", html, re.I)
@@ -221,10 +347,12 @@ async def extract_images(url: str) -> dict:
                 seen_w.add(u)
                 imgs.append(u)
     return {
+        "ok": True,
         "title": page_title,
         "url": str(r.url),
         "html": "",
         "images": imgs,
         "dom_images": imgs,
         "intercepted_images": imgs,
+        "cloudflare_blocked": False,
     }

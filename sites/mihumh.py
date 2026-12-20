@@ -7,7 +7,7 @@ from urllib.parse import quote, urljoin
 
 import httpx
 
-from core.config import DEFAULT_UA
+from core.config import AD_RE, DEFAULT_UA
 from sites.utils import CloudflareBlockedError, detect_cloudflare, google_translate_text, playwright_extract_images
 
 ORIGIN = "https://mihumh.com"
@@ -256,5 +256,91 @@ async def list_chapters(url: str) -> Optional[dict]:
     }
 
 
+def is_cover_image(url: str) -> bool:
+    """Return True if URL points to a cover/ad asset rather than a chapter panel."""
+    ul = (url or "").strip().lower()
+    if not ul:
+        return True
+    if "/cover/" in ul or "cover.mihumh.top" in ul:
+        return True
+    return bool(AD_RE.search(ul))
+
+
+def filter_chapter_images(urls: List[str]) -> List[str]:
+    """Deduplicate image URLs and exclude mihumh covers and ad/icon assets."""
+    seen = set()
+    out: List[str] = []
+    for raw in urls or []:
+        u = raw.get("url", "") if isinstance(raw, dict) else str(raw or "")
+        u = u.strip()
+        if not u or u in seen or not u.startswith(("http://", "https://")):
+            continue
+        if is_cover_image(u):
+            continue
+        seen.add(u)
+        out.append(u)
+    return out
+
+
+def extract_images_from_nuxt_html(html: str) -> List[str]:
+    """Extract chapter panel image URLs from mihumh __NUXT_DATA__ or reader <img> tags."""
+    candidates: List[str] = []
+    img_re = re.compile(r"^https?://[^\s\"'<>\\]+\.(?:jpg|jpeg|png|webp|avif)(?:\?.*)?$", re.I)
+
+    m_nuxt = re.search(r'<script[^>]+id="__NUXT_DATA__"[^>]*>([\s\S]*?)</script>', html or "")
+    if m_nuxt:
+        try:
+            import json
+            nuxt = json.loads(m_nuxt.group(1))
+            if isinstance(nuxt, list):
+                for entry in nuxt:
+                    if isinstance(entry, str) and img_re.match(entry.strip()):
+                        candidates.append(entry.strip())
+        except Exception:
+            pass
+
+    if not candidates and html:
+        for m in re.finditer(
+            r'<img[^>]+(?:data-src|data-lazy-src|data-original|src)=["\'](https?://[^"\']+)["\']',
+            html,
+            re.I,
+        ):
+            u = m.group(1).strip()
+            if img_re.match(u):
+                candidates.append(u)
+
+    return filter_chapter_images(candidates)
+
+
 async def extract_images(url: str) -> dict:
-    return await playwright_extract_images(url)
+    res = await playwright_extract_images(url)
+    if not isinstance(res, dict):
+        return {
+            "ok": False,
+            "title": "",
+            "url": url,
+            "html": "",
+            "images": [],
+            "dom_images": [],
+            "intercepted_images": [],
+            "cloudflare_blocked": False,
+        }
+    if res.get("cloudflare_blocked"):
+        return res
+
+    filtered = filter_chapter_images(res.get("images") or [])
+    if not filtered:
+        filtered = filter_chapter_images(res.get("dom_images") or [])
+    if not filtered:
+        filtered = filter_chapter_images(res.get("intercepted_images") or [])
+    if not filtered and res.get("html"):
+        filtered = extract_images_from_nuxt_html(res["html"])
+
+    res["images"] = filtered
+    res["dom_images"] = [
+        x for x in (res.get("dom_images") or [])
+        if not is_cover_image(x.get("url", "") if isinstance(x, dict) else str(x or ""))
+    ]
+    res["intercepted_images"] = filter_chapter_images(res.get("intercepted_images") or [])
+    res["ok"] = bool(filtered)
+    return res

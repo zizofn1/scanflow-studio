@@ -2,7 +2,7 @@
 
 import re
 from typing import List, Optional
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
 
@@ -26,7 +26,11 @@ async def search_mangadex(client: httpx.AsyncClient, query: str) -> List[dict]:
         )
     if r.status_code != 200:
         raise RuntimeError(f"HTTP {r.status_code}")
-    for m in r.json().get("data", []):
+    try:
+        search_payload = r.json()
+    except Exception:
+        return []
+    for m in search_payload.get("data", []):
         mid = m.get("id")
         attrs = m.get("attributes") or {}
         titles = attrs.get("title") or {}
@@ -71,7 +75,11 @@ async def browse_mangadex(
         r = await client.get("https://api.mangadex.org/manga", params=params, headers=_API_HEADERS)
         if r.status_code != 200:
             return []
-        for m in r.json().get("data", []):
+        try:
+            payload = r.json()
+        except Exception:
+            return []
+        for m in payload.get("data", []):
             mid = m.get("id")
             attrs = m.get("attributes") or {}
             titles = attrs.get("title") or {}
@@ -133,14 +141,44 @@ async def browse_mangadex(
     return out
 
 
-async def list_chapters(url: str) -> Optional[dict]:
-    m_id = re.search(r"/title/([0-9a-fA-F-]{36})", urlparse(url).path)
+async def list_chapters(
+    url: str,
+    languages: Optional[List[str]] = None,
+    max_pages: int = 30,
+) -> Optional[dict]:
+    parsed = urlparse(url)
+    m_id = re.search(r"/title/([0-9a-fA-F-]{36})", parsed.path)
     if not m_id:
         return None
     mid = m_id.group(1)
+
+    if languages is not None:
+        eff_langs = [l.strip() for l in languages if l and l.strip() and l.strip().lower() != "all"]
+    else:
+        qs = parse_qs(parsed.query)
+        raw_langs = qs.get("lang") or qs.get("translatedLanguage") or qs.get("translatedLanguage[]") or []
+        parsed_langs: List[str] = []
+        for rl in raw_langs:
+            for part in str(rl).split(","):
+                p = part.strip()
+                if p:
+                    parsed_langs.append(p)
+        if parsed_langs:
+            eff_langs = [] if any(p.lower() == "all" for p in parsed_langs) else parsed_langs
+        else:
+            eff_langs = ["en"]
+
+    multi_lang = len(eff_langs) != 1
+    chapters_out = []
+    seen_ch = set()
+    series_title = "MangaDex"
+    series_desc = ""
+    pages_scanned = 0
+    limit = 100
+    offset = 0
+    page_cap = max(1, min(max_pages, 20))
+
     async with httpx.AsyncClient(headers=_API_HEADERS, timeout=20.0, follow_redirects=True) as client:
-        series_title = "MangaDex"
-        series_desc = ""
         try:
             mr = await client.get(f"https://api.mangadex.org/manga/{mid}")
             if mr.status_code == 200:
@@ -152,42 +190,84 @@ async def list_chapters(url: str) -> Optional[dict]:
         except Exception:
             series_desc = ""
         series_desc = await google_translate_text(client, series_desc, "ar")
-        fr = await client.get(
-            f"https://api.mangadex.org/manga/{mid}/feed",
-            params={
-                "limit": 100,
+
+        for page_idx in range(1, page_cap + 1):
+            params: dict = {
+                "limit": limit,
+                "offset": offset,
                 "order[chapter]": "desc",
-                "translatedLanguage[]": "en",
                 "includeExternalUrl": 0,
                 "includeEmptyPages": 0,
-            },
-        )
-        chapters_out = []
-        if fr.status_code == 200:
-            seen_ch = set()
-            for item in fr.json().get("data", []):
+            }
+            if eff_langs:
+                params["translatedLanguage[]"] = eff_langs if len(eff_langs) > 1 else eff_langs[0]
+
+            try:
+                fr = await client.get(f"https://api.mangadex.org/manga/{mid}/feed", params=params)
+                if fr.status_code != 200:
+                    if page_idx == 1:
+                        return {
+                            "ok": False,
+                            "title": series_title,
+                            "description": series_desc,
+                            "series_url": url,
+                            "pages_scanned": 0,
+                            "chapters": [],
+                            "total": 0,
+                            "error": f"MangaDex feed fetch failed (HTTP {fr.status_code})",
+                        }
+                    break
+                payload = fr.json()
+            except Exception as exc:
+                if page_idx == 1:
+                    return {
+                        "ok": False,
+                        "title": series_title,
+                        "description": series_desc,
+                        "series_url": url,
+                        "pages_scanned": 0,
+                        "chapters": [],
+                        "total": 0,
+                        "error": f"MangaDex feed error: {exc}",
+                    }
+                break
+
+            batch = payload.get("data") or []
+            pages_scanned = page_idx
+            if not batch:
+                break
+
+            for item in batch:
                 cid = item.get("id")
                 a = item.get("attributes") or {}
                 if a.get("externalUrl") or int(a.get("pages") or 0) <= 0:
                     continue
-                ch_num = a.get("chapter") or ""
+                ch_num = str(a.get("chapter") or "").strip()
+                ch_lang = str(a.get("translatedLanguage") or "").strip()
                 ch_title = (a.get("title") or "").strip()
-                if ch_num and ch_num in seen_ch:
+                dedup_key = (ch_num, ch_lang) if multi_lang else ch_num
+                if ch_num and dedup_key in seen_ch:
                     continue
                 if ch_num:
-                    seen_ch.add(ch_num)
+                    seen_ch.add(dedup_key)
                 label = f"Ch. {ch_num}" + (f" — {ch_title}" if ch_title else "") if ch_num else (ch_title or cid[:8])
                 chapters_out.append({
                     "title": label,
                     "chapter": ch_num,
                     "url": f"https://mangadex.org/chapter/{cid}",
                 })
+
+            offset += len(batch)
+            total_avail = int(payload.get("total") or 0)
+            if len(batch) < limit or (total_avail > 0 and offset >= total_avail):
+                break
+
         return {
             "ok": True,
             "title": series_title,
             "description": series_desc,
             "series_url": url,
-            "pages_scanned": 1,
+            "pages_scanned": pages_scanned,
             "chapters": chapters_out,
             "total": len(chapters_out),
         }

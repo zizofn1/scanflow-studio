@@ -13,6 +13,7 @@ from sites.utils import (
     PLAYWRIGHT_CHAPTERS_TIMEOUT,
     CloudflareBlockedError,
     _close_playwright_resources,
+    _force_close_sync_browser,
     detect_cloudflare,
     extract_chapters_from_html,
     get_browser,
@@ -132,14 +133,18 @@ async def search_comix(src: dict, q: str, cf_timeout: float = CF_FAST_FAIL_TIMEO
     try:
         items = await asyncio.wait_for(_run(), timeout=15.0)
     except NotImplementedError:
+        holder: dict = {}
+
         def _sync_comix_search():
             from playwright.sync_api import sync_playwright
             with sync_playwright() as p:
                 b = p.chromium.launch(headless=True)
+                holder["browser"] = b
                 ctx = None
                 pg = None
                 try:
                     ctx = b.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
+                    ctx.set_default_timeout(15000)
                     pg = ctx.new_page()
                     rem_ms = int(max(500.0, (cf_deadline - time.monotonic()) * 1000))
                     resp = pg.goto(search_url, wait_until="domcontentloaded", timeout=rem_ms)
@@ -177,7 +182,11 @@ async def search_comix(src: dict, q: str, cf_timeout: float = CF_FAST_FAIL_TIMEO
                             except Exception:
                                 pass
 
-        items = await asyncio.wait_for(asyncio.to_thread(_sync_comix_search), timeout=15.0)
+        try:
+            items = await asyncio.wait_for(asyncio.to_thread(_sync_comix_search), timeout=15.0)
+        except asyncio.TimeoutError:
+            _force_close_sync_browser(holder)
+            raise
     finally:
         await _close_playwright_resources(page, context)
 
@@ -261,14 +270,18 @@ async def browse_comix(src: dict, sort: str, page_num: int, cf_timeout: float = 
     try:
         items = await asyncio.wait_for(_run(), timeout=15.0)
     except NotImplementedError:
+        holder_b: dict = {}
+
         def _sync_comix_browse():
             from playwright.sync_api import sync_playwright
             with sync_playwright() as p:
                 b = p.chromium.launch(headless=True)
+                holder_b["browser"] = b
                 ctx = None
                 pg = None
                 try:
                     ctx = b.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
+                    ctx.set_default_timeout(15000)
                     pg = ctx.new_page()
                     rem_ms = int(max(500.0, (cf_deadline - time.monotonic()) * 1000))
                     resp = pg.goto(target_u, wait_until="domcontentloaded", timeout=rem_ms)
@@ -308,6 +321,9 @@ async def browse_comix(src: dict, sort: str, page_num: int, cf_timeout: float = 
 
         try:
             items = await asyncio.wait_for(asyncio.to_thread(_sync_comix_browse), timeout=15.0)
+        except asyncio.TimeoutError:
+            _force_close_sync_browser(holder_b)
+            return []
         except Exception:
             return []
     except Exception:
@@ -475,15 +491,31 @@ async def list_chapters(
         title_cx, syn_cx, html_pages_cx, final_cx, api_items_cx, is_cf_blocked = await asyncio.wait_for(
             _run(), timeout=overall_timeout
         )
+    except asyncio.TimeoutError:
+        return {
+            "ok": False,
+            "title": "",
+            "synopsis": "",
+            "series_url": base_u,
+            "pages_scanned": 0,
+            "chapters": [],
+            "total": 0,
+            "cloudflare_blocked": False,
+            "error": f"Comix chapters timed out after {overall_timeout:.1f}s",
+        }
     except NotImplementedError:
+        holder_c: dict = {}
+
         def _sync_comix():
             from playwright.sync_api import sync_playwright
             with sync_playwright() as p:
                 b = p.chromium.launch(headless=True)
+                holder_c["browser"] = b
                 ctx = None
                 pg = None
                 try:
                     ctx = b.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
+                    ctx.set_default_timeout(int(overall_timeout * 1000))
                     pg = ctx.new_page()
                     last_page_holder = [1]
                     api_url_holder = [""]
@@ -573,9 +605,23 @@ async def list_chapters(
                             except Exception:
                                 pass
 
-        title_cx, syn_cx, html_pages_cx, final_cx, api_items_cx, is_cf_blocked = await asyncio.wait_for(
-            asyncio.to_thread(_sync_comix), timeout=overall_timeout
-        )
+        try:
+            title_cx, syn_cx, html_pages_cx, final_cx, api_items_cx, is_cf_blocked = await asyncio.wait_for(
+                asyncio.to_thread(_sync_comix), timeout=overall_timeout
+            )
+        except asyncio.TimeoutError:
+            _force_close_sync_browser(holder_c)
+            return {
+                "ok": False,
+                "title": "",
+                "synopsis": "",
+                "series_url": base_u,
+                "pages_scanned": 0,
+                "chapters": [],
+                "total": 0,
+                "cloudflare_blocked": False,
+                "error": f"Comix chapters timed out after {overall_timeout:.1f}s",
+            }
     finally:
         await _close_playwright_resources(page, context)
 
