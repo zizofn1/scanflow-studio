@@ -86,6 +86,13 @@ def detect_cloudflare(
 
     hdrs = {str(k).lower(): str(v).lower() for k, v in (headers or {}).items()}
     snippet = (body or "")[:8000].lower()
+    # Passive Cloudflare JSD beacon (/cdn-cgi/challenge-platform/scripts/jsd/main.js)
+    # is injected into normal HTTP 200 pages (e.g. comix.li) and is NOT a block.
+    check_snippet = (
+        re.sub(r"/cdn-cgi/challenge-platform/scripts/jsd[^\s\"'<>]*", "", snippet)
+        if status_code not in (403, 503, 429)
+        else snippet
+    )
     eff_title = (title or "").lower()
     if not eff_title and snippet:
         m_t = re.search(r"<title[^>]*>(.*?)</title>", snippet, re.S | re.I)
@@ -98,8 +105,8 @@ def detect_cloudflare(
         or bool(hdrs.get("cf-ray"))
         or has_cf_mitigated
     )
-    has_interstitial = any(m in snippet for m in CF_INTERSTITIAL_MARKERS)
-    has_widget = any(m in snippet for m in CF_WIDGET_MARKERS)
+    has_interstitial = any(m in check_snippet for m in CF_INTERSTITIAL_MARKERS)
+    has_widget = any(m in check_snippet for m in CF_WIDGET_MARKERS)
     has_cf_title = any(m in eff_title for m in CF_TITLE_MARKERS)
 
     if has_cf_mitigated:
@@ -843,6 +850,8 @@ async def playwright_extract_images(
             for x in (clean_dom if len(clean_dom) >= len(clean_int) else clean_int)
             if (isinstance(x, dict) and x.get("url")) or isinstance(x, str)
         ]
+        if not flat_imgs and detect_cloudflare(body=html[:8000], title=title):
+            return _cf_result(title, final_url)
         return {
             "ok": True,
             "title": title,
@@ -940,12 +949,19 @@ async def playwright_extract_images(
                     t = pg.title()
                     u_final = pg.url
                     dom_imgs = pg.evaluate("""() => {
+                        const junkRe = /bg_transparency|spinner|loading|blank|pixel|\/covers?\/|cover\.mihumh\.top/i;
                         return Array.from(document.querySelectorAll('img'))
                             .filter(i => (i.naturalWidth || 0) >= 280 || (i.clientWidth || 0) >= 280)
                             .map(i => i.getAttribute('data-src') || i.getAttribute('data-lazy-src') || i.src || '')
-                            .filter(Boolean);
+                            .filter(u => u && /^https?:/i.test(u) && !junkRe.test(u));
                     }""")
-                    merged = list(dict.fromkeys([x for x in (dom_imgs + img_urls) if x.startswith("http") and not AD_RE.search(x)]))
+                    junk_pat = re.compile(r"bg_transparency|spinner|loading|blank|pixel|/covers?/|cover\.mihumh\.top", re.I)
+                    merged = list(dict.fromkeys([
+                        x for x in (dom_imgs + img_urls)
+                        if x.startswith("http") and not AD_RE.search(x) and not junk_pat.search(x)
+                    ]))
+                    if not merged and detect_cloudflare(body=(pg.content() or "")[:8000], title=t):
+                        return _cf_result(t, u_final)
                     return {
                         "ok": True,
                         "title": t or url,

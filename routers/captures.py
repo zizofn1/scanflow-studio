@@ -107,6 +107,10 @@ def receive_capture(payload: CapturePayload):
         meta.setdefault("title", payload.title)
         meta.setdefault("url", payload.url)
         meta.setdefault("lang", payload.lang.value)
+        if payload.series and not meta.get("series"):
+            meta["series"] = payload.series
+        if payload.chapter and not meta.get("chapter"):
+            meta["chapter"] = payload.chapter
         files = meta.setdefault("files", [])
         if filename not in [f.get("file") if isinstance(f, dict) else f for f in files]:
             files.append({
@@ -122,7 +126,7 @@ def receive_capture(payload: CapturePayload):
     except Exception as exc:
         logger.warning("Failed to upsert library series for %s: %s", folder, exc)
     invalidate_captures_cache(folder, CAPTURES_DIR)
-    return {"ok": True, "saved": str(out_path), "bytes": len(img_bytes)}
+    return {"ok": True, "folder": folder, "saved": str(out_path), "bytes": len(img_bytes)}
 
 
 def _prepare_import_sync(req: ImportChapterRequest, folder: str) -> Path:

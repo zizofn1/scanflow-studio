@@ -3,10 +3,14 @@ const REFERER_RULE_ID = 9001;
 let state = {
   running: false,
   stopRequested: false,
+  requestId: '',
   queueIndex: 0,
   queueTotal: 0,
   progress: 0,
   totalSaved: 0,
+  folder: null,
+  lastFolder: null,
+  captchaDetected: false,
   statusText: '',
   subStatus: '',
   error: null
@@ -366,7 +370,9 @@ async function ensureContentScript(tabId) {
 }
 
 async function sendToLocalServer(config, payload) {
-  if (!config.sendToLocal || !config.localEndpoint) return true;
+  if (!config.sendToLocal || !config.localEndpoint) {
+    return { ok: true, folder: payload.chapter_folder };
+  }
   for (let attempt = 0; attempt < 2; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30000);
@@ -381,7 +387,9 @@ async function sendToLocalServer(config, payload) {
         const txt = await resp.text().catch(() => '');
         throw new Error(`HTTP ${resp.status} ${txt.slice(0, 120)}`);
       }
-      return true;
+      const data = await resp.json().catch(() => ({}));
+      const savedFolder = data.folder || payload.chapter_folder;
+      return { ok: true, folder: savedFolder, ...data };
     } catch (err) {
       console.warn(`Local server POST attempt ${attempt + 1} failed:`, err);
       if (attempt === 1) {
@@ -392,7 +400,7 @@ async function sendToLocalServer(config, payload) {
       clearTimeout(timer);
     }
   }
-  return false;
+  return { ok: false, folder: payload.chapter_folder };
 }
 
 async function saveMetadataFile(folder, metaObj) {
@@ -506,10 +514,12 @@ class SliceWriter {
       });
     }
 
-    await sendToLocalServer(this.config, {
+    const localRes = await sendToLocalServer(this.config, {
       chapter_folder: this.folder,
       title: this.meta.title,
       url: this.meta.url,
+      series: this.config.series || '',
+      chapter: this.config.chapter || '',
       lang: this.config.lang,
       slice_index: this.sliceIndex,
       filename: filenameOnly,
@@ -517,6 +527,10 @@ class SliceWriter {
       height,
       image_data_url: dataUrl
     });
+    if (localRes?.folder) {
+      state.lastFolder = localRes.folder;
+      state.folder = localRes.folder;
+    }
 
     this.savedFiles.push({ file: filenameOnly, width: this.outW, height });
     state.totalSaved += 1;
@@ -603,15 +617,21 @@ async function downloadDirectImages(tabId, scan, folder, config) {
             });
           }
 
-          await sendToLocalServer(config, {
+          const localRes = await sendToLocalServer(config, {
             chapter_folder: folder,
             title: scan.title,
             url: scan.url,
+            series: config.series || '',
+            chapter: config.chapter || '',
             lang: config.lang,
             slice_index: i + 1,
             filename: filenameOnly,
             image_data_url: dataUrl
           });
+          if (localRes?.folder) {
+            state.lastFolder = localRes.folder;
+            state.folder = localRes.folder;
+          }
 
           savedFiles.push({ index: i + 1, file: filenameOnly, source_url: imgUrl });
           state.totalSaved += 1;
@@ -799,6 +819,8 @@ async function captureBackgroundScreenshot(tabId, folder, config) {
 async function waitPastCloudflare(tabId, timeoutMs = 45000) {
   const start = Date.now();
   let cfSince = null;
+  let completeSince = null;
+  let triedScrollHydrate = false;
   let focusedForCf = false;
   while (Date.now() - start < timeoutMs) {
     if (state.stopRequested) return { ready: false, isCf: false, stopped: true };
@@ -830,8 +852,10 @@ async function waitPastCloudflare(tabId, timeoutMs = 45000) {
       } catch {}
     }
     const isCf = isCfTitle || isCfDom;
+    state.captchaDetected = isCf || state.captchaDetected;
 
     if (isCf) {
+      completeSince = null;
       if (!cfSince) cfSince = Date.now();
       // If Cloudflare stalls in background for >4s, bring tab to front so Turnstile/JS can run
       if (!focusedForCf && Date.now() - cfSince > 4000) {
@@ -841,11 +865,19 @@ async function waitPastCloudflare(tabId, timeoutMs = 45000) {
     }
 
     if (tab.status === 'complete' && !isCf) {
+      if (!completeSince) completeSince = Date.now();
       try {
         await ensureContentScript(tabId);
         const scan = await chrome.tabs.sendMessage(tabId, { type: 'SCAN_PAGE' });
         if (scan && scan.ok && (scan.imgCount >= 2 || scan.canvasCount >= 1)) {
           return { ready: true, isCf: false, stopped: false };
+        }
+        if (!triedScrollHydrate && Date.now() - completeSince >= 3000) {
+          triedScrollHydrate = true;
+          const hydrated = await chrome.tabs.sendMessage(tabId, { type: 'SCROLL_AND_LOAD_IMAGES' });
+          if (hydrated && hydrated.ok && (hydrated.imgCount >= 2 || hydrated.canvasCount >= 1)) {
+            return { ready: true, isCf: false, stopped: false };
+          }
         }
       } catch {}
     }
@@ -861,12 +893,21 @@ async function processSingleTab(tabId, config) {
   const tab = await waitForTabReady(tabId);
   await ensureContentScript(tabId);
 
-  const scan = await chrome.tabs.sendMessage(tabId, { type: 'SCAN_PAGE' });
-  const title = scan?.title || tab.title || 'chapter';
+  let scan = null;
+  if (config.scrollBeforeScan) {
+    try {
+      scan = await chrome.tabs.sendMessage(tabId, { type: 'SCROLL_AND_LOAD_IMAGES' });
+    } catch {}
+  }
+  if (!scan || !scan.ok) {
+    scan = await chrome.tabs.sendMessage(tabId, { type: 'SCAN_PAGE' });
+  }
+  const title = config.title || scan?.title || tab.title || 'chapter';
   const url = scan?.url || tab.url || '';
   const timestamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   const folder = `${sanitizeFolderName(title)}_${timestamp}`;
   state.lastFolder = folder;
+  state.folder = folder;
 
   state.subStatus = `${title.slice(0, 44)}`;
 
@@ -890,8 +931,11 @@ async function processSingleTab(tabId, config) {
       !state.stopRequested &&
       (savedFiles.length === 0 || directRes.failedCount > directRes.totalAttempted * 0.5)
     ) {
+      const snapFolder = `${folder}_snap`;
+      state.lastFolder = snapFolder;
+      state.folder = snapFolder;
       state.statusText = 'Direct blocked -> Switching to BG Snap...';
-      const snapRes = await captureBackgroundScreenshot(tabId, `${folder}_snap`, config);
+      const snapRes = await captureBackgroundScreenshot(tabId, snapFolder, config);
       savedFiles = snapRes.savedFiles;
       methodUsed = 'bg_screenshot_fallback';
     }
@@ -904,7 +948,7 @@ async function processSingleTab(tabId, config) {
   }
 
   if (config.saveMetadata && savedFiles.length > 0) {
-    await saveMetadataFile(folder, {
+    await saveMetadataFile(state.folder || folder, {
       title,
       url,
       lang: config.lang,
@@ -921,10 +965,14 @@ async function runQueue(tabIds, config) {
   state = {
     running: true,
     stopRequested: false,
+    requestId: config.requestId || state.requestId || '',
     queueIndex: 0,
     queueTotal: tabIds.length,
     progress: 0,
     totalSaved: 0,
+    folder: null,
+    lastFolder: null,
+    captchaDetected: Boolean(state.captchaDetected),
     statusText: 'Starting queue...',
     subStatus: '',
     error: null
@@ -939,12 +987,17 @@ async function runQueue(tabIds, config) {
       await processSingleTab(tabIds[i], config);
     }
 
-    state.progress = 100;
-    state.statusText = state.stopRequested
-      ? `Stopped. Saved ${state.totalSaved} files.`
-      : `Done! Saved ${state.totalSaved} files (${state.queueIndex}/${state.queueTotal} tabs).`;
-    state.subStatus = 'Saved in Downloads/WebtoonSnap/';
-    setBadge('OK', '#059669');
+    if (state.totalSaved === 0 && !state.error && !state.stopRequested) {
+      state.error = 'Aucune image extraite par WebtoonSnap.';
+      setBadge('ERR', '#dc2626');
+    } else {
+      state.progress = 100;
+      state.statusText = state.stopRequested
+        ? `Stopped. Saved ${state.totalSaved} files.`
+        : `Done! Saved ${state.totalSaved} files (${state.queueIndex}/${state.queueTotal} tabs).`;
+      state.subStatus = 'Saved in Downloads/WebtoonSnap/';
+      setBadge('OK', '#059669');
+    }
   } catch (err) {
     state.error = err.message || String(err);
     setBadge('ERR', '#dc2626');
@@ -1002,6 +1055,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
       const targetUrl = msg.url;
+      const senderTabId = sender?.tab?.id || null;
+      const requestId = msg.requestId || '';
       if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
         sendResponse({ ok: false, error: 'Invalid URL.' });
         return;
@@ -1009,16 +1064,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       state = {
         running: true,
         stopRequested: false,
+        requestId,
         queueIndex: 1,
         queueTotal: 1,
         progress: 5,
         totalSaved: 0,
+        folder: null,
         lastFolder: null,
+        captchaDetected: false,
         statusText: 'Opening chapter tab...',
         subStatus: targetUrl.slice(0, 48),
         error: null
       };
-      sendResponse({ ok: true, started: true });
+      sendResponse({ ok: true, started: true, requestId });
 
       (async () => {
         let newTab = null;
@@ -1037,6 +1095,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             state.statusText = 'Proceeding with page capture...';
           }
           const config = {
+            requestId,
+            title: msg.title || '',
+            series: msg.series || '',
+            chapter: msg.chapter || '',
+            scrollBeforeScan: true,
             strategy: msg.strategy || 'auto',
             outputMode: msg.outputMode || 'original',
             sliceHeight: 1800,
@@ -1060,6 +1123,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         } finally {
           if (newTab && newTab.id) {
             try { await chrome.tabs.remove(newTab.id); } catch {}
+          }
+          if (state.captchaDetected && senderTabId) {
+            try { await chrome.tabs.update(senderTabId, { active: true }); } catch {}
           }
         }
       })();

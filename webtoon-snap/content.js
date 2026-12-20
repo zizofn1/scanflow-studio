@@ -6,7 +6,7 @@ if (!window.__WEBTOON_SNAP_V2__) {
   let activeScrollContainer = null;
   let pickerCleanup = null;
 
-  const JUNK_URL_RE = /(logo|avatar|icon|favicon|banner|discord|patreon|ko-fi|kofi|paypal|facebook|twitter|ads|doubleclick|googlesyndication|gravatar|emoji|spinner|loading|loader|placeholder|bg_transparency|blank\.gif|pixel\.gif|1x1|comment)/i;
+  const JUNK_URL_RE = /(logo|avatar|icon|favicon|banner|discord|patreon|ko-fi|kofi|paypal|facebook|twitter|ads|doubleclick|googlesyndication|gravatar|emoji|spinner|loading|loader|placeholder|bg_transparency|blank\.gif|pixel\.gif|1x1|comment|\/covers?\/|cover\.mihumh\.top)/i;
 
   const READER_SELECTORS = [
     '.reading-content img',              // Madara WP
@@ -170,8 +170,8 @@ if (!window.__WEBTOON_SNAP_V2__) {
     const candidates = [];
 
     for (const img of allImgs) {
-      // Skip nav/header/footer/aside icons
-      if (img.closest('header, nav, footer, aside, .comments, #comments, #disqus_thread')) {
+      // Skip nav/header/footer/aside icons and ad/recommendation widgets
+      if (img.closest('header, nav, footer, aside, .comments, #comments, #disqus_thread, [class*="recommend"], [class*="related"], [class*="sidebar"], [class*="ad-"], [class*="banner"]')) {
         continue;
       }
       const url = extractBestImgUrl(img);
@@ -449,6 +449,7 @@ if (!window.__WEBTOON_SNAP_V2__) {
   const HANDLED_CONTENT_TYPES = new Set([
     'PING',
     'SCAN_PAGE',
+    'SCROLL_AND_LOAD_IMAGES',
     'START_PICKER',
     'FETCH_IMAGE_IN_TAB',
     'PREPARE_CAPTURE',
@@ -468,6 +469,33 @@ if (!window.__WEBTOON_SNAP_V2__) {
       }
 
       if (msg.type === 'SCAN_PAGE') {
+        sendResponse(scanChapterMedia());
+        return;
+      }
+
+      if (msg.type === 'SCROLL_AND_LOAD_IMAGES') {
+        const waitMs = (ms) => new Promise((r) => setTimeout(r, ms));
+        forceEagerLoadImages();
+        const prevContainer = activeScrollContainer;
+        activeScrollContainer = findScrollContainer();
+        const maxSteps = 30;
+        const maxTotalMs = 5000;
+        const started = Date.now();
+        let y = 0;
+        for (let step = 0; step < maxSteps; step++) {
+          if (Date.now() - started > maxTotalMs) break;
+          const m = getScrollMetrics();
+          const inc = Math.max(500, Math.floor(m.vh * 0.9));
+          y += inc;
+          scrollToY(y);
+          forceEagerLoadImages();
+          await waitMs(100);
+          if (y >= m.scrollHeight) break;
+        }
+        await waitMs(400);
+        forceEagerLoadImages();
+        scrollToY(0);
+        activeScrollContainer = prevContainer;
         sendResponse(scanChapterMedia());
         return;
       }
@@ -650,6 +678,10 @@ if (!window.__WEBTOON_SNAP_V2__) {
 
       const extractUrl = payload?.url || event.data.url;
       if (type === 'SCANFLOW_EXT_EXTRACT' && extractUrl) {
+        const requestId = payload?.requestId || event.data.requestId || '';
+        const title = payload?.title || '';
+        const series = payload?.series || '';
+        const chapter = payload?.chapter || '';
         try {
           const autoSendLocal =
             payload?.autoSendLocal !== undefined
@@ -658,6 +690,10 @@ if (!window.__WEBTOON_SNAP_V2__) {
           const res = await chrome.runtime.sendMessage({
             type: 'EXT_EXTRACT_URL',
             url: extractUrl,
+            requestId,
+            title,
+            series,
+            chapter,
             lang: payload?.lang || 'korean',
             strategy: payload?.strategy || 'auto',
             outputMode: payload?.outputMode || 'original',
@@ -665,10 +701,10 @@ if (!window.__WEBTOON_SNAP_V2__) {
             localEndpoint: `${location.origin}/api/capture`
           });
           if (!res || !res.ok) {
-            window.postMessage({ type: 'SCANFLOW_EXT_STATUS', status: { running: false, error: res?.error || 'Failed to start extension capture.' } }, '*');
+            window.postMessage({ type: 'SCANFLOW_EXT_STATUS', requestId, status: { running: false, requestId, error: res?.error || 'Failed to start extension capture.' } }, '*');
             return;
           }
-          window.postMessage({ type: 'SCANFLOW_EXT_STATUS', status: { running: true, progress: 5, statusText: 'Opening chapter tab...' } }, '*');
+          window.postMessage({ type: 'SCANFLOW_EXT_STATUS', requestId, status: { running: true, requestId, progress: 5, statusText: 'Opening chapter tab...' } }, '*');
           clearExtractPoll();
           const pollStarted = Date.now();
           extractPollTimer = setInterval(async () => {
@@ -678,14 +714,14 @@ if (!window.__WEBTOON_SNAP_V2__) {
             }
             try {
               const st = await chrome.runtime.sendMessage({ type: 'GET_STATUS' });
-              window.postMessage({ type: 'SCANFLOW_EXT_STATUS', status: st }, '*');
+              window.postMessage({ type: 'SCANFLOW_EXT_STATUS', requestId: st?.requestId || requestId, status: st }, '*');
               if (!st || !st.running) clearExtractPoll();
             } catch {
               clearExtractPoll();
             }
           }, 700);
         } catch (err) {
-          window.postMessage({ type: 'SCANFLOW_EXT_STATUS', status: { running: false, error: err?.message || String(err) } }, '*');
+          window.postMessage({ type: 'SCANFLOW_EXT_STATUS', requestId, status: { running: false, requestId, error: err?.message || String(err) } }, '*');
         }
       }
     });

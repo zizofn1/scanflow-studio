@@ -86,6 +86,8 @@ class CapturePayload(BaseModel):
     title: str = ""
     url: str = ""
     source_url: str = ""
+    series: str = ""
+    chapter: str = ""
     lang: LangEnum = LangEnum.KR
     slice_index: int = 1
     filename: str

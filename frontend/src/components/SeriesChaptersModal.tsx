@@ -21,13 +21,12 @@ import type {
   SeriesGroup,
 } from '../types/scanflow';
 import {
-  extractChapterUrl,
   fetchCachedMangaChapters,
   fetchMangaChapters,
-  importChapterToWorkspace,
   saveCachedMangaChapters,
   trackDownloadJob,
 } from '../services/api';
+import { extractAndImportChapter, isWebtoonSnapInstalled } from '../utils/extensionBridge';
 import { toConcretePipelineLang } from '../utils/lang';
 import {
   applyGroupFilter,
@@ -89,6 +88,12 @@ export function SeriesChaptersModal({
   const [importedChapterUrls, setImportedChapterUrls] = useState<string[]>([]);
   const [importedChapterKeys, setImportedChapterKeys] = useState<string[]>([]);
   const [batchProgress, setBatchProgress] = useState<{ cur: number; tot: number } | null>(null);
+  const [extExtractStatus, setExtExtractStatus] = useState<{
+    title: string;
+    progress: number;
+    statusText: string;
+    captchaDetected?: boolean;
+  } | null>(null);
 
   // SITE-06 state: search, group filter, range, hide already imported, refresh, extension status
   const [chapterSearch, setChapterSearch] = useState('');
@@ -371,43 +376,66 @@ export function SeriesChaptersModal({
       message: `Extraction & téléchargement de ${ch.title}...`,
     });
     try {
-      const ext = await extractChapterUrl(ch.url);
-      if (ext.cloudflare_blocked || ext.images.length === 0) {
+      const pipelineLang = toConcretePipelineLang(series.lang);
+      const res = await extractAndImportChapter({
+        url: ch.url,
+        title: `${series.title} — ${ch.title}`,
+        series: series.title,
+        chapter: ch.chapter,
+        lang: pipelineLang,
+        coverUrl: series.cover || undefined,
+        extensionInstalled: extVersion.installed || isWebtoonSnapInstalled(),
+        onProgress: (st) => {
+          if (st.via === 'extension') {
+            setExtExtractStatus({
+              title: ch.title,
+              progress: st.progress,
+              statusText: st.statusText,
+              captchaDetected: st.captchaDetected,
+            });
+          }
+          if (tracked.job_id) {
+            trackDownloadJob({
+              job_id: tracked.job_id,
+              status: 'running',
+              current: 0,
+              total: 1,
+              pct: Math.max(5, Math.min(99, st.progress)),
+              message: st.statusText,
+            });
+          }
+        },
+      });
+      if (!res.ok) {
         if (tracked.job_id) {
           trackDownloadJob({
             job_id: tracked.job_id,
             status: 'error',
             pct: 0,
-            message: 'Extraction bloquée (Cloudflare ou 0 images)',
+            message: res.blocked ? 'Extraction bloquée (Cloudflare ou 0 images)' : res.error,
           });
         }
-        onNotify('Extraction bloquée', 'Cloudflare ou 0 images trouvées — utilise WebtoonSnap.', 'warning');
+        onNotify(
+          res.blocked ? 'Extraction bloquée' : 'WebtoonSnap',
+          res.error,
+          'warning'
+        );
         return;
       }
-      const pipelineLang = toConcretePipelineLang(series.lang);
-      const imported = await importChapterToWorkspace({
-        title: `${series.title} — ${ch.title}`,
-        url: ch.url,
-        lang: pipelineLang,
-        series: series.title,
-        chapter: ch.chapter,
-        cover_url: series.cover || undefined,
-        images: ext.images.map((u) => ({ url: u })),
-      });
       onNotify(
         autoTranslate ? 'Importé + Traduction Turbo lancée' : 'Chapitre importé',
-        `${ch.title} (${ext.images.length} pages) verrouillé dans Vault.`,
+        `${ch.title} (${res.imageCount} pages${res.via === 'extension' ? ' via WebtoonSnap' : ''}) verrouillé dans Vault.`,
         'success'
       );
       if (tracked.job_id) {
         trackDownloadJob({
           job_id: tracked.job_id,
-          folder: imported.folder,
+          folder: res.folder,
           status: 'done',
           current: 1,
           total: 1,
           pct: 100,
-          message: `Importé: ${ch.title} (${ext.images.length} pages)`,
+          message: `Importé: ${ch.title} (${res.imageCount} pages)`,
         });
       }
       setImportedChapterUrls((prev) => (prev.includes(ch.url) ? prev : [...prev, ch.url]));
@@ -418,29 +446,7 @@ export function SeriesChaptersModal({
       if (openNow || autoTranslate) {
         onClose();
       }
-      if (imported.capture) {
-        await onImportedChapter(imported.capture, openNow || autoTranslate, autoTranslate);
-      } else {
-        await onImportedChapter(
-          {
-            folder: imported.folder,
-            title: `${series.title} — ${ch.title}`,
-            series: series.title,
-            chapter: ch.chapter,
-            url: ch.url,
-            lang: pipelineLang,
-            image_count: ext.images.length,
-            has_prepared: false,
-            has_ocr: false,
-            has_translation: false,
-            has_typeset: false,
-            in_dataset: false,
-            cover_url: series.cover || '',
-          },
-          openNow || autoTranslate,
-          autoTranslate
-        );
-      }
+      await onImportedChapter(res.capture, openNow || autoTranslate, autoTranslate);
     } catch (err) {
       if (tracked.job_id) {
         trackDownloadJob({
@@ -451,6 +457,7 @@ export function SeriesChaptersModal({
       }
       onNotify('Import error', err instanceof Error ? err.message : 'Failed', 'error');
     } finally {
+      setExtExtractStatus(null);
       setBusyChapterUrl(null);
     }
   };
@@ -469,6 +476,7 @@ export function SeriesChaptersModal({
       message: `Téléchargement 0/${targets.length} chapitres...`,
     });
     let okCount = 0;
+    const pipelineLang = toConcretePipelineLang(series.lang);
     for (let i = 0; i < targets.length; i++) {
       const ch = targets[i];
       setBatchProgress({ cur: i + 1, tot: targets.length });
@@ -483,31 +491,42 @@ export function SeriesChaptersModal({
         });
       }
       try {
-        const ext = await extractChapterUrl(ch.url);
-        if (!ext.cloudflare_blocked && ext.images.length > 0) {
-          const imported = await importChapterToWorkspace({
-            title: `${series.title} — ${ch.title}`,
-            url: ch.url,
-            lang: toConcretePipelineLang(series.lang),
-            series: series.title,
-            chapter: ch.chapter,
-            cover_url: series.cover || undefined,
-            images: ext.images.map((u) => ({ url: u })),
-          });
+        const res = await extractAndImportChapter({
+          url: ch.url,
+          title: `${series.title} — ${ch.title}`,
+          series: series.title,
+          chapter: ch.chapter,
+          lang: pipelineLang,
+          coverUrl: series.cover || undefined,
+          extensionInstalled: extVersion.installed || isWebtoonSnapInstalled(),
+          onProgress: (st) => {
+            if (st.via === 'extension') {
+              setExtExtractStatus({
+                title: `${ch.title} (${i + 1}/${targets.length})`,
+                progress: st.progress,
+                statusText: st.statusText,
+                captchaDetected: st.captchaDetected,
+              });
+            }
+          },
+        });
+        if (res.ok) {
           setImportedChapterUrls((prev) => (prev.includes(ch.url) ? prev : [...prev, ch.url]));
           const canonKey = normalizeCanonicalChapterKey(ch.chapter);
           if (canonKey !== null) {
             setImportedChapterKeys((prev) => (prev.includes(canonKey) ? prev : [...prev, canonKey]));
           }
-          if (imported.capture) {
-            await onImportedChapter(imported.capture, false);
-          }
+          await onImportedChapter(res.capture, false);
           okCount += 1;
+          if (res.via === 'extension' && i < targets.length - 1) {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
         }
       } catch {
         // continue with next chapter
       }
     }
+    setExtExtractStatus(null);
     setBusyChapterUrl(null);
     setBatchProgress(null);
     setSelectedChapterUrls([]);
@@ -626,6 +645,27 @@ export function SeriesChaptersModal({
               >
                 Re-vérifier
               </button>
+            </div>
+          )}
+
+          {extExtractStatus && (
+            <div
+              className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+                extExtractStatus.captchaDetected
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                  : 'border-sky-500/40 bg-sky-500/10 text-sky-800 dark:text-sky-200'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                <div className="min-w-0">
+                  <p className="font-semibold truncate">WebtoonSnap · {extExtractStatus.title}</p>
+                  <p className="text-[11px] opacity-85 truncate">{extExtractStatus.statusText}</p>
+                </div>
+              </div>
+              <span className="font-mono-tabular text-[11px] font-bold shrink-0">
+                {Math.round(extExtractStatus.progress)}%
+              </span>
             </div>
           )}
 

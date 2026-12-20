@@ -3,7 +3,9 @@ import { Check, Download, Loader2, Sparkles } from 'lucide-react';
 import type { MangaChaptersResponse, SeriesGroup } from '../../types/scanflow';
 import { toConcretePipelineLang } from '../../utils/lang';
 import { parseChapterNumber } from '../../utils/grouping';
-import { extractChapterUrl, importChapterToWorkspace, startPipelineJob } from '../../services/api';
+import { startPipelineJob } from '../../services/api';
+import { useExtensionVersion } from '../../hooks/useExtensionVersion';
+import { extractAndImportChapter, isWebtoonSnapInstalled } from '../../utils/extensionBridge';
 
 export interface RemoteChaptersProps {
   series: SeriesGroup;
@@ -28,9 +30,16 @@ export function RemoteChapters({
   onRefreshCaptures,
   onNotify,
 }: RemoteChaptersProps) {
+  const extVersion = useExtensionVersion();
   const [selectedRemoteUrls, setSelectedRemoteUrls] = useState<string[]>([]);
   const [importingRemoteUrl, setImportingRemoteUrl] = useState<string | null>(null);
   const [remoteBatchProg, setRemoteBatchProg] = useState<{ cur: number; tot: number } | null>(null);
+  const [extExtractStatus, setExtExtractStatus] = useState<{
+    title: string;
+    progress: number;
+    statusText: string;
+    captchaDetected?: boolean;
+  } | null>(null);
 
   useEffect(() => {
     setSelectedRemoteUrls([]);
@@ -38,6 +47,26 @@ export function RemoteChapters({
 
   return (
     <div className="p-4 space-y-3">
+      {extExtractStatus && (
+        <div
+          className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+            extExtractStatus.captchaDetected
+              ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+              : 'border-sky-500/40 bg-sky-500/10 text-sky-800 dark:text-sky-200'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+            <div className="min-w-0">
+              <p className="font-semibold truncate">WebtoonSnap · {extExtractStatus.title}</p>
+              <p className="text-[11px] opacity-85 truncate">{extExtractStatus.statusText}</p>
+            </div>
+          </div>
+          <span className="font-mono-tabular text-[11px] font-bold shrink-0">
+            {Math.round(extExtractStatus.progress)}%
+          </span>
+        </div>
+      )}
       {loading ? (
         <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -83,23 +112,36 @@ export function RemoteChapters({
                 setRemoteBatchProg({ cur: 0, tot: targets.length });
                 let importedCount = 0;
                 let failedCount = 0;
+                const lang = toConcretePipelineLang(series.lang);
                 for (let i = 0; i < targets.length; i++) {
                   const ch = targets[i];
                   setRemoteBatchProg({ cur: i + 1, tot: targets.length });
                   setImportingRemoteUrl(ch.url);
                   try {
-                    const ext = await extractChapterUrl(ch.url);
-                    if (!ext.cloudflare_blocked && ext.images.length > 0) {
-                      await importChapterToWorkspace({
-                        title: `${series.name} — ${ch.title}`,
-                        url: ch.url,
-                        lang: toConcretePipelineLang(series.lang),
-                        series: series.name,
-                        chapter: ch.chapter,
-                        cover_url: series.coverUrl || undefined,
-                        images: ext.images.map((u) => ({ url: u })),
-                      });
+                    const res = await extractAndImportChapter({
+                      url: ch.url,
+                      title: `${series.name} — ${ch.title}`,
+                      series: series.name,
+                      chapter: ch.chapter,
+                      lang,
+                      coverUrl: series.coverUrl || undefined,
+                      extensionInstalled: extVersion.installed || isWebtoonSnapInstalled(),
+                      onProgress: (st) => {
+                        if (st.via === 'extension') {
+                          setExtExtractStatus({
+                            title: `${ch.title} (${i + 1}/${targets.length})`,
+                            progress: st.progress,
+                            statusText: st.statusText,
+                            captchaDetected: st.captchaDetected,
+                          });
+                        }
+                      },
+                    });
+                    if (res.ok) {
                       importedCount += 1;
+                      if (res.via === 'extension' && i < targets.length - 1) {
+                        await new Promise((resolve) => setTimeout(resolve, 250));
+                      }
                     } else {
                       failedCount += 1;
                     }
@@ -107,6 +149,7 @@ export function RemoteChapters({
                     failedCount += 1;
                   }
                 }
+                setExtExtractStatus(null);
                 if (importedCount > 0) {
                   await onRefreshCaptures?.();
                 }
@@ -149,21 +192,30 @@ export function RemoteChapters({
                   setRemoteBatchProg({ cur: i + 1, tot: targets.length });
                   setImportingRemoteUrl(ch.url);
                   try {
-                    const ext = await extractChapterUrl(ch.url);
-                    if (!ext.cloudflare_blocked && ext.images.length > 0) {
-                      const imp = await importChapterToWorkspace({
-                        title: `${series.name} — ${ch.title}`,
-                        url: ch.url,
-                        lang,
-                        series: series.name,
-                        chapter: ch.chapter,
-                        cover_url: series.coverUrl || undefined,
-                        images: ext.images.map((u) => ({ url: u })),
-                      });
+                    const res = await extractAndImportChapter({
+                      url: ch.url,
+                      title: `${series.name} — ${ch.title}`,
+                      series: series.name,
+                      chapter: ch.chapter,
+                      lang,
+                      coverUrl: series.coverUrl || undefined,
+                      extensionInstalled: extVersion.installed || isWebtoonSnapInstalled(),
+                      onProgress: (st) => {
+                        if (st.via === 'extension') {
+                          setExtExtractStatus({
+                            title: `${ch.title} (${i + 1}/${targets.length})`,
+                            progress: st.progress,
+                            statusText: st.statusText,
+                            captchaDetected: st.captchaDetected,
+                          });
+                        }
+                      },
+                    });
+                    if (res.ok) {
                       importedCount += 1;
-                      if (imp?.folder) {
+                      if (res.folder) {
                         await startPipelineJob({
-                          folder: imp.folder,
+                          folder: res.folder,
                           lang,
                           series: series.name,
                           auto_stitch: true,
@@ -174,6 +226,9 @@ export function RemoteChapters({
                           ctx_window: 1,
                         });
                       }
+                      if (res.via === 'extension' && i < targets.length - 1) {
+                        await new Promise((resolve) => setTimeout(resolve, 250));
+                      }
                     } else {
                       failedCount += 1;
                     }
@@ -181,6 +236,7 @@ export function RemoteChapters({
                     failedCount += 1;
                   }
                 }
+                setExtExtractStatus(null);
                 if (importedCount > 0) {
                   await onRefreshCaptures?.();
                 }
@@ -243,23 +299,36 @@ export function RemoteChapters({
                     onClick={async () => {
                       setImportingRemoteUrl(ch.url);
                       try {
-                        const ext = await extractChapterUrl(ch.url);
-                        if (!ext.cloudflare_blocked && ext.images.length > 0) {
-                          await importChapterToWorkspace({
-                            title: `${series.name} — ${ch.title}`,
-                            url: ch.url,
-                            lang: toConcretePipelineLang(series.lang),
-                            series: series.name,
-                            chapter: ch.chapter,
-                            cover_url: series.coverUrl || undefined,
-                            images: ext.images.map((u) => ({ url: u })),
-                          });
+                        const res = await extractAndImportChapter({
+                          url: ch.url,
+                          title: `${series.name} — ${ch.title}`,
+                          series: series.name,
+                          chapter: ch.chapter,
+                          lang: toConcretePipelineLang(series.lang),
+                          coverUrl: series.coverUrl || undefined,
+                          extensionInstalled: extVersion.installed || isWebtoonSnapInstalled(),
+                          onProgress: (st) => {
+                            if (st.via === 'extension') {
+                              setExtExtractStatus({
+                                title: ch.title,
+                                progress: st.progress,
+                                statusText: st.statusText,
+                                captchaDetected: st.captchaDetected,
+                              });
+                            }
+                          },
+                        });
+                        if (res.ok) {
                           await onRefreshCaptures?.();
-                          onNotify?.('Chapitre importé', ch.title, 'success');
+                          onNotify?.(
+                            'Chapitre importé',
+                            `${ch.title}${res.via === 'extension' ? ' (via WebtoonSnap)' : ''}`,
+                            'success'
+                          );
                         } else {
                           onNotify?.(
-                            ext.cloudflare_blocked ? 'Bloqué par Cloudflare' : 'Aucune image',
-                            `Impossible d'importer ${ch.title}.`,
+                            res.blocked ? 'Extraction bloquée' : 'WebtoonSnap',
+                            res.error,
                             'warning'
                           );
                         }
@@ -270,6 +339,7 @@ export function RemoteChapters({
                           'error'
                         );
                       } finally {
+                        setExtExtractStatus(null);
                         setImportingRemoteUrl(null);
                       }
                     }}

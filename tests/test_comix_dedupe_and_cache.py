@@ -406,3 +406,74 @@ def test_comix_list_chapters_and_browse_ignore_passive_jsd(monkeypatch):
     except RuntimeError as exc:
         assert str(exc) == "stop_after_precheck"
     assert browser_called["chapters"] is True
+
+
+def test_detect_cloudflare_ignores_passive_jsd_beacon_on_200():
+    from sites.utils import detect_cloudflare
+
+    passive_html = (
+        "<html><head><title>Comix - Chapter 1</title></head>"
+        "<body><script src='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=abc'></script></body></html>"
+    )
+    assert detect_cloudflare(
+        status_code=200,
+        body=passive_html,
+        headers={"server": "cloudflare", "cf-ray": "abc123"},
+    ) is False
+
+    # Real CF challenge on 200 or 403 must still trigger
+    assert detect_cloudflare(
+        status_code=403,
+        body=passive_html,
+        headers={"server": "cloudflare", "cf-ray": "abc123"},
+    ) is True
+    assert detect_cloudflare(
+        status_code=200,
+        body="<html><script src='/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page'></script></html>",
+    ) is True
+
+
+def test_receive_capture_returns_folder_and_saves_series_chapter(tmp_path, monkeypatch):
+    import base64
+    import json
+    import routers.captures as captures_router
+
+    captures_dir = tmp_path / "captures"
+    captures_dir.mkdir(parents=True)
+
+    monkeypatch.setattr(captures_router, "CAPTURES_DIR", captures_dir)
+    monkeypatch.setattr(captures_router, "record_discover_source", lambda _url: None)
+    monkeypatch.setattr(captures_router, "upsert_series_from_chapter_dir", lambda *_a, **_kw: None)
+    monkeypatch.setattr(captures_router, "invalidate_captures_cache", lambda *_a, **_kw: None)
+
+    app = FastAPI()
+    app.include_router(captures_router.router)
+    client = TestClient(app)
+
+    tiny_png = base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode("ascii")
+    resp = client.post(
+        "/api/capture",
+        json={
+            "chapter_folder": "Comix Demo Ch 1",
+            "title": "Demo Series — Ch.1",
+            "url": "https://comix.li/title/abc/1-chapter-1",
+            "series": "Demo Series",
+            "chapter": "1",
+            "lang": "en",
+            "slice_index": 1,
+            "filename": "001.png",
+            "image_data_url": f"data:image/png;base64,{tiny_png}",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["folder"] == "Comix_Demo_Ch_1"
+
+    meta_path = captures_dir / body["folder"] / "chapter_info.json"
+    assert meta_path.exists()
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert meta["series"] == "Demo Series"
+    assert meta["chapter"] == "1"
+    assert meta["title"] == "Demo Series — Ch.1"
+
