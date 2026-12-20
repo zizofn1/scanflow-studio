@@ -40,6 +40,9 @@ export interface PipelineRunOptions {
   run_translate: boolean;
   run_typeset: boolean;
   resume?: boolean;
+  flagged_only?: boolean;
+  bypass_tm_cache?: boolean;
+  skipDirtyConfirm?: boolean;
   label: string;
 }
 
@@ -330,6 +333,28 @@ export function PipelineBar({
                 <span>
                   {totalNeedsReview > 0 ? `Needs review: ${totalNeedsReview}` : '0 to review'}
                 </span>
+              </button>
+            )}
+
+            {totalNeedsReview > 0 && (
+              <button
+                type="button"
+                disabled={activeJob?.status === 'running'}
+                onClick={() =>
+                  onRunPipeline({
+                    run_ocr: false,
+                    run_translate: true,
+                    run_typeset: true,
+                    flagged_only: true,
+                    bypass_tm_cache: true,
+                    label: 'Retraduire signalés',
+                  })
+                }
+                title="Retraduire uniquement les bulles signalées (needs_review) en ignorant le cache TM"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/50 bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 text-xs font-bold disabled:opacity-50 transition-colors whitespace-nowrap"
+              >
+                <Languages className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Retraduire signalés ({totalNeedsReview})</span>
               </button>
             )}
 

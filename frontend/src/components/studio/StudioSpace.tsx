@@ -14,6 +14,7 @@ import { normalizePipelineLang } from '../../utils/lang';
 import {
   cancelPipelineJob,
   fetchActiveJobs,
+  fetchCaptureDetail,
   reTypesetSinglePage,
   saveBubbles,
   startPipelineJob,
@@ -88,6 +89,7 @@ export function StudioSpace({
   const [overwriteManualEdits, setOverwriteManualEdits] = useState<boolean>(false);
   const [editorFlaggedOnly, setEditorFlaggedOnly] = useState<boolean>(false);
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState<boolean>(false);
+  const [draftResetToken, setDraftResetToken] = useState<number>(0);
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
   const [showArabic, setShowArabic] = useState<boolean>(savedPrefs.showArabic !== undefined ? Boolean(savedPrefs.showArabic) : true);
   const [peekingOriginal, setPeekingOriginal] = useState(false);
@@ -312,7 +314,11 @@ export function StudioSpace({
   const runPipeline = useCallback(
     async (opts: PipelineRunOptions) => {
       if (!chapter) return;
-      if (!confirmDiscardIfDirty(`run ${opts.label}`)) return;
+      if (!opts.skipDirtyConfirm && !confirmDiscardIfDirty(`run ${opts.label}`)) return;
+      if (hasUnsavedEdits) {
+        setHasUnsavedEdits(false);
+        setDraftResetToken((t) => t + 1);
+      }
       unsubscribeRef.current?.();
 
       const req = {
@@ -323,10 +329,12 @@ export function StudioSpace({
         run_ocr: opts.run_ocr,
         run_translate: opts.run_translate,
         run_typeset: opts.run_typeset,
-        stream_pages: true,
+        stream_pages: opts.flagged_only ? false : true,
         resume: Boolean(opts.resume),
         ctx_window: 1,
         overwrite_manual_edits: overwriteManualEdits,
+        flagged_only: Boolean(opts.flagged_only),
+        bypass_tm_cache: Boolean(opts.bypass_tm_cache || opts.flagged_only),
       };
 
       try {
@@ -393,6 +401,29 @@ export function StudioSpace({
               unsubscribeRef.current = null;
               onLog('Pipeline', `${opts.label} terminé en ${event.elapsed_sec}s.`, 'success');
               onNotify(`${opts.label} terminé`, event.message, 'success');
+              const touchedSet = new Set((event.completed_pages || []).map((cp) => cp.page_idx));
+              const doneStamp = Date.now();
+              void fetchCaptureDetail(chapter.folder)
+                .then((fresh) => {
+                  onUpdateDetail((prev) => {
+                    if (prev && prev.folder !== fresh.folder) return prev;
+                    const prevImages = prev?.folder === fresh.folder ? prev.images || [] : [];
+                    const mergedImages = (fresh.images || []).map((img, idx) => {
+                      const prevUrl = prevImages[idx]?.translated_url;
+                      if (opts.flagged_only && !touchedSet.has(idx)) {
+                        return { ...img, translated_url: prevUrl || img.translated_url };
+                      }
+                      if (img.translated_url) {
+                        return { ...img, translated_url: withCacheBuster(img.translated_url, doneStamp) };
+                      }
+                      return img;
+                    });
+                    return { ...fresh, images: mergedImages };
+                  });
+                })
+                .catch(() => {
+                  // Leave current detail intact if refresh fails transiently
+                });
               onRefreshCaptures();
             } else if (event.status === 'cancelled') {
               unsubscribeRef.current = null;
@@ -414,7 +445,7 @@ export function StudioSpace({
         onNotify('Failed to start pipeline', err instanceof Error ? err.message : 'Unknown error', 'error');
       }
     },
-    [chapter, confirmDiscardIfDirty, detail?.images.length, onLog, onNotify, onRefreshCaptures, onUpdateDetail, overwriteManualEdits, pipelineLang, selectedGlossary, smartStitch]
+    [chapter, confirmDiscardIfDirty, detail?.images.length, hasUnsavedEdits, onLog, onNotify, onRefreshCaptures, onUpdateDetail, overwriteManualEdits, pipelineLang, selectedGlossary, smartStitch]
   );
 
   // Handle "Auto All" one-click trigger coming from Library or Command Palette
@@ -702,6 +733,19 @@ export function StudioSpace({
           flaggedOnly={editorFlaggedOnly}
           onFlaggedOnlyChange={setEditorFlaggedOnly}
           onDirtyChange={setHasUnsavedEdits}
+          draftResetToken={draftResetToken}
+          retranslatingFlagged={activeJob?.status === 'running'}
+          onRetranslateFlagged={() =>
+            void runPipeline({
+              run_ocr: false,
+              run_translate: true,
+              run_typeset: true,
+              flagged_only: true,
+              bypass_tm_cache: true,
+              skipDirtyConfirm: true,
+              label: 'Retraduire signalés',
+            })
+          }
           onSaveAndReTypeset={handleSaveAndReTypesetPage}
         />
       ) : viewMode === 'grid' ? (

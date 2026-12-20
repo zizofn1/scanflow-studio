@@ -236,6 +236,8 @@ export interface PipelineRequest {
   ctx_window?: number;
   workers?: number;
   overwrite_manual_edits?: boolean;
+  flagged_only?: boolean;
+  bypass_tm_cache?: boolean;
 }
 
 export type GlossaryGender = 'male' | 'female' | 'neutral';

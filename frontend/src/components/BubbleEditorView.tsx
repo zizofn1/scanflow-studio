@@ -50,9 +50,14 @@ export function patchBubbleInDraft(
     });
   }
   const targetPage = nextPages[activePageIdx];
-  const nextBubbles = targetPage.bubbles.map((b, bIdx) =>
-    bIdx === bubbleIdx ? { ...b, ...patch, edited_by: 'user' as const } : b
-  );
+  const stampsUserEdit =
+    'text' in patch || 'translation' in patch || 'skip' in patch || 'is_sfx' in patch;
+  const nextBubbles = targetPage.bubbles.map((b, bIdx) => {
+    if (bIdx !== bubbleIdx) return b;
+    return stampsUserEdit
+      ? { ...b, ...patch, edited_by: 'user' as const }
+      : { ...b, ...patch };
+  });
   nextPages[activePageIdx] = { ...targetPage, bubbles: nextBubbles };
   return nextPages;
 }
@@ -65,6 +70,9 @@ interface BubbleEditorViewProps {
   flaggedOnly?: boolean;
   onFlaggedOnlyChange?: (val: boolean) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  draftResetToken?: number;
+  onRetranslateFlagged?: () => void;
+  retranslatingFlagged?: boolean;
   onSaveAndReTypeset: (pages: CapturePageData[], pageIdx: number) => Promise<void>;
 }
 
@@ -76,6 +84,9 @@ export function BubbleEditorView({
   flaggedOnly: flaggedOnlyProp,
   onFlaggedOnlyChange,
   onDirtyChange,
+  draftResetToken,
+  onRetranslateFlagged,
+  retranslatingFlagged = false,
   onSaveAndReTypeset,
 }: BubbleEditorViewProps) {
   const [pagesDraft, setPagesDraft] = useState<CapturePageData[]>(() =>
@@ -105,18 +116,22 @@ export function BubbleEditorView({
   const textareaRefs = useRef<Record<number, HTMLTextAreaElement | null>>({});
   const cardRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const lastFolderRef = useRef<string>(detail.folder);
+  const lastResetTokenRef = useRef<number | undefined>(draftResetToken);
   const dirtyRef = useRef<boolean>(false);
 
   useEffect(() => {
     dirtyRef.current = dirty;
   }, [dirty]);
 
-  // Sync when chapter changes or clean; never overwrite unsaved edits on background SSE ticks
+  // Sync when chapter changes, reset token increments, or clean; never overwrite unsaved edits on background SSE ticks
   useEffect(() => {
     const nextSourcePages =
       detail.translated_pages.length > 0 ? detail.translated_pages : detail.ocr_pages;
     const prevFolder = lastFolderRef.current;
-    if (prevFolder === detail.folder && dirtyRef.current) {
+    const resetTriggered =
+      draftResetToken !== undefined && draftResetToken !== lastResetTokenRef.current;
+    lastResetTokenRef.current = draftResetToken;
+    if (!resetTriggered && prevFolder === detail.folder && dirtyRef.current) {
       return;
     }
     lastFolderRef.current = detail.folder;
@@ -131,7 +146,7 @@ export function BubbleEditorView({
       }).pagesDraft
     );
     setDirty(false);
-  }, [detail.folder, detail.translated_pages, detail.ocr_pages]);
+  }, [detail.folder, detail.translated_pages, detail.ocr_pages, draftResetToken]);
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -433,6 +448,32 @@ export function BubbleEditorView({
               <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[11px] font-semibold animate-pulse whitespace-nowrap">
                 Unsaved changes
               </span>
+            )}
+            {onRetranslateFlagged && totalFlaggedCount > 0 && (
+              <button
+                type="button"
+                disabled={retranslatingFlagged || savingPage}
+                onClick={() => {
+                  if (dirty) {
+                    const ok = window.confirm(
+                      'Vous avez des modifications non enregistrées. Les ignorer et retraduire les bulles signalées ?'
+                    );
+                    if (!ok) return;
+                    dirtyRef.current = false;
+                    setDirty(false);
+                  }
+                  onRetranslateFlagged();
+                }}
+                title="Retraduire uniquement les bulles signalées (needs_review) en ignorant le cache TM"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/50 bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 text-xs font-bold disabled:opacity-50 transition-colors whitespace-nowrap"
+              >
+                {retranslatingFlagged ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>Retraduire signalés ({totalFlaggedCount})</span>
+              </button>
             )}
             {totalFlaggedCount > 0 && (
               <button

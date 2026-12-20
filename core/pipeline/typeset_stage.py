@@ -488,6 +488,7 @@ def run_typeset_sync(
     page_idx: Optional[int] = None,
     progress_cb=None,
     cancel_event: Optional[threading.Event] = None,
+    page_indices: Optional[List[int]] = None,
 ) -> dict:
     from typesetter import find_arabic_font, render_translated_image
 
@@ -497,10 +498,19 @@ def run_typeset_sync(
 
     pages = read_capture_json(tr_path, [])
     font_path = find_arabic_font()
+
+    if page_indices is not None:
+        indices = sorted({int(i) for i in page_indices})
+        if not indices:
+            return {"ok": True, "folder": target_dir.name, "rendered": [], "font": font_path}
+    elif page_idx is not None:
+        indices = [page_idx]
+    else:
+        indices = list(range(len(pages)))
+
     out_dir = target_dir / "translated"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    indices = [page_idx] if page_idx is not None else list(range(len(pages)))
     rendered = []
     for step_i, idx in enumerate(indices):
         if cancel_event is not None and cancel_event.is_set():
@@ -536,7 +546,7 @@ def run_typeset_sync(
 
     vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
     invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
-    if page_idx is None and gdrive_sync.is_authorized():
+    if page_idx is None and rendered and gdrive_sync.is_authorized():
         try:
             sync_chapter_to_drive_sync(target_dir, expect_translated=True, force=False)
         except Exception:

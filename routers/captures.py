@@ -538,7 +538,7 @@ def update_capture_bubbles(folder: str, req: BubblesUpdateRequest):
                 if (
                     prev_b is None
                     or prev_b.get("edited_by") == "user"
-                    or any(bubble.get(k) != prev_b.get(k) for k in ("text", "translation", "needs_review", "skip", "is_sfx"))
+                    or any(bubble.get(k) != prev_b.get(k) for k in ("text", "translation", "skip", "is_sfx"))
                 ):
                     bubble["edited_by"] = "user"
         atomic_write_json(target_file, req.pages)

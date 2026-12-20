@@ -411,7 +411,8 @@ async def start_pipeline_job(req: PipelineJobRequest):
 
     async def _run_inner():
         try:
-            if req.stream_pages and req.run_ocr and req.run_translate and req.run_typeset:
+            done_message = "Terminé !"
+            if req.stream_pages and req.run_ocr and req.run_translate and req.run_typeset and not req.flagged_only:
                 async with ocr_lock:
                     async with translate_lock:
                         await asyncio.to_thread(
@@ -422,7 +423,10 @@ async def start_pipeline_job(req: PipelineJobRequest):
                             get_job_cancel_event(job),
                         )
             else:
-                if req.run_ocr and not job["cancelled"]:
+                modified_page_indices: Optional[List[int]] = None
+                retranslated_bubbles = 0
+
+                if req.run_ocr and not req.flagged_only and not job["cancelled"]:
                     t0 = time.time()
                     job["stage"] = "ocr"
                     job["message"] = "Smart Stitching & OCR..."
@@ -449,13 +453,17 @@ async def start_pipeline_job(req: PipelineJobRequest):
                 if req.run_translate and not job["cancelled"]:
                     t0 = time.time()
                     job["stage"] = "translate"
-                    job["message"] = "Traduction des bulles..."
+                    job["message"] = (
+                        "Retraduction des bulles signalées..."
+                        if req.flagged_only
+                        else "Traduction des bulles..."
+                    )
 
                     def tr_cb(cur, tot):
                         update_job_progress(job, "translate", cur, tot, f"Traduction {cur}/{tot} bulles", t0)
 
                     async with translate_lock:
-                        await asyncio.to_thread(
+                        tr_res = await asyncio.to_thread(
                             run_translate_sync,
                             target_dir,
                             TranslateRequest(
@@ -465,33 +473,56 @@ async def start_pipeline_job(req: PipelineJobRequest):
                                 workers=req.workers,
                                 ctx_window=req.ctx_window,
                                 overwrite_manual_edits=req.overwrite_manual_edits,
+                                flagged_only=req.flagged_only,
+                                bypass_tm_cache=bool(req.bypass_tm_cache or req.flagged_only),
                             ),
                             tr_cb,
                             lambda: job["cancelled"],
                             get_job_cancel_event(job),
                         )
+                    if req.flagged_only:
+                        modified_page_indices = list(tr_res.get("modified_page_indices") or [])
+                        retranslated_bubbles = int(tr_res.get("retranslated_bubbles") or 0)
+                        if retranslated_bubbles == 0 or not modified_page_indices:
+                            done_message = (
+                                "Aucune bulle signalée éligible à retraduire "
+                                "(les éditions manuelles sont préservées)."
+                            )
 
                 if req.run_typeset and not job["cancelled"]:
-                    t0 = time.time()
-                    job["stage"] = "typeset"
-                    job["message"] = "Typesetting arabe..."
+                    if req.flagged_only and not modified_page_indices:
+                        pass
+                    else:
+                        t0 = time.time()
+                        job["stage"] = "typeset"
+                        job["message"] = "Typesetting arabe..."
 
-                    def ts_cb(cur, tot):
-                        update_job_progress(job, "typeset", cur, tot, f"Typeset {cur}/{tot} pages", t0)
+                        def ts_cb(cur, tot):
+                            update_job_progress(job, "typeset", cur, tot, f"Typeset {cur}/{tot} pages", t0)
 
-                    await asyncio.to_thread(
-                        run_typeset_sync,
-                        target_dir,
-                        None,
-                        ts_cb,
-                        get_job_cancel_event(job),
-                    )
+                        ts_res = await asyncio.to_thread(
+                            run_typeset_sync,
+                            target_dir,
+                            None,
+                            ts_cb,
+                            get_job_cancel_event(job),
+                            modified_page_indices,
+                        )
+                        rendered = ts_res.get("rendered") or []
+                        if rendered:
+                            with _jobs_lock:
+                                job["completed_pages"].extend(rendered)
+                        if req.flagged_only:
+                            done_message = (
+                                f"Retraduit {retranslated_bubbles} bulle(s) signalée(s) "
+                                f"sur {len(modified_page_indices or [])} page(s) !"
+                            )
 
             with _jobs_lock:
                 job["pct"] = 100 if not job["cancelled"] else job["pct"]
                 job["eta_sec"] = 0
                 job["status"] = "cancelled" if job["cancelled"] else "done"
-                job["message"] = "Annulé" if job["cancelled"] else "Terminé !"
+                job["message"] = "Annulé" if job["cancelled"] else done_message
             await asyncio.to_thread(save_jobs_state, True)
         except Exception as e:
             with _jobs_lock:

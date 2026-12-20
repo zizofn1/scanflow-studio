@@ -77,4 +77,16 @@ describe('BubbleEditorView draft helpers', () => {
     expect(updated[2].filename).toBe('003.jpg');
     expect(updated[2].bubbles).toEqual([]);
   });
+
+  it('does not stamp edited_by user when toggling needs_review alone, but does when editing content', () => {
+    const pages = [makePage(0, 'قديم')];
+
+    const flagged = patchBubbleInDraft(pages, 0, 0, { needs_review: true });
+    expect(flagged[0].bubbles[0].needs_review).toBe(true);
+    expect(flagged[0].bubbles[0].edited_by).toBeUndefined();
+
+    const edited = patchBubbleInDraft(flagged, 0, 0, { translation: 'جديد' });
+    expect(edited[0].bubbles[0].translation).toBe('جديد');
+    expect(edited[0].bubbles[0].edited_by).toBe('user');
+  });
 });
