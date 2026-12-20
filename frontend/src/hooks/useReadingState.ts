@@ -5,11 +5,14 @@ import {
   importLegacyReadingState,
   removeRecentRead,
   saveReadingProgress,
+  type ImportLegacyReadingStatePayload,
   type SaveReadingProgressPayload,
 } from '../services/readingState';
 
 const PROGRESS_CACHE_KEY = 'scanflow_lecture_progress';
 const RECENT_CACHE_KEY = 'scanflow_recent_reads';
+const READ_CHAPTERS_LEGACY_KEY = 'scanflow_read_chapters';
+const MIGRATED_V2_FLAG = 'scanflow_reading_migrated_v2';
 
 function readCachedProgress(): Record<string, ReadingProgressEntry> {
   try {
@@ -52,10 +55,11 @@ function readCachedRecentReads(): RecentReadItem[] {
   }
 }
 
-function readLegacyLocalState(): ReadingState | null {
+function readLegacyLocalState(): ImportLegacyReadingStatePayload | null {
   try {
     const progress: Record<string, ReadingProgressEntry> = {};
     const recent_reads: RecentReadItem[] = [];
+    const read_chapters: string[] = [];
     const nowIso = new Date().toISOString();
 
     const rawProgress = JSON.parse(localStorage.getItem(PROGRESS_CACHE_KEY) || '{}');
@@ -73,8 +77,8 @@ function readLegacyLocalState(): ReadingState | null {
                   : nowIso;
             progress[folder] = { pct, updated_at: ts };
           }
-        } else if (typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 100) {
-          // Ignore legacy scrollTop pixel values > 100
+        } else if (typeof val === 'number' && Number.isFinite(val) && val > 0 && val <= 100) {
+          // Ignore legacy 0-pixel or >100px scrollTop values
           progress[folder] = { pct: val, updated_at: nowIso };
         }
       }
@@ -102,10 +106,23 @@ function readLegacyLocalState(): ReadingState | null {
       }
     }
 
-    if (Object.keys(progress).length === 0 && recent_reads.length === 0) {
+    const rawReadChapters = JSON.parse(localStorage.getItem(READ_CHAPTERS_LEGACY_KEY) || '[]');
+    if (Array.isArray(rawReadChapters)) {
+      for (const item of rawReadChapters) {
+        if (typeof item === 'string' && item.trim()) {
+          read_chapters.push(item.trim());
+        }
+      }
+    }
+
+    if (
+      Object.keys(progress).length === 0 &&
+      recent_reads.length === 0 &&
+      read_chapters.length === 0
+    ) {
       return null;
     }
-    return { progress, recent_reads };
+    return { progress, recent_reads, read_chapters };
   } catch {
     return null;
   }
@@ -120,22 +137,46 @@ function writeCache(state: ReadingState): void {
   }
 }
 
-export function useReadingState() {
+function isMigratedV2(): boolean {
+  try {
+    return localStorage.getItem(MIGRATED_V2_FLAG) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markMigratedV2(): void {
+  try {
+    localStorage.setItem(MIGRATED_V2_FLAG, '1');
+  } catch {
+    // ignore
+  }
+}
+
+export interface UseReadingStateOptions {
+  onBackfilledRead?: () => void | Promise<void>;
+}
+
+export function useReadingState(options: UseReadingStateOptions = {}) {
   const [readingState, setReadingState] = useState<ReadingState>(() => ({
     progress: readCachedProgress(),
     recent_reads: readCachedRecentReads(),
   }));
 
   const mountedRef = useRef(true);
-  const migratedRef = useRef(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef(false);
+  const pendingRefreshRef = useRef(false);
+  const migratingRef = useRef(false);
+  const onBackfilledReadRef = useRef(options.onBackfilledRead);
+
+  useEffect(() => {
+    onBackfilledReadRef.current = options.onBackfilledRead;
+  }, [options.onBackfilledRead]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      abortRef.current?.abort();
-      abortRef.current = null;
     };
   }, []);
 
@@ -145,42 +186,49 @@ export function useReadingState() {
   }, []);
 
   const refreshReadingState = useCallback(async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+    if (inFlightRef.current) {
+      pendingRefreshRef.current = true;
+      return;
+    }
+    inFlightRef.current = true;
     try {
-      const server = await fetchReadingState(controller.signal);
-      if (!mountedRef.current || controller.signal.aborted) return;
-
-      const isServerEmpty =
-        Object.keys(server.progress).length === 0 && server.recent_reads.length === 0;
-
-      if (isServerEmpty && !migratedRef.current) {
-        migratedRef.current = true;
+      // One-time per-browser v2 migration (merges per-folder into server even if non-empty)
+      if (!isMigratedV2() && !migratingRef.current) {
         const legacy = readLegacyLocalState();
         if (legacy) {
+          migratingRef.current = true;
           try {
             const imported = await importLegacyReadingState(legacy);
             if (!mountedRef.current) return;
+            markMigratedV2();
             applyServerState({
               progress: imported.progress,
               recent_reads: imported.recent_reads,
             });
+            if (imported.backfilled_read && imported.backfilled_read.length > 0) {
+              void onBackfilledReadRef.current?.();
+            }
             return;
           } catch {
-            // Fall through to applying server state
+            // Do NOT set migrated flag if HTTP request failed; retry on next refresh
+          } finally {
+            migratingRef.current = false;
           }
+        } else {
+          markMigratedV2();
         }
-      } else {
-        migratedRef.current = true;
       }
 
+      const server = await fetchReadingState();
+      if (!mountedRef.current) return;
       applyServerState(server);
     } catch {
       // Offline: keep optimistic local cache without overwriting server
     } finally {
-      if (abortRef.current === controller) {
-        abortRef.current = null;
+      inFlightRef.current = false;
+      if (pendingRefreshRef.current && mountedRef.current) {
+        pendingRefreshRef.current = false;
+        void refreshReadingState();
       }
     }
   }, [applyServerState]);

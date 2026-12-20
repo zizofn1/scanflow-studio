@@ -285,3 +285,4 @@ class LegacyRecentReadItem(BaseModel):
 class LegacyReadingStateImportRequest(BaseModel):
     progress: dict = {}
     recent_reads: List[dict] = []
+    read_chapters: List[str] = []

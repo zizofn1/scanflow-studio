@@ -6,6 +6,7 @@ from core.models import LegacyReadingStateImportRequest, ReadingProgressUpdateRe
 from core.reading_state import (
     import_legacy_reading_state,
     load_reading_state,
+    reconcile_reading_state_with_captures,
     remove_recent_read,
     update_reading_progress,
 )
@@ -36,11 +37,18 @@ def put_reading_progress(folder: str, req: ReadingProgressUpdateRequest):
 
 @router.post("/api/reading-state/import")
 def post_import_legacy_reading_state(req: LegacyReadingStateImportRequest):
-    """One-time migration endpoint from legacy localStorage when server state is empty."""
+    """Per-folder merge endpoint from legacy localStorage (including read_chapters)."""
     return import_legacy_reading_state(
         progress=req.progress,
         recent_reads=req.recent_reads,
+        read_chapters=req.read_chapters,
     )
+
+
+@router.post("/api/reading-state/reconcile")
+def post_reconcile_reading_state():
+    """Idempotently backfill read_confirmed_at for chapters with pct >= 95."""
+    return reconcile_reading_state_with_captures()
 
 
 @router.delete("/api/reading-state/recent/{folder}")

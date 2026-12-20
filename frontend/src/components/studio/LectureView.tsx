@@ -11,7 +11,6 @@ import type {
   CaptureSummary,
   PipelineJobEvent,
 } from '../../types/scanflow';
-import { confirmChapterRead } from '../../services/api';
 import { formatChapterLabel } from '../../utils/grouping';
 import type { PipelineRunOptions } from './PipelineBar';
 
@@ -44,7 +43,6 @@ export interface LectureViewProps {
     folder: string,
     payload: { pct: number; series?: string; title?: string; updated_at?: string }
   ) => void | Promise<void>;
-  onRefreshCaptures?: () => Promise<void>;
 }
 
 const PROGRESS_DEBOUNCE_MS = 1500;
@@ -75,14 +73,13 @@ export function LectureView({
   onMarkChapterRead,
   savedPct,
   onSaveReadingProgress,
-  onRefreshCaptures,
 }: LectureViewProps) {
   const [lectureHudPinned, setLectureHudPinned] = useState(false);
   const [readProgress, setReadProgress] = useState(0);
 
   const savedPctRef = useRef<number | undefined>(savedPct);
   const restoredForFolderRef = useRef<string | null>(null);
-  const confirmedRef = useRef<string | null>(null);
+  const confirmedRef = useRef<string | null>(chapter.read_confirmed_at ? chapter.folder : null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingSaveRef = useRef<{
     folder: string;
@@ -101,6 +98,12 @@ export function LectureView({
     onSaveRef.current = onSaveReadingProgress;
   }, [onSaveReadingProgress]);
 
+  useEffect(() => {
+    if (chapter.read_confirmed_at) {
+      confirmedRef.current = chapter.folder;
+    }
+  }, [chapter.folder, chapter.read_confirmed_at]);
+
   const flushPendingSave = useCallback(() => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
@@ -116,6 +119,24 @@ export function LectureView({
       updated_at: pending.updated_at,
     });
   }, []);
+
+  const saveNow = useCallback(
+    (pct: number) => {
+      if (!chapter.folder) return;
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      pendingSaveRef.current = null;
+      void onSaveRef.current?.(chapter.folder, {
+        pct,
+        series: chapter.series || '',
+        title: chapter.title || chapter.folder,
+        updated_at: new Date().toISOString(),
+      });
+    },
+    [chapter.folder, chapter.series, chapter.title]
+  );
 
   const scheduleProgressSave = useCallback(
     (pct: number) => {
@@ -159,7 +180,7 @@ export function LectureView({
 
   // Reset per-chapter guards and restore saved scroll position from backend pct
   useEffect(() => {
-    confirmedRef.current = null;
+    confirmedRef.current = chapter.read_confirmed_at ? chapter.folder : null;
     restoredForFolderRef.current = null;
     setReadProgress(0);
     if (!chapter.folder || !detail.images?.length) return;
@@ -182,13 +203,10 @@ export function LectureView({
   }, [chapter.folder, detail.images.length, scrollContainerRef]);
 
   const handleConfirmAndNext = (target: CaptureSummary) => {
-    flushPendingSave();
-    onMarkChapterRead?.();
+    saveNow(100);
     if (confirmedRef.current !== chapter.folder) {
       confirmedRef.current = chapter.folder;
-      void confirmChapterRead(chapter.folder, false).then(() => {
-        void onRefreshCaptures?.();
-      });
+      onMarkChapterRead?.();
     }
     onSelectChapter(target);
   };
@@ -203,18 +221,19 @@ export function LectureView({
         const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
         const pct = Math.min(100, Math.round((el.scrollTop / maxScroll) * 100));
         setReadProgress(pct);
-        scheduleProgressSave(pct);
-        // Count as read ONLY when user reaches the end of all images in Lecture mode
-        if (
-          el.scrollHeight > el.clientHeight + 80 &&
-          el.scrollTop + el.clientHeight >= el.scrollHeight - 120 &&
-          confirmedRef.current !== chapter.folder
-        ) {
-          confirmedRef.current = chapter.folder;
-          onMarkChapterRead?.();
-          void confirmChapterRead(chapter.folder, true).then(() => {
-            void onRefreshCaptures?.();
-          });
+        const atBottom =
+          (el.scrollHeight > el.clientHeight + 80 && el.scrollTop + el.clientHeight >= el.scrollHeight - 150) ||
+          pct >= 95;
+        if (atBottom) {
+          if (confirmedRef.current !== chapter.folder) {
+            confirmedRef.current = chapter.folder;
+            saveNow(100);
+            onMarkChapterRead?.();
+          } else {
+            scheduleProgressSave(100);
+          }
+        } else {
+          scheduleProgressSave(pct);
         }
       }}
       className={`fixed inset-0 z-50 overflow-y-auto transition-colors duration-200 ${

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -6,25 +6,127 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { CaptureDetail } from '../../types/scanflow';
+import type { CaptureDetail, CaptureSummary } from '../../types/scanflow';
 import { SplitCurtainViewer } from '../SplitCurtainViewer';
 
 export interface SingleViewProps {
+  chapter: CaptureSummary;
   detail: CaptureDetail;
   activePageIdx: number;
   onChangePageIdx: (updater: number | ((prev: number) => number)) => void;
   effectiveArabic: boolean;
+  onSaveReadingProgress?: (
+    folder: string,
+    payload: { pct: number; series?: string; title?: string; updated_at?: string }
+  ) => void | Promise<void>;
+  onMarkChapterRead?: () => void;
 }
 
+const PROGRESS_DEBOUNCE_MS = 1500;
+
 export function SingleView({
+  chapter,
   detail,
   activePageIdx,
   onChangePageIdx,
   effectiveArabic,
+  onSaveReadingProgress,
+  onMarkChapterRead,
 }: SingleViewProps) {
   const [singleZoom, setSingleZoom] = useState(100);
   const [singleFit, setSingleFit] = useState<'width' | 'height'>('width');
   const [singleCurtain, setSingleCurtain] = useState(false);
+
+  const confirmedRef = useRef<string | null>(chapter.read_confirmed_at ? chapter.folder : null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSaveRef = useRef<{
+    folder: string;
+    pct: number;
+    series: string;
+    title: string;
+    updated_at: string;
+  } | null>(null);
+  const onSaveRef = useRef(onSaveReadingProgress);
+
+  useEffect(() => {
+    onSaveRef.current = onSaveReadingProgress;
+  }, [onSaveReadingProgress]);
+
+  useEffect(() => {
+    confirmedRef.current = chapter.read_confirmed_at ? chapter.folder : null;
+  }, [chapter.folder, chapter.read_confirmed_at]);
+
+  const flushPendingSave = useCallback(() => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingSaveRef.current;
+    if (!pending) return;
+    pendingSaveRef.current = null;
+    void onSaveRef.current?.(pending.folder, {
+      pct: pending.pct,
+      series: pending.series,
+      title: pending.title,
+      updated_at: pending.updated_at,
+    });
+  }, []);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingSave();
+      }
+    };
+    const onBeforeUnload = () => {
+      flushPendingSave();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      flushPendingSave();
+    };
+  }, [chapter.folder, flushPendingSave]);
+
+  useEffect(() => {
+    if (!chapter.folder || detail.images.length === 0) return;
+    const pct = Math.min(100, Math.round(((activePageIdx + 1) / detail.images.length) * 100));
+    const isLastPage = activePageIdx >= detail.images.length - 1;
+    if (isLastPage) {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      pendingSaveRef.current = null;
+      void onSaveRef.current?.(chapter.folder, {
+        pct: 100,
+        series: chapter.series || '',
+        title: chapter.title || chapter.folder,
+        updated_at: new Date().toISOString(),
+      });
+      if (confirmedRef.current !== chapter.folder) {
+        confirmedRef.current = chapter.folder;
+        onMarkChapterRead?.();
+      }
+      return;
+    }
+    pendingSaveRef.current = {
+      folder: chapter.folder,
+      pct,
+      series: chapter.series || '',
+      title: chapter.title || chapter.folder,
+      updated_at: new Date().toISOString(),
+    };
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      flushPendingSave();
+    }, PROGRESS_DEBOUNCE_MS);
+  }, [activePageIdx, chapter.folder, chapter.series, chapter.title, detail.images.length, flushPendingSave, onMarkChapterRead]);
 
   return (
     /* Mode 4: Single-Page Reader */

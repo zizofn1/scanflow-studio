@@ -97,17 +97,24 @@ export async function fetchSeriesCover(
 
 export async function confirmChapterRead(
   folder: string,
-  markPreviousOnly = false
-): Promise<{ ok: boolean; confirmed?: string[] }> {
+  markPreviousOnly = false,
+  read = true
+): Promise<{ ok: boolean; read?: boolean; confirmed?: string[]; unmarked?: string[]; error?: string }> {
   try {
     const res = await apiRequest(
-      `/api/captures/${encodeURIComponent(folder)}/confirm-read?mark_previous_only=${markPreviousOnly ? 'true' : 'false'}`,
+      `/api/captures/${encodeURIComponent(folder)}/confirm-read?mark_previous_only=${markPreviousOnly ? 'true' : 'false'}&read=${read ? 'true' : 'false'}`,
       { method: 'POST' }
     );
-    if (!res.ok) return { ok: false };
+    if (!res.ok) {
+      const err = await readJsonDetailError(res, `HTTP ${res.status}`);
+      console.error('[confirmChapterRead] Failed:', folder, err.message);
+      return { ok: false, error: err.message };
+    }
     return res.json();
-  } catch {
-    return { ok: false };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Erreur réseau';
+    console.error('[confirmChapterRead] Error:', folder, msg);
+    return { ok: false, error: msg };
   }
 }
 

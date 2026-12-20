@@ -8,10 +8,15 @@ export interface SaveReadingProgressPayload {
   updated_at?: string;
 }
 
+export interface ImportLegacyReadingStatePayload extends ReadingState {
+  read_chapters?: string[];
+}
+
 export interface ReadingStateMutationResponse extends ReadingState {
   ok: boolean;
   updated?: boolean;
   imported?: boolean;
+  backfilled_read?: string[];
 }
 
 export async function fetchReadingState(signal?: AbortSignal): Promise<ReadingState> {
@@ -42,7 +47,7 @@ export async function saveReadingProgress(
 }
 
 export async function importLegacyReadingState(
-  payload: ReadingState
+  payload: ImportLegacyReadingStatePayload
 ): Promise<ReadingStateMutationResponse> {
   const res = await apiRequest('/api/reading-state/import', jsonInit('POST', payload));
   if (!res.ok) {

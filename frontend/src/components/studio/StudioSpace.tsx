@@ -13,7 +13,6 @@ import type {
 import { normalizePipelineLang } from '../../utils/lang';
 import {
   cancelPipelineJob,
-  confirmChapterRead,
   fetchActiveJobs,
   reTypesetSinglePage,
   saveBubbles,
@@ -242,7 +241,15 @@ export function StudioSpace({
           else el.requestFullscreen?.().catch(() => {});
         } else if (k === 'n' && nextChapterRef.current) {
           if (!confirmDiscardIfDirty('switch chapters')) return;
-          if (chapter?.folder) confirmChapterRead(chapter.folder, false);
+          if (chapter?.folder) {
+            void onSaveReadingProgress?.(chapter.folder, {
+              pct: 100,
+              series: chapter.series || '',
+              title: chapter.title || chapter.folder,
+              updated_at: new Date().toISOString(),
+            });
+            onMarkChapterRead?.();
+          }
           onSelectChapter(nextChapterRef.current);
         } else if (k === 'p' && prevChapterRef.current) {
           if (!confirmDiscardIfDirty('switch chapters')) return;
@@ -275,7 +282,7 @@ export function StudioSpace({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [detail, lightboxIdx, viewMode, shortcutsOpen, confirmDiscardIfDirty, initialViewMode, onBackToLibrary, onSelectChapter, chapter?.folder]);
+  }, [detail, lightboxIdx, viewMode, shortcutsOpen, confirmDiscardIfDirty, initialViewMode, onBackToLibrary, onSelectChapter, chapter?.folder, chapter?.series, chapter?.title, onMarkChapterRead, onSaveReadingProgress]);
 
   // Smooth Webtoon Auto-Scroll loop
   useEffect(() => {
@@ -637,7 +644,6 @@ export function StudioSpace({
           }}
           savedPct={readingProgress?.[chapter.folder]?.pct}
           onSaveReadingProgress={onSaveReadingProgress}
-          onRefreshCaptures={onRefreshCaptures}
           onMarkChapterRead={onMarkChapterRead}
         />
       ) : viewMode === 'webtoon' ? (
@@ -661,6 +667,9 @@ export function StudioSpace({
             setActivePageIdx(pageIdx);
             setViewMode('editor');
           }}
+          savedPct={readingProgress?.[chapter.folder]?.pct}
+          onSaveReadingProgress={onSaveReadingProgress}
+          onMarkChapterRead={onMarkChapterRead}
         />
       ) : viewMode === 'editor' ? (
         /* Mode 2: Interactive Bubble Editor (Split Screen) */
@@ -687,10 +696,13 @@ export function StudioSpace({
         />
       ) : (
         <SingleView
+          chapter={chapter}
           detail={detail}
           activePageIdx={activePageIdx}
           onChangePageIdx={setActivePageIdx}
           effectiveArabic={effectiveArabic}
+          onSaveReadingProgress={onSaveReadingProgress}
+          onMarkChapterRead={onMarkChapterRead}
         />
       )}
 

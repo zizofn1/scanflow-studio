@@ -7,6 +7,7 @@ import type {
 } from '../types/scanflow';
 import {
   collectChapterToDataset,
+  confirmChapterRead,
   deleteCapture,
   fetchCaptureDetail,
   fetchCaptures,
@@ -26,100 +27,114 @@ export function useCaptures({ addLog, notify }: UseCapturesOptions) {
   const [loadingCaptures, setLoadingCaptures] = useState(true);
   const [glossarySeriesList, setGlossarySeriesList] = useState<string[]>([]);
 
-  const [readChapters, setReadChapters] = useState<Set<string>>(() => {
-    try {
-      const arr = JSON.parse(localStorage.getItem('scanflow_read_chapters') || '[]');
-      return new Set(Array.isArray(arr) ? arr : []);
-    } catch {
-      return new Set();
-    }
-  });
-
   const [activeChapter, setActiveChapter] = useState<CaptureSummary | null>(null);
   const [activeDetail, setActiveDetail] = useState<CaptureDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
   const mountedRef = useRef(true);
-  const capturesAbortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef(false);
+  const pendingRefreshRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      capturesAbortRef.current?.abort();
-      capturesAbortRef.current = null;
     };
   }, []);
 
-  const markChapterRead = useCallback((folder: string) => {
-    if (!folder) return;
-    setReadChapters((prev) => {
-      if (prev.has(folder)) return prev;
-      const next = new Set(prev);
-      next.add(folder);
-      try {
-        localStorage.setItem('scanflow_read_chapters', JSON.stringify(Array.from(next)));
-      } catch {
-        // ignore
+  // Unified source of truth for "Lu" badges: derived strictly from backend read_confirmed_at
+  const readChapters = useMemo(() => {
+    const next = new Set<string>();
+    for (const c of captures) {
+      if (c.read_confirmed_at) {
+        next.add(c.folder);
       }
-      return next;
-    });
-  }, []);
-
-  const unmarkChapterRead = useCallback((folder: string) => {
-    if (!folder) return;
-    setReadChapters((prev) => {
-      if (!prev.has(folder)) return prev;
-      const next = new Set(prev);
-      next.delete(folder);
-      try {
-        localStorage.setItem('scanflow_read_chapters', JSON.stringify(Array.from(next)));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
+    }
+    return next;
+  }, [captures]);
 
   const refreshCaptures = useCallback(async () => {
-    capturesAbortRef.current?.abort();
-    const controller = new AbortController();
-    capturesAbortRef.current = controller;
+    if (inFlightRef.current) {
+      pendingRefreshRef.current = true;
+      return;
+    }
+    inFlightRef.current = true;
     try {
-      const list = await fetchCaptures(controller.signal);
-      if (!mountedRef.current || controller.signal.aborted) return;
+      const list = await fetchCaptures();
+      if (!mountedRef.current) return;
       setCaptures(list);
       setCapturesError(null);
       setActiveChapter((prev) => (prev ? list.find((c) => c.folder === prev.folder) || prev : null));
-      // Sync backend-confirmed read status across devices
-      setReadChapters((prev) => {
-        let changed = false;
-        const next = new Set(prev);
-        for (const c of list) {
-          if (c.read_confirmed_at && !next.has(c.folder)) {
-            next.add(c.folder);
-            changed = true;
-          }
-        }
-        if (!changed) return prev;
-        try {
-          localStorage.setItem('scanflow_read_chapters', JSON.stringify(Array.from(next)));
-        } catch {
-          // ignore
-        }
-        return next;
-      });
     } catch (err) {
-      if (!mountedRef.current || controller.signal.aborted) return;
+      if (!mountedRef.current) return;
       const msg = err instanceof Error ? err.message : 'Impossible de contacter le backend local (127.0.0.1:8000).';
       setCapturesError(msg);
       addLog('Library', msg, 'error');
     } finally {
-      if (capturesAbortRef.current === controller) {
-        capturesAbortRef.current = null;
+      inFlightRef.current = false;
+      if (pendingRefreshRef.current && mountedRef.current) {
+        pendingRefreshRef.current = false;
+        void refreshCaptures();
       }
     }
   }, [addLog]);
+
+  const markChapterRead = useCallback(
+    async (folder: string, markPreviousOnly = false) => {
+      if (!folder) return;
+      const nowSec = Date.now() / 1000;
+      if (!markPreviousOnly) {
+        setCaptures((prev) =>
+          prev.map((c) => (c.folder === folder && !c.read_confirmed_at ? { ...c, read_confirmed_at: nowSec } : c))
+        );
+        setActiveChapter((prev) =>
+          prev && prev.folder === folder && !prev.read_confirmed_at
+            ? { ...prev, read_confirmed_at: nowSec }
+            : prev
+        );
+      }
+      const res = await confirmChapterRead(folder, markPreviousOnly, true);
+      if (!mountedRef.current) return;
+      if (!res.ok) {
+        notify('Erreur synchronisation "Lu"', res.error || 'Impossible de marquer ce chapitre comme lu.', 'error');
+        void refreshCaptures();
+        return;
+      }
+      if (res.confirmed && res.confirmed.length > 0) {
+        const confirmedSet = new Set(res.confirmed);
+        setCaptures((prev) =>
+          prev.map((c) =>
+            confirmedSet.has(c.folder) && !c.read_confirmed_at ? { ...c, read_confirmed_at: nowSec } : c
+          )
+        );
+        setActiveChapter((prev) =>
+          prev && confirmedSet.has(prev.folder) && !prev.read_confirmed_at
+            ? { ...prev, read_confirmed_at: nowSec }
+            : prev
+        );
+      }
+    },
+    [notify, refreshCaptures]
+  );
+
+  const unmarkChapterRead = useCallback(
+    async (folder: string) => {
+      if (!folder) return;
+      setCaptures((prev) =>
+        prev.map((c) => (c.folder === folder ? { ...c, read_confirmed_at: null } : c))
+      );
+      setActiveChapter((prev) =>
+        prev && prev.folder === folder ? { ...prev, read_confirmed_at: null } : prev
+      );
+      const res = await confirmChapterRead(folder, false, false);
+      if (!mountedRef.current) return;
+      if (!res.ok) {
+        notify('Erreur mise à jour "Lu"', res.error || 'Impossible de retirer le statut Lu.', 'error');
+        void refreshCaptures();
+      }
+    },
+    [notify, refreshCaptures]
+  );
 
   const refreshGlossaries = useCallback(async () => {
     try {

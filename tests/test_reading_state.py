@@ -1,4 +1,4 @@
-"""Offline FastAPI TestClient tests for cross-device reading state sync."""
+"""Offline FastAPI TestClient tests for cross-device reading state sync & read status."""
 
 import json
 
@@ -10,6 +10,7 @@ import core.config as core_config
 import core.pipeline_runtime as pipeline_runtime
 import core.reading_state as core_reading_state
 import core.storage as core_storage
+import dataset_manager as dm
 import routers.captures as captures_router
 import routers.reading as reading_router
 import vault
@@ -33,6 +34,13 @@ def reading_env(tmp_path, monkeypatch):
     monkeypatch.setattr(core_reading_state, "READING_STATE_PATH", reading_state_path)
     monkeypatch.setattr(vault, "VAULT_KEY_PATH", vault_key_path)
     monkeypatch.setattr(vault, "_CACHED_KEY", None)
+    real_has_locked = vault._has_locked_vault_data
+    monkeypatch.setattr(
+        vault,
+        "_has_locked_vault_data",
+        lambda cd=None: real_has_locked(captures_dir if cd is None else cd),
+    )
+    monkeypatch.setattr(dm, "get_dataset_folders_set", lambda: set())
 
     app = FastAPI()
     app.include_router(reading_router.router)
@@ -43,6 +51,14 @@ def reading_env(tmp_path, monkeypatch):
         "captures_dir": captures_dir,
         "reading_state_path": reading_state_path,
     }
+
+
+def _create_chapter(captures_dir, folder, series="Test Series", chapter="1", title=None):
+    ch_dir = captures_dir / folder
+    ch_dir.mkdir(parents=True, exist_ok=True)
+    meta = {"title": title or folder, "series": series, "chapter": chapter}
+    (ch_dir / "chapter_info.json").write_text(json.dumps(meta), encoding="utf-8")
+    return ch_dir
 
 
 def test_get_reading_state_empty(reading_env):
@@ -145,44 +161,140 @@ def test_recent_reads_dedup_and_cap_30(reading_env):
     assert len(folders) == len(set(folders))
 
 
-def test_import_legacy_only_when_empty(reading_env):
+def test_import_merges_second_device_without_overwriting_newer(reading_env):
     client = reading_env["client"]
-    payload = {
-        "progress": {"legacy_ch": {"pct": 55, "updated_at": "2026-12-18T12:00:00Z"}},
-        "recent_reads": [
-            {
-                "folder": "legacy_ch",
-                "series": "Legacy Series",
-                "title": "Legacy Ch",
-                "pct": 55,
-                "updatedAt": 1797595200000,
-            }
-        ],
-    }
-    r1 = client.post("/api/reading-state/import", json=payload)
+    captures_dir = reading_env["captures_dir"]
+    _create_chapter(captures_dir, "legacy_ch", series="S1", chapter="1")
+    _create_chapter(captures_dir, "phone_ch", series="S1", chapter="2")
+    _create_chapter(captures_dir, "pc_read_only", series="S2", chapter="1")
+
+    # Device 1 imports legacy_ch
+    r1 = client.post(
+        "/api/reading-state/import",
+        json={
+            "progress": {"legacy_ch": {"pct": 55, "updated_at": "2026-12-19T12:00:00Z"}},
+            "recent_reads": [
+                {
+                    "folder": "legacy_ch",
+                    "series": "S1",
+                    "title": "Legacy Ch",
+                    "pct": 55,
+                    "updatedAt": 1797681600000,
+                }
+            ],
+            "read_chapters": ["pc_read_only"],
+        },
+    )
     assert r1.status_code == 200
     assert r1.json()["imported"] is True
-    assert r1.json()["progress"]["legacy_ch"]["pct"] == 55.0
+    assert "pc_read_only" in r1.json()["backfilled_read"]
 
-    # Second import should NOT overwrite non-empty server state
+    # Device 2 merges into NON-EMPTY server state:
+    # - older legacy_ch (should NOT overwrite 55%)
+    # - new phone_ch at 100% (should be added AND backfilled)
     r2 = client.post(
         "/api/reading-state/import",
         json={
-            "progress": {"other_ch": {"pct": 20}},
+            "progress": {
+                "legacy_ch": {"pct": 20, "updated_at": "2026-12-18T12:00:00Z"},
+                "phone_ch": {"pct": 100, "updated_at": "2026-12-19T15:00:00Z"},
+            },
             "recent_reads": [],
+            "read_chapters": ["phone_ch"],
         },
     )
     assert r2.status_code == 200
-    assert r2.json()["imported"] is False
-    assert "legacy_ch" in r2.json()["progress"]
-    assert "other_ch" not in r2.json()["progress"]
+    assert r2.json()["imported"] is True
+    prog = r2.json()["progress"]
+    assert prog["legacy_ch"]["pct"] == 55.0
+    assert prog["phone_ch"]["pct"] == 100.0
+    assert "phone_ch" in r2.json()["backfilled_read"]
+
+    caps = {c["folder"]: c for c in client.get("/api/captures").json()["chapters"]}
+    assert caps["pc_read_only"]["read_confirmed_at"] is not None
+    assert caps["phone_ch"]["read_confirmed_at"] is not None
+
+
+def test_backfill_on_high_pct_and_lower_pct_does_not_clear(reading_env):
+    client = reading_env["client"]
+    captures_dir = reading_env["captures_dir"]
+    _create_chapter(captures_dir, "ch_done", series="S", chapter="1")
+
+    # Reaching pct >= 95 backfills read_confirmed_at
+    r = client.put(
+        "/api/reading-state/progress/ch_done",
+        json={"pct": 96.0, "updated_at": "2026-12-19T10:00:00Z"},
+    )
+    assert r.status_code == 200
+
+    caps = {c["folder"]: c for c in client.get("/api/captures").json()["chapters"]}
+    original_ts = caps["ch_done"]["read_confirmed_at"]
+    assert original_ts is not None
+
+    # Re-opening chapter at pct 3.0 MUST NOT clear read_confirmed_at
+    r_low = client.put(
+        "/api/reading-state/progress/ch_done",
+        json={"pct": 3.0, "updated_at": "2026-12-19T12:00:00Z"},
+    )
+    assert r_low.status_code == 200
+
+    caps_after = {c["folder"]: c for c in client.get("/api/captures").json()["chapters"]}
+    assert caps_after["ch_done"]["read_confirmed_at"] == original_ts
+
+
+def test_explicit_unread_persists_and_not_flipped_by_older_pct_100(reading_env):
+    client = reading_env["client"]
+    captures_dir = reading_env["captures_dir"]
+    _create_chapter(captures_dir, "ch_unread", series="S", chapter="1")
+
+    # Mark read via high progress
+    client.put(
+        "/api/reading-state/progress/ch_unread",
+        json={"pct": 100.0, "updated_at": "2026-12-19T10:00:00Z"},
+    )
+    caps = {c["folder"]: c for c in client.get("/api/captures").json()["chapters"]}
+    assert caps["ch_unread"]["read_confirmed_at"] is not None
+
+    # Explicitly unmark as unread
+    r_unmark = client.post("/api/captures/ch_unread/confirm-read?read=false")
+    assert r_unmark.status_code == 200
+    assert r_unmark.json()["read"] is False
+
+    # Captures cache MUST be invalidated immediately
+    caps_after = {c["folder"]: c for c in client.get("/api/captures").json()["chapters"]}
+    assert caps_after["ch_unread"]["read_confirmed_at"] is None
+
+    # Reconcile MUST NOT flip it back to read because of older pct=100.0
+    r_rec = client.post("/api/reading-state/reconcile")
+    assert r_rec.status_code == 200
+    assert "ch_unread" not in r_rec.json()["backfilled"]
+
+    caps_final = {c["folder"]: c for c in client.get("/api/captures").json()["chapters"]}
+    assert caps_final["ch_unread"]["read_confirmed_at"] is None
+
+
+def test_confirm_read_invalidates_captures_cache_immediately(reading_env):
+    client = reading_env["client"]
+    captures_dir = reading_env["captures_dir"]
+    _create_chapter(captures_dir, "ch_cache", series="CacheSeries", chapter="1")
+
+    # Warm captures cache
+    warm = {c["folder"]: c for c in client.get("/api/captures").json()["chapters"]}
+    assert warm["ch_cache"]["read_confirmed_at"] is None
+
+    # Confirm read
+    r = client.post("/api/captures/ch_cache/confirm-read?mark_previous_only=false&read=true")
+    assert r.status_code == 200
+    assert "ch_cache" in r.json()["confirmed"]
+
+    # Immediate GET /api/captures must reflect read_confirmed_at
+    after = {c["folder"]: c for c in client.get("/api/captures").json()["chapters"]}
+    assert after["ch_cache"]["read_confirmed_at"] is not None
 
 
 def test_delete_capture_cleans_reading_state(reading_env):
     client = reading_env["client"]
-    ch_dir = reading_env["captures_dir"] / "del_ch"
-    ch_dir.mkdir()
-    (ch_dir / "chapter_info.json").write_text(json.dumps({"title": "Del Ch"}), encoding="utf-8")
+    _create_chapter(reading_env["captures_dir"], "del_ch", series="Del Series", chapter="1", title="Del Ch")
 
     client.put(
         "/api/reading-state/progress/del_ch",

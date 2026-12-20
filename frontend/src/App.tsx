@@ -229,7 +229,7 @@ export default function App() {
     refreshReadingState,
     saveProgress: saveReadingProgress,
     dismissRecentSeries,
-  } = useReadingState();
+  } = useReadingState({ onBackfilledRead: refreshCaptures });
 
   const handleDeleteChapter = useCallback(
     async (folder: string) => {
@@ -239,16 +239,26 @@ export default function App() {
     [deleteChapter, refreshReadingState]
   );
 
-  // Refresh reading state and captures when switching back to this tab/device
+  // Refresh reading state and captures when switching back to this tab/device or focusing window
   useEffect(() => {
+    const syncBoth = () => {
+      void refreshReadingState();
+      void refreshCaptures();
+    };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        void refreshReadingState();
-        void refreshCaptures();
+        syncBoth();
       }
     };
+    const onFocus = () => {
+      syncBoth();
+    };
     document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [refreshReadingState, refreshCaptures]);
 
   useEffect(() => {

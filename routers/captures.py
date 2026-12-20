@@ -4,6 +4,7 @@ import asyncio
 import base64
 import io
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -31,7 +32,11 @@ from core.pipeline_runtime import (
     purge_expired_local_images_sync,
     sync_chapter_to_drive_sync,
 )
-from core.reading_state import remove_reading_state_entry
+from core.reading_state import (
+    is_explicitly_unread,
+    remove_reading_state_entry,
+    set_read_override,
+)
 from core.settings import load_settings
 from core.storage import (
     StorageReadError,
@@ -46,6 +51,7 @@ from core.storage import (
     safe_segment,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -379,19 +385,51 @@ def delete_capture(folder: str):
 
 
 @router.post("/api/captures/{folder}/confirm-read")
-def confirm_chapter_read(folder: str, mark_previous_only: bool = Query(False)):
-    """Rule 1: Record confirmed read timestamp (triggers 3-day local image auto-purge)."""
+def confirm_chapter_read(
+    folder: str,
+    mark_previous_only: bool = Query(False),
+    read: bool = Query(True),
+):
+    """Rule 1: Record confirmed read timestamp (triggers 3-day local image auto-purge) or explicit unread."""
     target_dir = resolve_capture_dir(folder)
     meta_path = target_dir / "chapter_info.json"
     now = time.time()
     confirmed: List[str] = []
+
+    if not read:
+        with folder_lock(target_dir.name):
+            try:
+                meta = read_capture_json(meta_path, {}, raise_on_error=True) or {}
+            except StorageReadError as exc:
+                logger.error("confirm-read (unread) failed for %s: %s", target_dir.name, exc)
+                raise HTTPException(status_code=500, detail=f"Failed to read chapter metadata: {exc}")
+            if "read_confirmed_at" in meta:
+                meta.pop("read_confirmed_at", None)
+                atomic_write_json(meta_path, meta)
+        set_read_override(target_dir.name, is_read=False)
+        invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
+        return {
+            "ok": True,
+            "read": False,
+            "unmarked": [target_dir.name],
+            "confirmed": [],
+            "purge_after_days": load_settings()["purge_after_days"],
+        }
+
     with folder_lock(target_dir.name):
-        meta = read_capture_json(meta_path, {}) or {}
+        try:
+            meta = read_capture_json(meta_path, {}, raise_on_error=True) or {}
+        except StorageReadError as exc:
+            logger.error("confirm-read failed for %s: %s", target_dir.name, exc)
+            raise HTTPException(status_code=500, detail=f"Failed to read chapter metadata: {exc}")
         if not mark_previous_only:
             if not meta.get("read_confirmed_at"):
                 meta["read_confirmed_at"] = now
                 atomic_write_json(meta_path, meta)
             confirmed.append(target_dir.name)
+
+    if not mark_previous_only:
+        set_read_override(target_dir.name, is_read=True)
 
     series_key = (meta.get("series") or "").strip().lower()
     cur_num = parse_ch_num_simple(meta.get("chapter", ""), meta.get("title", ""), target_dir.name)
@@ -399,9 +437,15 @@ def confirm_chapter_read(folder: str, mark_previous_only: bool = Query(False)):
         for d in CAPTURES_DIR.iterdir():
             if not d.is_dir() or d.name == target_dir.name:
                 continue
+            if is_explicitly_unread(d.name):
+                continue
             m_path = d / "chapter_info.json"
             with folder_lock(d.name):
-                m = read_capture_json(m_path, {}) or {}
+                try:
+                    m = read_capture_json(m_path, {}, raise_on_error=True) or {}
+                except StorageReadError as exc:
+                    logger.warning("confirm-read skipped corrupt sibling %s: %s", d.name, exc)
+                    continue
                 if (m.get("series") or "").strip().lower() != series_key:
                     continue
                 other_num = parse_ch_num_simple(m.get("chapter", ""), m.get("title", ""), d.name)
@@ -412,7 +456,12 @@ def confirm_chapter_read(folder: str, mark_previous_only: bool = Query(False)):
 
     for c_folder in confirmed:
         invalidate_captures_cache(c_folder, CAPTURES_DIR)
-    return {"ok": True, "confirmed": confirmed, "purge_after_days": load_settings()["purge_after_days"]}
+    return {
+        "ok": True,
+        "read": True,
+        "confirmed": confirmed,
+        "purge_after_days": load_settings()["purge_after_days"],
+    }
 
 
 @router.post("/api/captures/purge-expired")

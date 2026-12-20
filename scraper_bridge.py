@@ -20,6 +20,7 @@ from core.config import (
     LLAMA_SERVER_URL,
 )
 from core.pipeline_runtime import purge_expired_local_images_sync
+from core.reading_state import reconcile_reading_state_with_captures
 from routers import captures, catalog, dataset, gdrive, glossaries, pipeline_jobs, reading, settings
 from sites.utils import close_browser, is_browser_warm
 
@@ -31,6 +32,10 @@ async def lifespan(app: FastAPI):
     GLOSSARIES_DIR.mkdir(parents=True, exist_ok=True)
     ARCHIVED_JSON_DIR.mkdir(parents=True, exist_ok=True)
     dm.ensure_dataset_dirs()
+    try:
+        await asyncio.to_thread(reconcile_reading_state_with_captures)
+    except Exception as e:
+        print(f"[ReadingReconcile] Startup error: {e}")
 
     async def _purge_loop():
         while True:
@@ -143,10 +148,10 @@ if FRONTEND_DIR.exists():
 def serve_frontend(folder: str = "", series_id: str = ""):
     dist_idx = FRONTEND_DIST_DIR / "index.html"
     if dist_idx.exists():
-        return FileResponse(str(dist_idx))
+        return FileResponse(str(dist_idx), headers={"Cache-Control": "no-cache"})
     idx = FRONTEND_DIR / "index.html"
     if idx.exists():
-        return FileResponse(str(idx))
+        return FileResponse(str(idx), headers={"Cache-Control": "no-cache"})
     return {"status": "ok", "message": "ScanFlow Studio API running."}
 
 

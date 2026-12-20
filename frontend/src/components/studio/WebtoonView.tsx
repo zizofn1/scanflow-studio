@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -9,7 +9,6 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import type { CaptureDetail, CaptureSummary } from '../../types/scanflow';
-import { confirmChapterRead } from '../../services/api';
 import { formatChapterLabel } from '../../utils/grouping';
 import { SplitCurtainViewer } from '../SplitCurtainViewer';
 
@@ -30,7 +29,15 @@ export interface WebtoonViewProps {
   nextChapter: CaptureSummary | null;
   onSelectChapter: (chapter: CaptureSummary) => void;
   onEditPage: (pageIdx: number) => void;
+  savedPct?: number;
+  onSaveReadingProgress?: (
+    folder: string,
+    payload: { pct: number; series?: string; title?: string; updated_at?: string }
+  ) => void | Promise<void>;
+  onMarkChapterRead?: () => void;
 }
+
+const PROGRESS_DEBOUNCE_MS = 1500;
 
 export function WebtoonView({
   chapter,
@@ -49,12 +56,132 @@ export function WebtoonView({
   nextChapter,
   onSelectChapter,
   onEditPage,
+  savedPct,
+  onSaveReadingProgress,
+  onMarkChapterRead,
 }: WebtoonViewProps) {
   const [curtainPages, setCurtainPages] = useState<Record<number, boolean>>({});
+  const savedPctRef = useRef<number | undefined>(savedPct);
+  const restoredForFolderRef = useRef<string | null>(null);
+  const confirmedRef = useRef<string | null>(chapter.read_confirmed_at ? chapter.folder : null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSaveRef = useRef<{
+    folder: string;
+    pct: number;
+    series: string;
+    title: string;
+    updated_at: string;
+  } | null>(null);
+  const onSaveRef = useRef(onSaveReadingProgress);
+
+  useEffect(() => {
+    savedPctRef.current = savedPct;
+  }, [savedPct]);
+
+  useEffect(() => {
+    onSaveRef.current = onSaveReadingProgress;
+  }, [onSaveReadingProgress]);
+
+  useEffect(() => {
+    if (chapter.read_confirmed_at) {
+      confirmedRef.current = chapter.folder;
+    }
+  }, [chapter.folder, chapter.read_confirmed_at]);
+
+  const flushPendingSave = useCallback(() => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingSaveRef.current;
+    if (!pending) return;
+    pendingSaveRef.current = null;
+    void onSaveRef.current?.(pending.folder, {
+      pct: pending.pct,
+      series: pending.series,
+      title: pending.title,
+      updated_at: pending.updated_at,
+    });
+  }, []);
+
+  const saveNow = useCallback(
+    (pct: number) => {
+      if (!chapter.folder) return;
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      pendingSaveRef.current = null;
+      void onSaveRef.current?.(chapter.folder, {
+        pct,
+        series: chapter.series || '',
+        title: chapter.title || chapter.folder,
+        updated_at: new Date().toISOString(),
+      });
+    },
+    [chapter.folder, chapter.series, chapter.title]
+  );
+
+  const scheduleProgressSave = useCallback(
+    (pct: number) => {
+      if (!chapter.folder) return;
+      pendingSaveRef.current = {
+        folder: chapter.folder,
+        pct,
+        series: chapter.series || '',
+        title: chapter.title || chapter.folder,
+        updated_at: new Date().toISOString(),
+      };
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
+      saveTimerRef.current = setTimeout(() => {
+        saveTimerRef.current = null;
+        flushPendingSave();
+      }, PROGRESS_DEBOUNCE_MS);
+    },
+    [chapter.folder, chapter.series, chapter.title, flushPendingSave]
+  );
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingSave();
+      }
+    };
+    const onBeforeUnload = () => {
+      flushPendingSave();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      flushPendingSave();
+    };
+  }, [chapter.folder, flushPendingSave]);
 
   useEffect(() => {
     setCurtainPages({});
-  }, [chapter.folder]);
+    confirmedRef.current = chapter.read_confirmed_at ? chapter.folder : null;
+    restoredForFolderRef.current = null;
+    if (!chapter.folder || !detail.images?.length) return;
+    const timer = setTimeout(() => {
+      const el = scrollContainerRef.current;
+      if (!el || restoredForFolderRef.current === chapter.folder) return;
+      restoredForFolderRef.current = chapter.folder;
+      const pct = savedPctRef.current;
+      if (typeof pct === 'number' && pct > 0) {
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+        if (maxScroll > 0) {
+          el.scrollTop = Math.round((Math.min(100, pct) / 100) * maxScroll);
+        }
+      } else {
+        el.scrollTop = 0;
+      }
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [chapter.folder, detail.images.length, scrollContainerRef]);
 
   return (
     /* Mode 1: Webtoon Reader (Vertical Scroll) */
@@ -121,6 +248,26 @@ export function WebtoonView({
       {/* Vertical Webtoon Canvas */}
       <div
         ref={scrollContainerRef}
+        onScroll={(e) => {
+          if (!chapter?.folder) return;
+          const el = e.currentTarget;
+          const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
+          const pct = Math.min(100, Math.round((el.scrollTop / maxScroll) * 100));
+          const atBottom =
+            (el.scrollHeight > el.clientHeight + 80 && el.scrollTop + el.clientHeight >= el.scrollHeight - 150) ||
+            pct >= 95;
+          if (atBottom) {
+            if (confirmedRef.current !== chapter.folder) {
+              confirmedRef.current = chapter.folder;
+              saveNow(100);
+              onMarkChapterRead?.();
+            } else {
+              scheduleProgressSave(100);
+            }
+          } else {
+            scheduleProgressSave(pct);
+          }
+        }}
         className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-slate-950/5 dark:bg-[#07090e] py-4 px-2 sm:px-6 overflow-y-auto max-h-[calc(100vh-270px)]"
       >
         <div
@@ -187,7 +334,10 @@ export function WebtoonView({
         <button
           type="button"
           disabled={!prevChapter}
-          onClick={() => prevChapter && onSelectChapter(prevChapter)}
+          onClick={() => {
+            flushPendingSave();
+            if (prevChapter) onSelectChapter(prevChapter);
+          }}
           className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#23293a] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1a2030] disabled:opacity-40 whitespace-nowrap"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
@@ -203,7 +353,11 @@ export function WebtoonView({
           disabled={!nextChapter}
           onClick={() => {
             if (!nextChapter) return;
-            confirmChapterRead(chapter.folder, false);
+            saveNow(100);
+            if (confirmedRef.current !== chapter.folder) {
+              confirmedRef.current = chapter.folder;
+              onMarkChapterRead?.();
+            }
             onSelectChapter(nextChapter);
           }}
           className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold disabled:opacity-40 whitespace-nowrap"
