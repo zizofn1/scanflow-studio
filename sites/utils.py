@@ -1,6 +1,8 @@
 """Shared utilities for site scrapers: HTML chapter parsing, Google Translate synopsis, Playwright fallback."""
 
 import asyncio
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 import json
 import re
 import threading
@@ -1007,3 +1009,211 @@ async def playwright_extract_images(
         }
     finally:
         await _close_playwright_resources(page, context, response_tasks)
+
+
+_CHAPTER_PREFIX_RE = re.compile(r"^(?:ch(?:apter)?|chapitre|ep(?:isode)?)\s*\.?\s*", re.I)
+_STRICT_NUMERIC_RE = re.compile(r"^\d+(?:\.\d+)?$")
+
+
+def normalize_chapter_number(raw: Any) -> Optional[str]:
+    """Normalize a strictly numeric chapter token without leading/trailing zeros.
+
+    Examples: "010" -> "10", "10.0" -> "10", "10.50" -> "10.5", "0" -> "0", "0.5" -> "0.5".
+    Returns None for non-numeric labels such as "Prologue", "Extra", or "".
+    """
+    if raw is None or isinstance(raw, bool):
+        return None
+    txt = str(raw).strip()
+    if not txt:
+        return None
+    txt = _CHAPTER_PREFIX_RE.sub("", txt).strip()
+    if not _STRICT_NUMERIC_RE.match(txt):
+        return None
+    try:
+        dec = Decimal(txt)
+    except InvalidOperation:
+        return None
+    if dec == dec.to_integral_value():
+        return str(int(dec))
+    norm = format(dec.normalize(), "f")
+    if "." in norm:
+        norm = norm.rstrip("0").rstrip(".")
+    return norm or "0"
+
+
+def _parse_date_sort_key(raw: Any) -> Tuple[int, float, str]:
+    """Convert numeric epoch or ISO date string into a comparable ascending tuple."""
+    if raw is None:
+        return (0, 0.0, "")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return (1, float(raw), "")
+    txt = str(raw).strip()
+    if not txt:
+        return (0, 0.0, "")
+    if re.match(r"^\d+(?:\.\d+)?$", txt):
+        try:
+            return (1, float(txt), "")
+        except ValueError:
+            pass
+    try:
+        iso_norm = txt[:-1] + "+00:00" if txt.endswith("Z") else txt
+        dt = datetime.fromisoformat(iso_norm)
+        return (1, dt.timestamp(), txt)
+    except Exception:
+        return (1, 0.0, txt)
+
+
+def _extract_subtitle(item: dict) -> str:
+    explicit = str(item.get("subtitle") or "").strip()
+    if explicit:
+        return explicit
+    title = str(item.get("title") or "").strip()
+    for sep in ("—", "–", ":"):
+        if sep in title:
+            tail = title.split(sep, 1)[1].strip()
+            if tail:
+                return tail
+    return ""
+
+
+def _safe_int(raw: Any, default: int = 0) -> int:
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize_url_key(raw: Any) -> str:
+    s = str(raw or "").strip().lower()
+    if s.endswith("/"):
+        s = s.rstrip("/")
+    return s
+
+
+def dedupe_chapters(items: List[dict]) -> List[dict]:
+    """Deduplicate chapter entries canonically with deterministic group selection.
+
+    - Numeric chapters normalize via ``normalize_chapter_number`` ("010"/"10"/"10.0" -> "10"),
+      preserving distinct bonus decimals like "10.1" and "10.5".
+    - Non-numeric chapters ("Prologue", "Extra", ...) key by normalized title + URL so none collapse.
+    - Winner priority: is_official desc -> dominant group desc -> votes desc ->
+      non-empty subtitle desc -> newest date desc -> first seen.
+    - Remaining unique-URL entries are attached as ``alternates`` (capped at 5).
+    """
+    if not items:
+        return []
+
+    buckets: Dict[str, List[Tuple[int, dict, Optional[str]]]] = {}
+    bucket_order: List[str] = []
+
+    for idx, raw_item in enumerate(items):
+        if not isinstance(raw_item, dict):
+            continue
+        canon = normalize_chapter_number(raw_item.get("chapter"))
+        if canon is not None:
+            bkey = f"num:{canon}"
+        else:
+            norm_title = re.sub(r"\s+", " ", str(raw_item.get("title") or "").strip().lower())
+            norm_url = _normalize_url_key(raw_item.get("url"))
+            bkey = f"nonnum:{norm_title}|{norm_url}"
+        if bkey not in buckets:
+            buckets[bkey] = []
+            bucket_order.append(bkey)
+        buckets[bkey].append((idx, raw_item, canon))
+
+    # Determine dominant group (most distinct chapters, tie-broken by earliest appearance)
+    group_counts: Dict[str, int] = {}
+    group_first_seen: Dict[str, int] = {}
+    for bkey in bucket_order:
+        seen_groups_in_bucket = set()
+        for idx, it, _canon in buckets[bkey]:
+            g = str(it.get("group") or "").strip().lower()
+            if not g:
+                continue
+            if g not in group_first_seen:
+                group_first_seen[g] = idx
+            if g not in seen_groups_in_bucket:
+                seen_groups_in_bucket.add(g)
+                group_counts[g] = group_counts.get(g, 0) + 1
+
+    dominant_group = ""
+    if group_counts:
+        dominant_group = min(
+            group_counts.keys(),
+            key=lambda g: (-group_counts[g], group_first_seen[g]),
+        )
+
+    def _sort_key(entry: Tuple[int, dict, Optional[str]]):
+        idx, it, _canon = entry
+        g = str(it.get("group") or "").strip().lower()
+        is_off = 1 if (it.get("is_official") or g == "official") else 0
+        is_dom = 1 if (dominant_group and g == dominant_group) else 0
+        votes = _safe_int(it.get("votes"), 0)
+        has_sub = 1 if _extract_subtitle(it) else 0
+        d_has, d_ts, d_str = _parse_date_sort_key(it.get("date"))
+        return (
+            -is_off,
+            -is_dom,
+            -votes,
+            -has_sub,
+            -d_has,
+            -d_ts,
+            ("" if not d_str else d_str),
+            idx,
+        )
+
+    # Sort descending by date string when timestamps are equal non-numeric strings:
+    # handle safely via explicit comparison key using inverted char ordinals is unnecessary;
+    # keep tuple simple and clean by negating date rank for ISO/epoch dates.
+    results: List[dict] = []
+    for bkey in bucket_order:
+        entries = list(buckets[bkey])
+        entries.sort(key=_sort_key)
+        _w_idx, winner, w_canon = entries[0]
+
+        out_ch: dict = {
+            "url": winner.get("url") or "",
+            "title": winner.get("title") or "",
+            "chapter": w_canon if w_canon is not None else str(winner.get("chapter") or ""),
+        }
+        w_group = str(winner.get("group") or "").strip()
+        if w_group:
+            out_ch["group"] = w_group
+        w_official = bool(winner.get("is_official") or w_group.lower() == "official")
+        if w_official:
+            out_ch["is_official"] = True
+        w_votes = _safe_int(winner.get("votes"), 0)
+        if w_votes:
+            out_ch["votes"] = w_votes
+        w_date = str(winner.get("date") or "").strip()
+        if w_date:
+            out_ch["date"] = w_date
+
+        winner_url_key = _normalize_url_key(out_ch["url"])
+        seen_alt_urls = {winner_url_key} if winner_url_key else set()
+        alternates: List[dict] = []
+        for _a_idx, alt, _a_canon in entries[1:]:
+            alt_url = str(alt.get("url") or "").strip()
+            alt_url_key = _normalize_url_key(alt_url)
+            if not alt_url or alt_url_key in seen_alt_urls:
+                continue
+            seen_alt_urls.add(alt_url_key)
+            alt_group = str(alt.get("group") or "").strip()
+            alt_official = bool(alt.get("is_official") or alt_group.lower() == "official")
+            alt_entry: dict = {
+                "url": alt_url,
+                "title": alt.get("title") or "",
+                "group": alt_group,
+                "date": str(alt.get("date") or "").strip(),
+                "is_official": alt_official,
+            }
+            alternates.append(alt_entry)
+            if len(alternates) >= 5:
+                break
+
+        if alternates:
+            out_ch["alternates"] = alternates
+
+        results.append(out_ch)
+
+    return results

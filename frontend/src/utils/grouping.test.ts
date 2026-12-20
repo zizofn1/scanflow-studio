@@ -269,3 +269,62 @@ test('filterContinueReadingItems includes +18 only when showAdultLibrary is true
   const allItems = filterContinueReadingItems(captures, recent, true, adultKeys);
   assert.deepEqual(allItems.map((i) => i.chapter.folder), ['adult_ch1', 'normal_ch1']);
 });
+
+test('groupCapturesBySeries breaks chapter-number ties deterministically by updated_at then folder', () => {
+  const sample: CaptureSummary[] = [
+    {
+      folder: 'series_ch5_b',
+      title: 'Demo Ch. 5',
+      series: 'Demo',
+      chapter: '5',
+      url: '',
+      lang: 'en',
+      image_count: 10,
+      has_prepared: false,
+      has_ocr: false,
+      has_translation: false,
+      has_typeset: false,
+      in_dataset: false,
+      cover_url: '',
+      updated_at: '2026-01-01T10:00:00Z',
+    },
+    {
+      folder: 'series_ch5_a',
+      title: 'Demo Ch. 5',
+      series: 'Demo',
+      chapter: '5',
+      url: '',
+      lang: 'en',
+      image_count: 10,
+      has_prepared: false,
+      has_ocr: false,
+      has_translation: false,
+      has_typeset: false,
+      in_dataset: false,
+      cover_url: '',
+      updated_at: '2026-01-01T10:00:00Z',
+    },
+    {
+      folder: 'series_ch5_newest',
+      title: 'Demo Ch. 5',
+      series: 'Demo',
+      chapter: '5',
+      url: '',
+      lang: 'en',
+      image_count: 10,
+      has_prepared: false,
+      has_ocr: false,
+      has_translation: false,
+      has_typeset: false,
+      in_dataset: false,
+      cover_url: '',
+      updated_at: '2026-01-02T10:00:00Z',
+    },
+  ];
+
+  const groups = groupCapturesBySeries(sample);
+  assert.deepEqual(
+    groups[0].chapters.map((c) => c.folder),
+    ['series_ch5_newest', 'series_ch5_a', 'series_ch5_b']
+  );
+});

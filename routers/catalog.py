@@ -15,7 +15,7 @@ from fastapi.responses import Response
 import vault
 from core.captures_cache import invalidate_captures_cache
 from core.config import CAPTURES_DIR, CATALOG_TAGS_PATH, DEFAULT_UA, VALID_IMG_EXTS
-from core.ext_cache import get_cached_chapters, invalidate_cached_chapters, set_cached_chapters
+from core.ext_cache import get_cached_chapters, invalidate_cached_chapters, normalize_series_url, set_cached_chapters
 from core.http_images import fetch_image_bytes_smart, get_proxy_client, infer_referer, validate_proxy_url
 from core.library_series import cache_series_cover_bytes, upsert_library_series
 from core.models import ChapterCacheWriteRequest
@@ -558,6 +558,20 @@ def save_manga_chapters_cache(payload: ChapterCacheWriteRequest):
     )
     if entry is None:
         raise HTTPException(status_code=400, detail="Unable to cache chapter list")
+    alias_url = (payload.alias_url or "").strip()
+    if (
+        alias_url.startswith(("http://", "https://"))
+        and normalize_series_url(alias_url) != normalize_series_url(raw_url)
+    ):
+        set_cached_chapters(
+            alias_url,
+            chapters=payload.chapters,
+            title=payload.title,
+            synopsis=payload.synopsis,
+            description=payload.description,
+            source=payload.source or "extension",
+            pages_scanned=max(1, int(payload.pages_scanned or 1)),
+        )
     return {
         "ok": True,
         "cached": True,

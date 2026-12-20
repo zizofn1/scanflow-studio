@@ -29,6 +29,14 @@ import {
   trackDownloadJob,
 } from '../services/api';
 import { toConcretePipelineLang } from '../utils/lang';
+import {
+  applyGroupFilter,
+  buildImportedChapterMatcher,
+  extractAvailableGroups,
+  normalizeCanonicalChapterKey,
+  parseRangeInput,
+  selectChaptersByRange,
+} from '../utils/chapterHelpers';
 import { REQUIRED_EXTENSION_VERSION, useExtensionVersion } from '../hooks/useExtensionVersion';
 
 export const TAG_OPTIONS = [
@@ -58,38 +66,11 @@ type ExtFetchPhase = {
   captchaDetected?: boolean;
 };
 
-const normalizeChapterUrl = (raw?: string): string => {
-  if (!raw) return '';
-  try {
-    const u = new URL(raw.trim());
-    return `${u.protocol.toLowerCase()}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, '')}${u.search}`;
-  } catch {
-    return raw.trim().replace(/\/+$/, '').toLowerCase();
-  }
-};
-
 const formatCacheAge = (ageSec?: number): string => {
   if (ageSec === undefined || ageSec < 60) return "à l'instant";
   if (ageSec < 3600) return `il y a ${Math.round(ageSec / 60)} min`;
   const hrs = Math.round((ageSec / 3600) * 10) / 10;
   return `il y a ${hrs} h`;
-};
-
-const parseRangeInput = (raw: string): [number, number] | null => {
-  const clean = raw.trim().replace(/\s+/g, '');
-  if (!clean) return null;
-  const mRange = clean.match(/^(\d+(?:\.\d+)?)[-–:](\d+(?:\.\d+)?)$/);
-  if (mRange) {
-    const a = parseFloat(mRange[1]);
-    const b = parseFloat(mRange[2]);
-    return [Math.min(a, b), Math.max(a, b)];
-  }
-  const mSingle = clean.match(/^(\d+(?:\.\d+)?)$/);
-  if (mSingle) {
-    const n = parseFloat(mSingle[1]);
-    return [n, n];
-  }
-  return null;
 };
 
 /** Modal for inspecting chapters of a catalog series and importing them into the workspace. */
@@ -106,10 +87,12 @@ export function SeriesChaptersModal({
   const [busyChapterUrl, setBusyChapterUrl] = useState<string | null>(null);
   const [selectedChapterUrls, setSelectedChapterUrls] = useState<string[]>([]);
   const [importedChapterUrls, setImportedChapterUrls] = useState<string[]>([]);
+  const [importedChapterKeys, setImportedChapterKeys] = useState<string[]>([]);
   const [batchProgress, setBatchProgress] = useState<{ cur: number; tot: number } | null>(null);
 
-  // SITE-06 state: search, range, hide already imported, refresh, extension status
+  // SITE-06 state: search, group filter, range, hide already imported, refresh, extension status
   const [chapterSearch, setChapterSearch] = useState('');
+  const [selectedGroup, setSelectedGroup] = useState('auto');
   const [rangeInput, setRangeInput] = useState('');
   const [hideImported, setHideImported] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
@@ -119,8 +102,10 @@ export function SeriesChaptersModal({
   // Reset modal-local filters whenever a new series is opened
   useEffect(() => {
     setChapterSearch('');
+    setSelectedGroup('auto');
     setRangeInput('');
     setHideImported(false);
+    setImportedChapterKeys([]);
     setExtPhase({ phase: 'idle', message: '' });
     forceRefreshRef.current = false;
   }, [series?.url, series?.title]);
@@ -305,44 +290,49 @@ export function SeriesChaptersModal({
     };
   }, [series, refreshTrigger, extVersion.installed, onNotify]);
 
-  // Build normalized set of already-imported chapter URLs (SCR-08)
-  const alreadyImportedSet = useMemo(() => {
-    const set = new Set<string>();
-    for (const grp of libraryGroups) {
-      for (const ch of grp.chapters) {
-        const norm = normalizeChapterUrl(ch.url);
-        if (norm) set.add(norm);
-      }
-    }
-    for (const u of importedChapterUrls) {
-      const norm = normalizeChapterUrl(u);
-      if (norm) set.add(norm);
-    }
-    return set;
-  }, [libraryGroups, importedChapterUrls]);
+  const availableGroups = useMemo(() => {
+    if (!chaptersData) return [];
+    return extractAvailableGroups(chaptersData.chapters);
+  }, [chaptersData]);
+
+  const resolvedChapters = useMemo(() => {
+    if (!chaptersData) return [];
+    return applyGroupFilter(chaptersData.chapters, selectedGroup);
+  }, [chaptersData, selectedGroup]);
+
+  // Build matcher for already-imported chapters by URL OR canonical chapter number in current series
+  const importedMatcher = useMemo(
+    () =>
+      buildImportedChapterMatcher(
+        libraryGroups,
+        series?.title || '',
+        importedChapterUrls,
+        importedChapterKeys
+      ),
+    [libraryGroups, series?.title, importedChapterUrls, importedChapterKeys]
+  );
 
   const importedCountInSeries = useMemo(() => {
-    if (!chaptersData) return 0;
-    return chaptersData.chapters.reduce(
-      (acc, ch) => acc + (alreadyImportedSet.has(normalizeChapterUrl(ch.url)) ? 1 : 0),
+    return resolvedChapters.reduce(
+      (acc, ch) => acc + (importedMatcher.isImported(ch) ? 1 : 0),
       0
     );
-  }, [chaptersData, alreadyImportedSet]);
+  }, [resolvedChapters, importedMatcher]);
 
   const visibleChapters = useMemo(() => {
-    if (!chaptersData) return [];
     const q = chapterSearch.trim().toLowerCase();
-    return chaptersData.chapters.filter((ch) => {
-      if (hideImported && alreadyImportedSet.has(normalizeChapterUrl(ch.url))) {
+    return resolvedChapters.filter((ch) => {
+      if (hideImported && importedMatcher.isImported(ch)) {
         return false;
       }
       if (!q) return true;
       return (
         (ch.title || '').toLowerCase().includes(q) ||
-        (ch.chapter || '').toLowerCase().includes(q)
+        (ch.chapter || '').toLowerCase().includes(q) ||
+        (ch.group || '').toLowerCase().includes(q)
       );
     });
-  }, [chaptersData, chapterSearch, hideImported, alreadyImportedSet]);
+  }, [resolvedChapters, chapterSearch, hideImported, importedMatcher]);
 
   if (!series) return null;
 
@@ -354,18 +344,12 @@ export function SeriesChaptersModal({
 
   const applyRangeSelection = (rawRange: string) => {
     const parsed = parseRangeInput(rawRange);
-    if (!parsed) {
+    const matched = selectChaptersByRange(visibleChapters, rawRange);
+    if (!parsed || !matched) {
       onNotify('Plage invalide', 'Exemple attendu : 1-20 ou 5', 'warning');
       return;
     }
     const [minCh, maxCh] = parsed;
-    const matched = visibleChapters
-      .filter((ch, idx) => {
-        const num = parseFloat(ch.chapter);
-        const val = Number.isFinite(num) ? num : idx + 1;
-        return val >= minCh && val <= maxCh;
-      })
-      .map((ch) => ch.url);
     setSelectedChapterUrls(matched);
     if (matched.length === 0) {
       onNotify('Aucun chapitre', `Aucun chapitre visible dans la plage ${minCh}-${maxCh}.`, 'info');
@@ -427,6 +411,10 @@ export function SeriesChaptersModal({
         });
       }
       setImportedChapterUrls((prev) => (prev.includes(ch.url) ? prev : [...prev, ch.url]));
+      const canonKey = normalizeCanonicalChapterKey(ch.chapter);
+      if (canonKey !== null) {
+        setImportedChapterKeys((prev) => (prev.includes(canonKey) ? prev : [...prev, canonKey]));
+      }
       if (openNow || autoTranslate) {
         onClose();
       }
@@ -468,8 +456,8 @@ export function SeriesChaptersModal({
   };
 
   const handleBatchImportSelected = async () => {
-    if (!chaptersData || selectedChapterUrls.length === 0) return;
-    const targets = chaptersData.chapters.filter((ch) => selectedChapterUrls.includes(ch.url));
+    if (resolvedChapters.length === 0 || selectedChapterUrls.length === 0) return;
+    const targets = resolvedChapters.filter((ch) => selectedChapterUrls.includes(ch.url));
     if (targets.length === 0) return;
     setBatchProgress({ cur: 0, tot: targets.length });
     const tracked = await trackDownloadJob({
@@ -507,6 +495,10 @@ export function SeriesChaptersModal({
             images: ext.images.map((u) => ({ url: u })),
           });
           setImportedChapterUrls((prev) => (prev.includes(ch.url) ? prev : [...prev, ch.url]));
+          const canonKey = normalizeCanonicalChapterKey(ch.chapter);
+          if (canonKey !== null) {
+            setImportedChapterKeys((prev) => (prev.includes(canonKey) ? prev : [...prev, canonKey]));
+          }
           if (imported.capture) {
             await onImportedChapter(imported.capture, false);
           }
@@ -729,6 +721,25 @@ export function SeriesChaptersModal({
                     )}
                   </div>
 
+                  {availableGroups.length > 1 && (
+                    <select
+                      aria-label="Groupe / Source"
+                      value={selectedGroup}
+                      onChange={(e) => {
+                        setSelectedGroup(e.target.value);
+                        setSelectedChapterUrls([]);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#2a3147] bg-white dark:bg-[#0f131f] text-[11px] font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                    >
+                      <option value="auto">Auto (Meilleur)</option>
+                      {availableGroups.map((grp) => (
+                        <option key={grp} value={grp}>
+                          {grp}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => setHideImported((v) => !v)}
@@ -825,7 +836,9 @@ export function SeriesChaptersModal({
                 visibleChapters.map((ch) => {
                   const busy = busyChapterUrl === ch.url;
                   const checked = selectedChapterUrls.includes(ch.url);
-                  const done = alreadyImportedSet.has(normalizeChapterUrl(ch.url));
+                  const done = importedMatcher.isImported(ch);
+                  const altCount = Array.isArray(ch.alternates) ? ch.alternates.length : 0;
+                  const groupLabel = ch.is_official ? 'Official' : (ch.group || '').trim();
                   return (
                     <div
                       key={ch.url}
@@ -846,6 +859,25 @@ export function SeriesChaptersModal({
                         <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
                           {ch.title}
                         </span>
+                        {groupLabel && (
+                          <span
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                              ch.is_official
+                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                : 'bg-slate-200/80 dark:bg-[#1e2436] text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {groupLabel}
+                          </span>
+                        )}
+                        {altCount > 0 && (
+                          <span
+                            title={`${altCount} autre(s) groupe(s) disponible(s)`}
+                            className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 text-[10px] font-semibold shrink-0"
+                          >
+                            +{altCount}
+                          </span>
+                        )}
                         {done && (
                           <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 text-[10px] font-semibold shrink-0">
                             <Check className="h-3 w-3" />

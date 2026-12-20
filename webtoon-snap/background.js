@@ -22,8 +22,14 @@ chrome.debugger.onDetach.addListener((source) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  if (activeChaptersFetch && activeChaptersFetch.tabId === tabId) {
-    activeChaptersFetch.cancelled = true;
+  if (activeChaptersFetch) {
+    if (activeChaptersFetch.closingTabIds && activeChaptersFetch.closingTabIds.has(tabId)) {
+      activeChaptersFetch.closingTabIds.delete(tabId);
+      activeChaptersFetch.tabIds?.delete(tabId);
+    } else if (activeChaptersFetch.tabIds && activeChaptersFetch.tabIds.has(tabId)) {
+      activeChaptersFetch.cancelled = true;
+      activeChaptersFetch.tabIds.delete(tabId);
+    }
   }
   chrome.storage.local.get('wsManualCrop', (data) => {
     if (data?.wsManualCrop?.tabId === tabId) {
@@ -31,6 +37,203 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     }
   });
 });
+
+function normalizeChapterNumber(raw) {
+  if (raw === null || raw === undefined || typeof raw === 'boolean') return null;
+  const cleaned = String(raw)
+    .trim()
+    .replace(/^(?:ch(?:apter)?|chapitre|ep(?:isode)?)\s*\.?\s*/i, '')
+    .trim();
+  if (!cleaned || !/^\d+(?:\.\d+)?$/.test(cleaned)) return null;
+  const [intPartRaw, fracPartRaw] = cleaned.split('.');
+  const intPart = intPartRaw.replace(/^0+(?=\d)/, '') || '0';
+  if (!fracPartRaw) return intPart;
+  const fracPart = fracPartRaw.replace(/0+$/, '');
+  return fracPart ? `${intPart}.${fracPart}` : intPart;
+}
+
+function parseDateSortKey(raw) {
+  if (raw === null || raw === undefined) return { has: 0, ts: 0, str: '' };
+  if (typeof raw === 'number' && Number.isFinite(raw)) return { has: 1, ts: raw, str: '' };
+  const txt = String(raw).trim();
+  if (!txt) return { has: 0, ts: 0, str: '' };
+  if (/^\d+(?:\.\d+)?$/.test(txt)) {
+    const n = Number(txt);
+    if (Number.isFinite(n)) return { has: 1, ts: n, str: '' };
+  }
+  const parsed = Date.parse(txt);
+  if (!Number.isNaN(parsed)) return { has: 1, ts: parsed / 1000, str: txt };
+  return { has: 1, ts: 0, str: txt };
+}
+
+function extractChapterSubtitle(item) {
+  const explicit = String(item?.subtitle || '').trim();
+  if (explicit) return explicit;
+  const title = String(item?.title || '').trim();
+  for (const sep of ['—', '–', ':']) {
+    const idx = title.indexOf(sep);
+    if (idx !== -1) {
+      const tail = title.slice(idx + 1).trim();
+      if (tail) return tail;
+    }
+  }
+  return '';
+}
+
+function normalizeChapterUrlKey(raw) {
+  return String(raw || '').trim().toLowerCase().replace(/\/+$/, '');
+}
+
+function dedupeChapters(items) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const buckets = new Map();
+  const bucketOrder = [];
+
+  for (let idx = 0; idx < items.length; idx++) {
+    const it = items[idx];
+    if (!it || typeof it !== 'object') continue;
+    const canon = normalizeChapterNumber(it.chapter);
+    let bkey;
+    if (canon !== null) {
+      bkey = `num:${canon}`;
+    } else {
+      const normTitle = String(it.title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const normUrl = normalizeChapterUrlKey(it.url);
+      bkey = `nonnum:${normTitle}|${normUrl}`;
+    }
+    if (!buckets.has(bkey)) {
+      buckets.set(bkey, []);
+      bucketOrder.push(bkey);
+    }
+    buckets.get(bkey).push({ idx, it, canon });
+  }
+
+  const groupCounts = new Map();
+  const groupFirstSeen = new Map();
+  for (const bkey of bucketOrder) {
+    const seenInBucket = new Set();
+    for (const entry of buckets.get(bkey)) {
+      const g = String(entry.it.group || '').trim().toLowerCase();
+      if (!g) continue;
+      if (!groupFirstSeen.has(g)) groupFirstSeen.set(g, entry.idx);
+      if (!seenInBucket.has(g)) {
+        seenInBucket.add(g);
+        groupCounts.set(g, (groupCounts.get(g) || 0) + 1);
+      }
+    }
+  }
+
+  let dominantGroup = '';
+  if (groupCounts.size > 0) {
+    dominantGroup = Array.from(groupCounts.keys()).sort((a, b) => {
+      const diff = (groupCounts.get(b) || 0) - (groupCounts.get(a) || 0);
+      if (diff !== 0) return diff;
+      return (groupFirstSeen.get(a) || 0) - (groupFirstSeen.get(b) || 0);
+    })[0];
+  }
+
+  const cmpEntries = (a, b) => {
+    const ga = String(a.it.group || '').trim().toLowerCase();
+    const gb = String(b.it.group || '').trim().toLowerCase();
+    const oa = (a.it.is_official || ga === 'official') ? 1 : 0;
+    const ob = (b.it.is_official || gb === 'official') ? 1 : 0;
+    if (oa !== ob) return ob - oa;
+
+    const da = (dominantGroup && ga === dominantGroup) ? 1 : 0;
+    const db = (dominantGroup && gb === dominantGroup) ? 1 : 0;
+    if (da !== db) return db - da;
+
+    const va = Number.isFinite(Number(a.it.votes)) ? parseInt(a.it.votes, 10) : 0;
+    const vb = Number.isFinite(Number(b.it.votes)) ? parseInt(b.it.votes, 10) : 0;
+    if (va !== vb) return vb - va;
+
+    const sa = extractChapterSubtitle(a.it) ? 1 : 0;
+    const sb = extractChapterSubtitle(b.it) ? 1 : 0;
+    if (sa !== sb) return sb - sa;
+
+    const dka = parseDateSortKey(a.it.date);
+    const dkb = parseDateSortKey(b.it.date);
+    if (dka.has !== dkb.has) return dkb.has - dka.has;
+    if (dka.ts !== dkb.ts) return dkb.ts - dka.ts;
+    if (dka.str !== dkb.str) return dka.str < dkb.str ? -1 : 1;
+
+    return a.idx - b.idx;
+  };
+
+  const out = [];
+  for (const bkey of bucketOrder) {
+    const entries = buckets.get(bkey).slice().sort(cmpEntries);
+    const winner = entries[0].it;
+    const wCanon = entries[0].canon;
+    const wGroup = String(winner.group || '').trim();
+    const wOfficial = Boolean(winner.is_official || wGroup.toLowerCase() === 'official');
+    const wVotes = Number.isFinite(Number(winner.votes)) ? parseInt(winner.votes, 10) : 0;
+    const wDate = String(winner.date || '').trim();
+
+    const chObj = {
+      url: winner.url || '',
+      title: winner.title || '',
+      chapter: wCanon !== null ? wCanon : String(winner.chapter || '')
+    };
+    if (wGroup) chObj.group = wGroup;
+    if (wOfficial) chObj.is_official = true;
+    if (wVotes) chObj.votes = wVotes;
+    if (wDate) chObj.date = wDate;
+
+    const seenUrls = new Set();
+    const winKey = normalizeChapterUrlKey(chObj.url);
+    if (winKey) seenUrls.add(winKey);
+    const alternates = [];
+    for (let i = 1; i < entries.length; i++) {
+      const alt = entries[i].it;
+      const altUrl = String(alt.url || '').trim();
+      const altKey = normalizeChapterUrlKey(altUrl);
+      if (!altUrl || seenUrls.has(altKey)) continue;
+      seenUrls.add(altKey);
+      const altGroup = String(alt.group || '').trim();
+      alternates.push({
+        url: altUrl,
+        title: alt.title || '',
+        group: altGroup,
+        date: String(alt.date || '').trim(),
+        is_official: Boolean(alt.is_official || altGroup.toLowerCase() === 'official')
+      });
+      if (alternates.length >= 5) break;
+    }
+    if (alternates.length > 0) chObj.alternates = alternates;
+    out.push(chObj);
+  }
+  return out;
+}
+
+async function safeCloseTab(fetchState, tabId) {
+  if (typeof tabId !== 'number' || tabId < 0) return;
+  if (fetchState) {
+    fetchState.closingTabIds?.add(tabId);
+    fetchState.tabIds?.delete(tabId);
+  }
+  try {
+    await chrome.tabs.remove(tabId);
+  } catch {
+    fetchState?.closingTabIds?.delete(tabId);
+  }
+}
+
+async function closeAllFetchTabs(fetchState) {
+  if (!fetchState || !fetchState.tabIds) return;
+  const ids = Array.from(fetchState.tabIds);
+  await Promise.all(ids.map((id) => safeCloseTab(fetchState, id)));
+}
+
+async function createTrackedTab(fetchState, createProps) {
+  const tab = await chrome.tabs.create(createProps);
+  if (fetchState.cancelled) {
+    await safeCloseTab(fetchState, tab.id);
+    return null;
+  }
+  fetchState.tabIds.add(tab.id);
+  return tab;
+}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -867,10 +1070,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const targetReqId = msg.requestId || '';
       if (activeChaptersFetch && (!targetReqId || activeChaptersFetch.requestId === targetReqId)) {
         activeChaptersFetch.cancelled = true;
-        const tabToClose = activeChaptersFetch.tabId;
-        if (tabToClose) {
-          try { await chrome.tabs.remove(tabToClose); } catch {}
-        }
+        await closeAllFetchTabs(activeChaptersFetch);
       }
       sendResponse({ ok: true });
       return;
@@ -889,12 +1089,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       // Cancel any prior in-flight chapter fetch before starting a new one
       if (activeChaptersFetch && !activeChaptersFetch.cancelled) {
         activeChaptersFetch.cancelled = true;
-        if (activeChaptersFetch.tabId) {
-          try { await chrome.tabs.remove(activeChaptersFetch.tabId); } catch {}
-        }
+        await closeAllFetchTabs(activeChaptersFetch);
       }
 
-      const fetchState = { requestId, tabId: null, cancelled: false };
+      const fetchState = {
+        requestId,
+        tabIds: new Set(),
+        closingTabIds: new Set(),
+        cancelled: false
+      };
       activeChaptersFetch = fetchState;
 
       // Ack immediately so MV3 never drops a long-lived sendResponse channel
@@ -923,33 +1126,116 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       };
 
       const CF_TITLE_RE = /(just a moment|attention required|checking your browser|cloudflare|verify you are human|ddos-guard)/i;
-      let newTab = null;
+      let tab1 = null;
       let promotedToVisible = false;
       let captchaDetected = false;
       let pagesScanned = 1;
       let cached = false;
       let resolvedSeriesUrl = targetUrl;
 
+      const scrapeChapterPageFn = () => {
+        const hasChallengeDom = Boolean(
+          document.querySelector(
+            '#challenge-form, #cf-challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"], iframe[src*="hcaptcha"], iframe[src*="recaptcha"]'
+          )
+        );
+        const bodyText = (document.body?.innerText || '').slice(0, 1200);
+        const title = (document.title || '').trim();
+        const isRateLimit = /\b(429 too many requests|503 service unavailable|error 1015|rate limited)\b/i.test(`${title} ${bodyText}`);
+        const hasChallengeText = /(just a moment|checking your browser|verify you are human|attention required)/i.test(
+          `${title} ${bodyText}`
+        );
+        const selectors = [
+          'a[href*="/webtoon/detail"]',
+          'li.wp-manga-chapter a',
+          '#chapterlist li a',
+          '.eplister li a',
+          '#_listUl li a',
+          'a[href*="episode_no="]',
+          'a[href*="chapter-"]',
+          'a[href*="chapter"]',
+          'a[href*="/ch-"]',
+          'a[href*="/ep-"]'
+        ];
+        let links = [];
+        for (const sel of selectors) {
+          const found = Array.from(document.querySelectorAll(sel));
+          if (found.length >= 2) {
+            links = found;
+            break;
+          }
+        }
+        if (links.length === 0) {
+          for (const sel of selectors) {
+            const found = Array.from(document.querySelectorAll(sel));
+            if (found.length >= 1) {
+              links = found;
+              break;
+            }
+          }
+        }
+        const seen = new Set();
+        const items = [];
+        for (const a of links) {
+          const href = a.href;
+          if (!href || !/^https?:/i.test(href) || seen.has(href)) continue;
+          seen.add(href);
+          const text = (a.textContent || '').replace(/\s+/g, ' ').trim();
+          const mExplicit =
+            text.match(/(?:第|제)\s*(\d+(?:\.\d+)?)\s*[話话回화회]?/i) ||
+            text.match(/(\d+(?:\.\d+)?)\s*[話话回화회]/i) ||
+            text.match(/(?:ch(?:apter)?|chapitre|ep(?:isode)?|#)\s*\.?\s*(\d+(?:\.\d+)?)/i) ||
+            href.match(/(?:chapter|chapitre|ch|ep|episode|episode_no=|no=)[-_\/]?(\d+(?:\.\d+)?)/i);
+          let chNum = mExplicit ? mExplicit[1] : '';
+          if (!chNum) {
+            const mAny = text.match(/\b(\d{1,4}(?:\.\d+)?)\b/);
+            if (mAny) chNum = mAny[1];
+          }
+          let group = '';
+          const row = a.closest('li, tr, [class*="chapter"], [class*="row"]');
+          if (row) {
+            const gEl = row.querySelector('[class*="group"], [class*="scan"], [class*="team"]');
+            if (gEl) group = (gEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+          }
+          items.push({
+            chapter: chNum || String(items.length + 1),
+            title: text || href,
+            url: href,
+            group,
+            is_official: group.toLowerCase() === 'official'
+          });
+        }
+        return {
+          isChallenge: items.length === 0 && (hasChallengeDom || hasChallengeText),
+          isRateLimit: items.length === 0 && isRateLimit,
+          linksCount: items.length,
+          items
+        };
+      };
+
       (async () => {
         try {
-          // Open in background tab by default; promote to visible ONLY if Cloudflare/CAPTCHA is detected
-          newTab = await chrome.tabs.create({ url: targetUrl, active: false });
-          fetchState.tabId = newTab.id;
+          const overallDeadline = Date.now() + 85000;
+
+          // Phase 1: Serial Page 1 in 1 background tab (promote ONLY if CF/CAPTCHA triggers)
+          tab1 = await createTrackedTab(fetchState, { url: targetUrl, active: false });
+          if (!tab1 || fetchState.cancelled) return;
+
           await notifyFetchStatus({
             phase: 'background',
             captchaDetected: false,
             message: 'Récupération des chapitres en arrière-plan...'
           });
 
-          const deadline = Date.now() + 90000;
           let finalResult = null;
+          let phase1Result = null;
 
-          while (Date.now() < deadline && !fetchState.cancelled) {
+          while (Date.now() < overallDeadline && !fetchState.cancelled) {
             await sleep(1200);
             if (fetchState.cancelled) break;
             let tabInfo;
             try {
-              tabInfo = await chrome.tabs.get(newTab.id);
+              tabInfo = await chrome.tabs.get(tab1.id);
               if (!tabInfo) break;
             } catch {
               break;
@@ -959,7 +1245,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             if (isCfTitle && !promotedToVisible) {
               promotedToVisible = true;
               captchaDetected = true;
-              try { await chrome.tabs.update(newTab.id, { active: true }); } catch {}
+              try { await chrome.tabs.update(tab1.id, { active: true }); } catch {}
               await notifyFetchStatus({
                 phase: 'captcha',
                 captchaDetected: true,
@@ -971,7 +1257,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
             try {
               const [{ result }] = await chrome.scripting.executeScript({
-                target: { tabId: newTab.id },
+                target: { tabId: tab1.id },
                 func: async () => {
                   const title = (document.title || '').trim();
                   const out = [];
@@ -1003,7 +1289,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                           }
                         }
                         if (out.length > 0) {
-                          return { ready: true, isChallenge: false, title, chapters: out, hasPagination: false };
+                          return { ready: true, isChallenge: false, title, chapters: out, hasPagination: false, lastPage: 1, apiDone: true };
                         }
                       } catch {}
                     }
@@ -1055,10 +1341,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                       const mAny = text.match(/\b(\d{1,4}(?:\.\d+)?)\b/);
                       if (mAny) chNum = mAny[1];
                     }
+                    let group = '';
+                    const row = a.closest('li, tr, [class*="chapter"], [class*="row"]');
+                    if (row) {
+                      const gEl = row.querySelector('[class*="group"], [class*="scan"], [class*="team"]');
+                      if (gEl) group = (gEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+                    }
                     out.push({
                       chapter: chNum || String(out.length + 1),
                       title: text || href,
-                      url: href
+                      url: href,
+                      group,
+                      is_official: group.toLowerCase() === 'official'
                     });
                   }
 
@@ -1073,22 +1367,47 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                   );
                   const isChallenge = out.length === 0 && (hasChallengeDom || hasChallengeText);
 
-                  const hasPageLinks = Array.from(
-                    document.querySelectorAll('a[href*="?page="], a[href*="&page="], .pagination a, nav[aria-label*="pagination" i] a, .pagination button')
-                  ).some((el) => {
+                  let lastPage = 1;
+                  let hasPageLinks = false;
+                  const pageNodes = Array.from(
+                    document.querySelectorAll('a[href*="?page="], a[href*="&page="], .pagination a, nav[aria-label*="pagination" i] a, .pagination button, nav[aria-label*="pagination" i] button')
+                  );
+                  for (const el of pageNodes) {
                     const h = el.getAttribute('href') || '';
                     const t = (el.textContent || '').trim();
-                    return /[?&]page=2\b/i.test(h) || /^(2|next|suivant|»|›)$/i.test(t);
-                  });
+                    const mHref = h.match(/[?&]page=(\d+)/i);
+                    if (mHref) {
+                      const n = parseInt(mHref[1], 10);
+                      if (n > lastPage) lastPage = n;
+                      if (n >= 2) hasPageLinks = true;
+                    }
+                    if (/^\d{1,3}$/.test(t)) {
+                      const n = parseInt(t, 10);
+                      if (n > lastPage) lastPage = n;
+                      if (n >= 2) hasPageLinks = true;
+                    }
+                    if (/^(next|suivant|»|›)$/i.test(t)) {
+                      hasPageLinks = true;
+                    }
+                  }
+                  lastPage = Math.min(Math.max(lastPage, 1), 60);
 
-                  return { ready: out.length > 0, isChallenge, title, chapters: out, hasPagination: hasPageLinks };
+                  return {
+                    ready: out.length > 0,
+                    isChallenge,
+                    title,
+                    chapters: out,
+                    hasPagination: hasPageLinks,
+                    lastPage,
+                    apiDone: false
+                  };
                 }
               });
 
               if (result?.isChallenge && !promotedToVisible) {
                 promotedToVisible = true;
                 captchaDetected = true;
-                try { await chrome.tabs.update(newTab.id, { active: true }); } catch {}
+                try { await chrome.tabs.update(tab1.id, { active: true }); } catch {}
                 await notifyFetchStatus({
                   phase: 'captcha',
                   captchaDetected: true,
@@ -1098,146 +1417,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
               if (result && result.ready && Array.isArray(result.chapters) && result.chapters.length > 0) {
                 resolvedSeriesUrl = tabInfo.url || targetUrl;
-                finalResult = result;
-                // Generalized ?page=N pagination across ANY site with pagination inside the verified tab
-                if (result.hasPagination) {
-                  const allCh = [...result.chapters];
-                  const seenU = new Set(allCh.map((c) => c.url));
-                  for (let pNum = 2; pNum <= 30; pNum++) {
-                    if (fetchState.cancelled) break;
-                    try {
-                      const nextUrl = new URL(resolvedSeriesUrl);
-                      nextUrl.searchParams.set('page', String(pNum));
-                      await notifyFetchStatus({
-                        phase: 'paginating',
-                        captchaDetected,
-                        pagesScanned: pNum,
-                        message: `Pagination page ${pNum} (${allCh.length} chapitres)...`
-                      });
-                      await chrome.tabs.update(newTab.id, { url: nextUrl.toString() });
-
-                      let pageAdded = 0;
-                      const pDeadline = Date.now() + 7000;
-                      while (Date.now() < pDeadline && !fetchState.cancelled) {
-                        await sleep(700);
-                        if (fetchState.cancelled) break;
-                        const tInfo = await chrome.tabs.get(newTab.id);
-                        if (!tInfo || tInfo.status !== 'complete') continue;
-
-                        if (CF_TITLE_RE.test(tInfo.title || '')) {
-                          captchaDetected = true;
-                          if (!promotedToVisible) {
-                            promotedToVisible = true;
-                            try { await chrome.tabs.update(newTab.id, { active: true }); } catch {}
-                          }
-                          await notifyFetchStatus({
-                            phase: 'captcha',
-                            captchaDetected: true,
-                            message: `CAPTCHA / Cloudflare détecté sur la page ${pNum}...`
-                          });
-                          continue;
-                        }
-
-                        const [{ result: pRes }] = await chrome.scripting.executeScript({
-                          target: { tabId: newTab.id },
-                          func: () => {
-                            const hasChallengeDom = Boolean(
-                              document.querySelector(
-                                '#challenge-form, #cf-challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"], iframe[src*="hcaptcha"], iframe[src*="recaptcha"]'
-                              )
-                            );
-                            const selectors = [
-                              'a[href*="/webtoon/detail"]',
-                              'li.wp-manga-chapter a',
-                              '#chapterlist li a',
-                              '.eplister li a',
-                              '#_listUl li a',
-                              'a[href*="episode_no="]',
-                              'a[href*="chapter-"]',
-                              'a[href*="chapter"]',
-                              'a[href*="/ch-"]',
-                              'a[href*="/ep-"]'
-                            ];
-                            let links = [];
-                            for (const sel of selectors) {
-                              const found = Array.from(document.querySelectorAll(sel));
-                              if (found.length >= 2) {
-                                links = found;
-                                break;
-                              }
-                            }
-                            if (links.length === 0) {
-                              for (const sel of selectors) {
-                                const found = Array.from(document.querySelectorAll(sel));
-                                if (found.length >= 1) {
-                                  links = found;
-                                  break;
-                                }
-                              }
-                            }
-                            const items = links.map((a) => {
-                              const href = a.href;
-                              const text = (a.textContent || '').replace(/\s+/g, ' ').trim();
-                              const mExplicit =
-                                text.match(/(?:第|제)\s*(\d+(?:\.\d+)?)\s*[話话回화회]?/i) ||
-                                text.match(/(\d+(?:\.\d+)?)\s*[話话回화회]/i) ||
-                                text.match(/(?:ch(?:apter)?|chapitre|ep(?:isode)?|#)\s*\.?\s*(\d+(?:\.\d+)?)/i) ||
-                                href.match(/(?:chapter|chapitre|ch|ep|episode|episode_no=|no=)[-_\/]?(\d+(?:\.\d+)?)/i);
-                              let chNum = mExplicit ? mExplicit[1] : '';
-                              if (!chNum) {
-                                const mAny = text.match(/\b(\d{1,4}(?:\.\d+)?)\b/);
-                                if (mAny) chNum = mAny[1];
-                              }
-                              return { chapter: chNum, title: text || href, url: href };
-                            });
-                            return {
-                              isChallenge: items.length === 0 && hasChallengeDom,
-                              linksCount: items.length,
-                              items
-                            };
-                          }
-                        });
-
-                        if (pRes?.isChallenge) {
-                          captchaDetected = true;
-                          if (!promotedToVisible) {
-                            promotedToVisible = true;
-                            try { await chrome.tabs.update(newTab.id, { active: true }); } catch {}
-                          }
-                          await notifyFetchStatus({
-                            phase: 'captcha',
-                            captchaDetected: true,
-                            message: `CAPTCHA / Cloudflare détecté sur la page ${pNum}...`
-                          });
-                          continue;
-                        }
-
-                        if (pRes && Array.isArray(pRes.items) && pRes.items.length > 0) {
-                          for (const ch of pRes.items) {
-                            if (ch.url && !seenU.has(ch.url)) {
-                              seenU.add(ch.url);
-                              allCh.push({
-                                chapter: ch.chapter || String(allCh.length + 1),
-                                title: ch.title,
-                                url: ch.url
-                              });
-                              pageAdded += 1;
-                            }
-                          }
-                          if (pageAdded > 0) {
-                            pagesScanned = pNum;
-                          }
-                          // Page finished loading and returned links (even if all duplicates) -> break immediately
-                          break;
-                        }
-                      }
-                      if (pageAdded === 0) break;
-                    } catch {
-                      break;
-                    }
-                  }
-                  finalResult = { title: result.title, chapters: allCh };
-                }
+                phase1Result = result;
                 break;
               }
             } catch {
@@ -1245,23 +1425,362 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             }
           }
 
+          if (fetchState.cancelled || !phase1Result) {
+            return;
+          }
+
+          let rawChapters = phase1Result.chapters;
+          let apiCompleted = Boolean(phase1Result.apiDone);
+
+          // Fast path: comix.li same-origin API inside verified Tab 1 (concurrency 2, 150ms stagger)
+          if (!apiCompleted && /comix\.li/i.test(resolvedSeriesUrl) && !fetchState.cancelled) {
+            await notifyFetchStatus({
+              phase: 'paginating',
+              captchaDetected,
+              pagesScanned: 1,
+              message: 'API comix.li — récupération rapide des chapitres...'
+            });
+            try {
+              const [{ result: comixApiRes }] = await chrome.scripting.executeScript({
+                target: { tabId: tab1.id },
+                func: async () => {
+                  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+                  let apiBase = '';
+                  try {
+                    const entries = performance.getEntriesByType('resource') || [];
+                    for (const e of entries) {
+                      if (e.name && /\/api\/v1\/manga\/[^/]+\/chapters/i.test(e.name)) {
+                        apiBase = e.name;
+                        break;
+                      }
+                    }
+                  } catch {}
+
+                  if (!apiBase) {
+                    const mSlug = location.pathname.match(/\/title\/([a-zA-Z0-9]+)(?:-|$|\/)/);
+                    if (mSlug) {
+                      apiBase = `${location.origin}/api/v1/manga/${mSlug[1]}/chapters?limit=100&order[number]=desc&page=1`;
+                    }
+                  }
+                  if (!apiBase) return { ok: false, fallbackDom: true, items: [], pagesScanned: 1 };
+
+                  const mapItem = (it, baseSeries) => {
+                    const cid = it.chapter_id ?? it.id;
+                    const num = it.number;
+                    if (!cid || num === null || num === undefined) return null;
+                    const numStr = (typeof num === 'number' && Number.isInteger(num)) ? String(num) : String(num);
+                    const name = String(it.name || '').trim();
+                    const sg = it.scanlation_group;
+                    const group = String((sg && typeof sg === 'object' ? sg.name : '') || it.group || '').trim();
+                    const isOfficial = Boolean(it.is_official || it.isOfficial || group.toLowerCase() === 'official');
+                    const votes = Number.isFinite(Number(it.votes ?? it.upvotes)) ? parseInt(it.votes ?? it.upvotes, 10) : 0;
+                    const date = String(it.created_at || it.updated_at || it.date || '').trim();
+                    return {
+                      url: `${baseSeries}/${cid}-chapter-${numStr}`,
+                      chapter: numStr,
+                      title: name ? `Ch.${numStr} — ${name}` : `Ch.${numStr}`,
+                      subtitle: name,
+                      group,
+                      is_official: isOfficial,
+                      votes,
+                      date
+                    };
+                  };
+
+                  const baseSeries = location.href.split('?')[0].split('#')[0].replace(/\/+$/, '');
+                  const u = new URL(apiBase, location.origin);
+                  u.searchParams.set('page', '1');
+                  let firstResp;
+                  try {
+                    firstResp = await fetch(u.toString());
+                  } catch {
+                    return { ok: false, fallbackDom: true, items: [], pagesScanned: 1 };
+                  }
+                  if (firstResp.status === 403 || firstResp.status === 429 || firstResp.status === 503 || !firstResp.ok) {
+                    return { ok: false, fallbackDom: true, items: [], pagesScanned: 1 };
+                  }
+                  const firstJson = await firstResp.json();
+                  const firstObj = (firstJson && firstJson.result) || {};
+                  const rawAll = Array.isArray(firstObj.items) ? [...firstObj.items] : [];
+                  if (rawAll.length === 0) {
+                    return { ok: false, fallbackDom: true, items: [], pagesScanned: 1 };
+                  }
+
+                  const rawLast = Number((firstObj.pagination && firstObj.pagination.last_page) || 1);
+                  const targetLast = Math.min(Math.max(rawLast, 1), 60);
+                  let pagesScanned = 1;
+                  let blocked = false;
+                  let fallbackSerial = false;
+
+                  const fetchOnePage = async (pNum) => {
+                    const pu = new URL(u.toString());
+                    pu.searchParams.set('page', String(pNum));
+                    const r = await fetch(pu.toString());
+                    if (r.status === 403 || r.status === 429 || r.status === 503) {
+                      return { ok: false, rateLimited: true, items: [] };
+                    }
+                    if (!r.ok) return { ok: false, rateLimited: false, items: [] };
+                    const j = await r.json();
+                    const items = (j && j.result && Array.isArray(j.result.items)) ? j.result.items : [];
+                    return { ok: true, rateLimited: false, items };
+                  };
+
+                  for (let p = 2; p <= targetLast; p += 2) {
+                    if (blocked) break;
+                    if (!fallbackSerial) {
+                      const batch = [p];
+                      if (p + 1 <= targetLast) batch.push(p + 1);
+                      const results = await Promise.all(batch.map(async (pageNum, idx) => {
+                        if (idx > 0) await sleep(150);
+                        try {
+                          return { pageNum, ...(await fetchOnePage(pageNum)) };
+                        } catch {
+                          return { pageNum, ok: false, rateLimited: false, items: [] };
+                        }
+                      }));
+                      let hitRl = false;
+                      for (const res of results) {
+                        if (res.rateLimited) {
+                          hitRl = true;
+                          fallbackSerial = true;
+                          // Drop to concurrency 1 with 600ms delay and retry once
+                          await sleep(600);
+                          try {
+                            const retry = await fetchOnePage(res.pageNum);
+                            if (retry.rateLimited) {
+                              blocked = true;
+                              break;
+                            }
+                            if (retry.ok) {
+                              pagesScanned += 1;
+                              rawAll.push(...retry.items);
+                            }
+                          } catch {
+                            blocked = true;
+                            break;
+                          }
+                        } else if (res.ok) {
+                          pagesScanned += 1;
+                          rawAll.push(...res.items);
+                        }
+                      }
+                      if (!blocked && !hitRl && p + 2 <= targetLast) await sleep(150);
+                    } else {
+                      // Serial retry mode after encountering 403/429/503
+                      const batch = [p];
+                      if (p + 1 <= targetLast) batch.push(p + 1);
+                      for (const pageNum of batch) {
+                        await sleep(600);
+                        try {
+                          const res = await fetchOnePage(pageNum);
+                          if (res.rateLimited) {
+                            blocked = true;
+                            break;
+                          }
+                          if (res.ok) {
+                            pagesScanned += 1;
+                            rawAll.push(...res.items);
+                          }
+                        } catch {
+                          blocked = true;
+                          break;
+                        }
+                      }
+                    }
+                  }
+
+                  const mapped = rawAll.map((it) => mapItem(it, baseSeries)).filter(Boolean);
+                  return { ok: mapped.length > 0 && !blocked, fallbackDom: blocked && mapped.length === 0, items: mapped, pagesScanned };
+                }
+              });
+
+              if (comixApiRes && comixApiRes.ok && Array.isArray(comixApiRes.items) && comixApiRes.items.length > 0) {
+                rawChapters = comixApiRes.items;
+                pagesScanned = Math.max(1, Number(comixApiRes.pagesScanned) || 1);
+                apiCompleted = true;
+              }
+            } catch {
+              // Fall through to Phase 2 DOM pagination
+            }
+          }
+
+          // Phase 2: Bounded 2-tab parallel pagination (generic HTML sites & comix.li DOM fallback)
+          if (!apiCompleted && phase1Result.hasPagination && !fetchState.cancelled && Date.now() < overallDeadline) {
+            const maxPage = Math.min(Math.max(Number(phase1Result.lastPage) || 30, 2), 60);
+            const effectiveMaxPage = (Number(phase1Result.lastPage) || 1) >= 2 ? maxPage : 30;
+            const pageResults = new Map([[1, phase1Result.chapters]]);
+            let nextPageToFetch = 2;
+            let stopAfterPage = effectiveMaxPage + 1;
+            let cfTriggered = captchaDetected;
+            let promotedWorkerTabId = captchaDetected ? tab1.id : null;
+            const workerTabIds = [tab1.id];
+
+            // Spawn at most 1 extra background worker tab when concurrency = 2 is useful
+            if (!cfTriggered && effectiveMaxPage >= 3 && !fetchState.cancelled) {
+              const worker2 = await createTrackedTab(fetchState, { url: 'about:blank', active: false });
+              if (worker2 && !fetchState.cancelled) {
+                workerTabIds.push(worker2.id);
+              }
+            }
+
+            const fetchDomPageInTab = async (wTabId, pNum) => {
+              const nextUrl = new URL(resolvedSeriesUrl);
+              nextUrl.searchParams.set('page', String(pNum));
+              await chrome.tabs.update(wTabId, { url: nextUrl.toString() });
+
+              const pDeadline = Math.min(overallDeadline, Date.now() + 7000);
+              while (Date.now() < pDeadline && !fetchState.cancelled) {
+                await sleep(700);
+                if (fetchState.cancelled) return { items: [], cf: false };
+                let tInfo;
+                try {
+                  tInfo = await chrome.tabs.get(wTabId);
+                  if (!tInfo) return { items: [], cf: false };
+                } catch {
+                  return { items: [], cf: false };
+                }
+                if (tInfo.status !== 'complete') continue;
+
+                if (CF_TITLE_RE.test(tInfo.title || '')) {
+                  return { items: [], cf: true };
+                }
+
+                let pRes;
+                try {
+                  [{ result: pRes }] = await chrome.scripting.executeScript({
+                    target: { tabId: wTabId },
+                    func: scrapeChapterPageFn
+                  });
+                } catch {
+                  continue;
+                }
+
+                if (pRes?.isChallenge || pRes?.isRateLimit) {
+                  return { items: [], cf: true };
+                }
+
+                if (pRes && Array.isArray(pRes.items) && pRes.items.length > 0) {
+                  return { items: pRes.items, cf: false };
+                }
+              }
+              return { items: [], cf: false };
+            };
+
+            const runWorker = async (wTabId) => {
+              while (!fetchState.cancelled && Date.now() < overallDeadline) {
+                // CF circuit-breaker: only the promoted tab continues sequentially
+                if (cfTriggered && promotedWorkerTabId !== null && wTabId !== promotedWorkerTabId) {
+                  await safeCloseTab(fetchState, wTabId);
+                  return;
+                }
+                if (nextPageToFetch >= stopAfterPage || nextPageToFetch > effectiveMaxPage) {
+                  return;
+                }
+                const pNum = nextPageToFetch;
+                nextPageToFetch += 1;
+
+                await notifyFetchStatus({
+                  phase: cfTriggered ? 'captcha' : 'paginating',
+                  captchaDetected: cfTriggered,
+                  pagesScanned: pageResults.size,
+                  message: `Pagination page ${pNum}/${effectiveMaxPage}...`
+                });
+
+                if (cfTriggered) {
+                  await sleep(600);
+                }
+
+                const { items, cf } = await fetchDomPageInTab(wTabId, pNum);
+                if (fetchState.cancelled) return;
+
+                if (cf) {
+                  if (!cfTriggered) {
+                    cfTriggered = true;
+                    captchaDetected = true;
+                    promotedToVisible = true;
+                    promotedWorkerTabId = wTabId;
+                    try { await chrome.tabs.update(wTabId, { active: true }); } catch {}
+                    for (const otherId of workerTabIds) {
+                      if (otherId !== wTabId) {
+                        await safeCloseTab(fetchState, otherId);
+                      }
+                    }
+                    await notifyFetchStatus({
+                      phase: 'captcha',
+                      captchaDetected: true,
+                      message: `CAPTCHA / Cloudflare détecté sur la page ${pNum} — passage en 1 onglet...`
+                    });
+                  }
+                  // Re-queue page pNum to retry sequentially on the promoted tab
+                  const retryRes = await (async () => {
+                    await sleep(600);
+                    return fetchDomPageInTab(wTabId, pNum);
+                  })();
+                  if (retryRes.items.length > 0) {
+                    pageResults.set(pNum, retryRes.items);
+                  } else {
+                    stopAfterPage = Math.min(stopAfterPage, pNum);
+                  }
+                  continue;
+                }
+
+                if (items.length > 0) {
+                  pageResults.set(pNum, items);
+                } else {
+                  stopAfterPage = Math.min(stopAfterPage, pNum);
+                }
+              }
+            };
+
+            await Promise.all(workerTabIds.map((wId) => runWorker(wId)));
+
+            // Merge strictly in pNum = 1..maxPage order
+            const allCh = [];
+            const seenU = new Set();
+            let lastMergedPage = 1;
+            const mergeLimit = Math.min(effectiveMaxPage, stopAfterPage - 1);
+            for (let pNum = 1; pNum <= mergeLimit; pNum++) {
+              const items = pageResults.get(pNum);
+              if (!items || items.length === 0) break;
+              let added = 0;
+              for (const ch of items) {
+                if (ch.url && !seenU.has(ch.url)) {
+                  seenU.add(ch.url);
+                  allCh.push(ch);
+                  added += 1;
+                }
+              }
+              if (pNum > 1 && added === 0) break;
+              lastMergedPage = pNum;
+            }
+            rawChapters = allCh;
+            pagesScanned = lastMergedPage;
+          }
+
           if (fetchState.cancelled) {
             return;
           }
 
+          const dedupedChapters = dedupeChapters(rawChapters);
+          finalResult = { title: phase1Result.title, chapters: dedupedChapters };
+
           if (finalResult && finalResult.chapters.length > 0) {
-            // Persist chapters into backend 6-hour cache so reopening avoids re-triggering CAPTCHA
+            // Persist chapters into backend 6-hour cache (store both resolved URL and redirect alias)
+            const aliasUrl =
+              resolvedSeriesUrl && resolvedSeriesUrl !== targetUrl ? targetUrl : '';
             try {
+              const cacheBody = {
+                url: resolvedSeriesUrl || targetUrl,
+                title: finalResult.title || '',
+                chapters: finalResult.chapters,
+                source: 'extension',
+                pages_scanned: pagesScanned
+              };
+              if (aliasUrl) cacheBody.alias_url = aliasUrl;
               const cacheResp = await fetch(cacheEndpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  url: resolvedSeriesUrl || targetUrl,
-                  title: finalResult.title || '',
-                  chapters: finalResult.chapters,
-                  source: 'extension',
-                  pages_scanned: pagesScanned
-                })
+                body: JSON.stringify(cacheBody)
               });
               cached = cacheResp.ok;
             } catch {}
@@ -1298,9 +1817,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             });
           }
         } finally {
-          if (newTab && newTab.id) {
-            try { await chrome.tabs.remove(newTab.id); } catch {}
-          }
+          await closeAllFetchTabs(fetchState);
           if (promotedToVisible && senderTabId) {
             try { await chrome.tabs.update(senderTabId, { active: true }); } catch {}
           }

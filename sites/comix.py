@@ -14,6 +14,7 @@ from sites.utils import (
     CloudflareBlockedError,
     _close_playwright_resources,
     _force_close_sync_browser,
+    dedupe_chapters,
     detect_cloudflare,
     extract_chapters_from_html,
     get_browser,
@@ -348,10 +349,12 @@ async def browse_comix(src: dict, sort: str, page_num: int, cf_timeout: float = 
 
 async def list_chapters(
     url: str,
+    max_pages: int = 30,
     overall_timeout: float = PLAYWRIGHT_CHAPTERS_TIMEOUT,
     cf_timeout: float = CF_FAST_FAIL_TIMEOUT,
 ) -> dict:
     base_u = url.split("?")[0].rstrip("/")
+    eff_max_pages = max(1, min(int(max_pages or 30), 60))
     cf_deadline = time.monotonic() + cf_timeout
 
     # Fast HTTPX pre-check: fails fast in <= 2.5s without launching Playwright on CF blocks
@@ -458,37 +461,70 @@ async def list_chapters(
                 except Exception:
                     pass
 
+            api_pages_scanned = 1
             if api_url_holder[0] and last_page_holder[0] > 1:
                 try:
-                    extra_items = await page.evaluate(
-                        """async ({ apiUrl, lastPage }) => {
+                    batch_res = await page.evaluate(
+                        """async ({ apiUrl, lastPage, maxPages }) => {
+                            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
                             const u = new URL(apiUrl);
+                            const targetLast = Math.min(lastPage, maxPages);
                             const out = [];
-                            const pages = [];
-                            for (let p = 2; p <= Math.min(lastPage, 25); p++) pages.push(p);
-                            const results = await Promise.all(pages.map(async (p) => {
-                                u.searchParams.set('page', String(p));
-                                const r = await fetch(u.toString());
-                                if (!r.ok) return [];
-                                const j = await r.json();
-                                return (j && j.result && j.result.items) ? j.result.items : [];
-                            }));
-                            for (const arr of results) out.push(...arr);
-                            return out;
+                            let pagesScanned = 1;
+                            let blocked = false;
+                            for (let p = 2; p <= targetLast; p += 2) {
+                                if (blocked) break;
+                                const batch = [p];
+                                if (p + 1 <= targetLast) batch.push(p + 1);
+                                const results = await Promise.all(batch.map(async (pageNum, idx) => {
+                                    if (idx > 0) await sleep(150);
+                                    const pu = new URL(u.toString());
+                                    pu.searchParams.set('page', String(pageNum));
+                                    try {
+                                        const r = await fetch(pu.toString());
+                                        if (r.status === 403 || r.status === 429 || r.status === 503) {
+                                            return { ok: false, blocked: true, items: [] };
+                                        }
+                                        if (!r.ok) return { ok: false, blocked: false, items: [] };
+                                        const j = await r.json();
+                                        const items = (j && j.result && j.result.items) ? j.result.items : [];
+                                        return { ok: true, blocked: false, items };
+                                    } catch {
+                                        return { ok: false, blocked: false, items: [] };
+                                    }
+                                }));
+                                for (const res of results) {
+                                    if (res.blocked) {
+                                        blocked = true;
+                                        break;
+                                    }
+                                    if (res.ok) {
+                                        pagesScanned += 1;
+                                        out.push(...res.items);
+                                    }
+                                }
+                                if (!blocked && p + 2 <= targetLast) await sleep(150);
+                            }
+                            return { items: out, pagesScanned, blocked };
                         }""",
-                        {"apiUrl": api_url_holder[0], "lastPage": last_page_holder[0]},
+                        {"apiUrl": api_url_holder[0], "lastPage": last_page_holder[0], "maxPages": eff_max_pages},
                     )
-                    if isinstance(extra_items, list):
-                        api_items.extend(extra_items)
+                    if isinstance(batch_res, dict):
+                        extra_items = batch_res.get("items") or []
+                        if isinstance(extra_items, list):
+                            api_items.extend(extra_items)
+                        api_pages_scanned = max(1, int(batch_res.get("pagesScanned") or 1))
+                        if batch_res.get("blocked"):
+                            cf_event.set()
                 except Exception:
                     pass
 
-            return t, syn, html_pages, final_u, api_items, cf_event.is_set()
+            return t, syn, html_pages, final_u, api_items, api_pages_scanned, cf_event.is_set()
         finally:
             await _close_playwright_resources(None, None, response_tasks)
 
     try:
-        title_cx, syn_cx, html_pages_cx, final_cx, api_items_cx, is_cf_blocked = await asyncio.wait_for(
+        title_cx, syn_cx, html_pages_cx, final_cx, api_items_cx, api_pages_scanned_cx, is_cf_blocked = await asyncio.wait_for(
             _run(), timeout=overall_timeout
         )
     except asyncio.TimeoutError:
@@ -571,32 +607,65 @@ async def list_chapters(
                     html_pages = [pg.content()]
                     final_u = pg.url
 
+                    api_pages_scanned = 1
                     if api_url_holder[0] and last_page_holder[0] > 1:
                         try:
-                            extra_items = pg.evaluate(
-                                """async ({ apiUrl, lastPage }) => {
+                            batch_res = pg.evaluate(
+                                """async ({ apiUrl, lastPage, maxPages }) => {
+                                    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
                                     const u = new URL(apiUrl);
+                                    const targetLast = Math.min(lastPage, maxPages);
                                     const out = [];
-                                    const pages = [];
-                                    for (let p = 2; p <= Math.min(lastPage, 25); p++) pages.push(p);
-                                    const results = await Promise.all(pages.map(async (p) => {
-                                        u.searchParams.set('page', String(p));
-                                        const r = await fetch(u.toString());
-                                        if (!r.ok) return [];
-                                        const j = await r.json();
-                                        return (j && j.result && j.result.items) ? j.result.items : [];
-                                    }));
-                                    for (const arr of results) out.push(...arr);
-                                    return out;
+                                    let pagesScanned = 1;
+                                    let blocked = false;
+                                    for (let p = 2; p <= targetLast; p += 2) {
+                                        if (blocked) break;
+                                        const batch = [p];
+                                        if (p + 1 <= targetLast) batch.push(p + 1);
+                                        const results = await Promise.all(batch.map(async (pageNum, idx) => {
+                                            if (idx > 0) await sleep(150);
+                                            const pu = new URL(u.toString());
+                                            pu.searchParams.set('page', String(pageNum));
+                                            try {
+                                                const r = await fetch(pu.toString());
+                                                if (r.status === 403 || r.status === 429 || r.status === 503) {
+                                                    return { ok: false, blocked: true, items: [] };
+                                                }
+                                                if (!r.ok) return { ok: false, blocked: false, items: [] };
+                                                const j = await r.json();
+                                                const items = (j && j.result && j.result.items) ? j.result.items : [];
+                                                return { ok: true, blocked: false, items };
+                                            } catch {
+                                                return { ok: false, blocked: false, items: [] };
+                                            }
+                                        }));
+                                        for (const res of results) {
+                                            if (res.blocked) {
+                                                blocked = true;
+                                                break;
+                                            }
+                                            if (res.ok) {
+                                                pagesScanned += 1;
+                                                out.push(...res.items);
+                                            }
+                                        }
+                                        if (!blocked && p + 2 <= targetLast) await sleep(150);
+                                    }
+                                    return { items: out, pagesScanned, blocked };
                                 }""",
-                                {"apiUrl": api_url_holder[0], "lastPage": last_page_holder[0]},
+                                {"apiUrl": api_url_holder[0], "lastPage": last_page_holder[0], "maxPages": eff_max_pages},
                             )
-                            if isinstance(extra_items, list):
-                                api_items.extend(extra_items)
+                            if isinstance(batch_res, dict):
+                                extra_items = batch_res.get("items") or []
+                                if isinstance(extra_items, list):
+                                    api_items.extend(extra_items)
+                                api_pages_scanned = max(1, int(batch_res.get("pagesScanned") or 1))
+                                if batch_res.get("blocked"):
+                                    cf_blocked[0] = True
                         except Exception:
                             pass
 
-                    return t, syn, html_pages, final_u, api_items, cf_blocked[0]
+                    return t, syn, html_pages, final_u, api_items, api_pages_scanned, cf_blocked[0]
                 finally:
                     for obj in (pg, ctx, b):
                         if obj is not None:
@@ -606,7 +675,7 @@ async def list_chapters(
                                 pass
 
         try:
-            title_cx, syn_cx, html_pages_cx, final_cx, api_items_cx, is_cf_blocked = await asyncio.wait_for(
+            title_cx, syn_cx, html_pages_cx, final_cx, api_items_cx, api_pages_scanned_cx, is_cf_blocked = await asyncio.wait_for(
                 asyncio.to_thread(_sync_comix), timeout=overall_timeout
             )
         except asyncio.TimeoutError:
@@ -640,7 +709,30 @@ async def list_chapters(
                 seen_cx.add(cu)
                 name = (it.get("name") or "").strip()
                 ch_title = f"Ch.{num_str} — {name}" if name else f"Ch.{num_str}"
-                all_cx.append({"url": cu, "title": ch_title, "chapter": num_str})
+                sg = it.get("scanlation_group")
+                group = (sg.get("name") if isinstance(sg, dict) else None) or it.get("group") or ""
+                group = str(group).strip()
+                is_official = bool(
+                    it.get("is_official") or it.get("isOfficial") or group.lower() == "official"
+                )
+                try:
+                    votes = int(it.get("votes") or it.get("upvotes") or 0)
+                except (TypeError, ValueError):
+                    votes = 0
+                date_val = str(
+                    it.get("created_at") or it.get("updated_at") or it.get("date") or ""
+                ).strip()
+                all_cx.append({
+                    "url": cu,
+                    "title": ch_title,
+                    "chapter": num_str,
+                    "subtitle": name,
+                    "group": group,
+                    "is_official": is_official,
+                    "votes": votes,
+                    "date": date_val,
+                })
+        pages_scanned_out = api_pages_scanned_cx
     else:
         for h_pg in html_pages_cx:
             parsed_cx = extract_chapters_from_html(h_pg, final_cx)
@@ -649,6 +741,8 @@ async def list_chapters(
                 if cu and cu not in seen_cx:
                     seen_cx.add(cu)
                     all_cx.append(ch)
+        pages_scanned_out = len(html_pages_cx)
+    all_cx = dedupe_chapters(all_cx)
     if syn_cx and not is_cf_blocked:
         async with httpx.AsyncClient(timeout=6.0) as gt_c:
             syn_cx = await google_translate_text(gt_c, syn_cx, "ar")
@@ -657,7 +751,7 @@ async def list_chapters(
         "title": title_cx or url,
         "synopsis": syn_cx,
         "series_url": final_cx,
-        "pages_scanned": len(html_pages_cx),
+        "pages_scanned": pages_scanned_out,
         "chapters": all_cx,
         "total": len(all_cx),
         "cloudflare_blocked": bool(is_cf_blocked and len(all_cx) == 0),

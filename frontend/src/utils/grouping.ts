@@ -158,9 +158,14 @@ export function groupCapturesBySeries(captures: CaptureSummary[]): SeriesGroup[]
 
   const groups: SeriesGroup[] = [];
   for (const [, list] of map.entries()) {
-    const sorted = [...list].sort(
-      (a, b) => parseChapterNumber(b.chapter, b.title) - parseChapterNumber(a.chapter, a.title)
-    );
+    const sorted = [...list].sort((a, b) => {
+      const chDiff = parseChapterNumber(b.chapter, b.title) - parseChapterNumber(a.chapter, a.title);
+      if (chDiff !== 0) return chDiff;
+      const ua = (a.updated_at || '').trim();
+      const ub = (b.updated_at || '').trim();
+      if (ua !== ub) return ub.localeCompare(ua);
+      return (a.folder || '').localeCompare(b.folder || '');
+    });
     const primary = sorted[0];
     groups.push({
       id: toSeriesId(primary.series),

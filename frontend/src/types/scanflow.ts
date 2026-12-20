@@ -159,11 +159,22 @@ export interface MangaSearchResult {
   description?: string;
 }
 
+export interface MangaChapterAlternate {
+  url: string;
+  title?: string;
+  group?: string;
+  date?: string;
+  is_official?: boolean;
+}
+
 export interface MangaChapterListing {
   title: string;
   chapter: string;
   url: string;
   date?: string;
+  group?: string;
+  is_official?: boolean;
+  alternates?: MangaChapterAlternate[];
 }
 
 export type SearchSourceStatusState = 'ok' | 'cf' | 'fail';

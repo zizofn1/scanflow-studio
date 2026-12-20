@@ -149,7 +149,7 @@ class ComixAdapter(SiteAdapter):
         return await comix.browse_comix(self._src, sort, page)
 
     async def list_chapters(self, url: str, max_pages: int = 30) -> Optional[dict]:
-        return await comix.list_chapters(url)
+        return await comix.list_chapters(url, max_pages=max_pages)
 
     async def extract_images(self, url: str) -> Optional[dict]:
         res = await wp_generic.extract_images_httpx(url)

@@ -1,0 +1,191 @@
+"""Offline tests for canonical chapter deduplication, ComixAdapter max_pages, and redirect alias_url cache."""
+
+import asyncio
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import core.ext_cache as ext_cache
+import routers.catalog as catalog_router
+from sites import ComixAdapter, comix
+from sites.utils import dedupe_chapters, normalize_chapter_number
+
+
+def test_normalize_chapter_number():
+    assert normalize_chapter_number("010") == "10"
+    assert normalize_chapter_number("10.0") == "10"
+    assert normalize_chapter_number("10.50") == "10.5"
+    assert normalize_chapter_number("10.1") == "10.1"
+    assert normalize_chapter_number("0") == "0"
+    assert normalize_chapter_number("0.5") == "0.5"
+    assert normalize_chapter_number("Ch. 042.00") == "42"
+    assert normalize_chapter_number("Prologue") is None
+    assert normalize_chapter_number("Extra") is None
+    assert normalize_chapter_number("") is None
+    assert normalize_chapter_number(None) is None
+
+
+def test_dedupe_chapters_3_groups_and_bonus_preservation():
+    items = [
+        # Ch 10 from 3 groups (normalized "010", "10", "10.0")
+        {
+            "url": "https://comix.li/title/abc/1-chapter-010",
+            "title": "Ch.010",
+            "chapter": "010",
+            "group": "Team Alpha",
+            "votes": 5,
+            "date": "2026-01-01T00:00:00Z",
+        },
+        {
+            "url": "https://comix.li/title/abc/2-chapter-10",
+            "title": "Ch.10 — Awakening",
+            "chapter": "10",
+            "group": "Official",
+            "is_official": True,
+            "votes": 1,
+            "date": "2026-01-02T00:00:00Z",
+        },
+        {
+            "url": "https://comix.li/title/abc/3-chapter-10.0",
+            "title": "Ch.10.0",
+            "chapter": "10.0",
+            "group": "Team Beta",
+            "votes": 99,
+            "date": "2026-01-03T00:00:00Z",
+        },
+        # Bonus chapters must remain distinct
+        {
+            "url": "https://comix.li/title/abc/4-chapter-10.1",
+            "title": "Ch.10.1",
+            "chapter": "10.1",
+            "group": "Team Alpha",
+        },
+        {
+            "url": "https://comix.li/title/abc/5-chapter-10.50",
+            "title": "Ch.10.50",
+            "chapter": "10.50",
+            "group": "Team Alpha",
+        },
+        # Non-numeric chapters must NOT collapse
+        {
+            "url": "https://comix.li/title/abc/0-prologue",
+            "title": "Prologue",
+            "chapter": "Prologue",
+            "group": "Team Alpha",
+        },
+        {
+            "url": "https://comix.li/title/abc/99-extra",
+            "title": "Extra",
+            "chapter": "Extra",
+            "group": "Team Alpha",
+        },
+    ]
+
+    deduped = dedupe_chapters(items)
+    assert len(deduped) == 5
+
+    ch10 = next(c for c in deduped if c["chapter"] == "10")
+    assert ch10["is_official"] is True
+    assert ch10["group"] == "Official"
+    assert ch10["url"] == "https://comix.li/title/abc/2-chapter-10"
+    assert len(ch10["alternates"]) == 2
+    assert {a["group"] for a in ch10["alternates"]} == {"Team Alpha", "Team Beta"}
+
+    assert any(c["chapter"] == "10.1" for c in deduped)
+    assert any(c["chapter"] == "10.5" for c in deduped)
+    assert any(c["title"] == "Prologue" for c in deduped)
+    assert any(c["title"] == "Extra" for c in deduped)
+
+
+def test_dedupe_chapters_dominant_group_votes_and_alternates_cap():
+    items = [
+        # DominantGroup appears on ch 1, 2, 3
+        {"url": "https://ex/1-dom", "title": "Ch.1", "chapter": "1", "group": "Dominant", "votes": 1},
+        {"url": "https://ex/2-dom", "title": "Ch.2", "chapter": "2", "group": "Dominant", "votes": 1},
+        {"url": "https://ex/3-dom", "title": "Ch.3", "chapter": "3", "group": "Dominant", "votes": 1},
+        # Competing group on ch 1 with more votes loses to dominant group
+        {"url": "https://ex/1-oth", "title": "Ch.1", "chapter": "1", "group": "Other", "votes": 50},
+        # Ch 4 has no dominant group -> highest votes wins
+        {"url": "https://ex/4-low", "title": "Ch.4", "chapter": "4", "group": "LowVotes", "votes": 2},
+        {"url": "https://ex/4-high", "title": "Ch.4", "chapter": "4", "group": "HighVotes", "votes": 42},
+        # Add 5 more groups to ch 4 to verify alternates cap at 5
+        {"url": "https://ex/4-a", "title": "Ch.4", "chapter": "4", "group": "G1", "votes": 1},
+        {"url": "https://ex/4-b", "title": "Ch.4", "chapter": "4", "group": "G2", "votes": 1},
+        {"url": "https://ex/4-c", "title": "Ch.4", "chapter": "4", "group": "G3", "votes": 1},
+        {"url": "https://ex/4-d", "title": "Ch.4", "chapter": "4", "group": "G4", "votes": 1},
+        {"url": "https://ex/4-e", "title": "Ch.4", "chapter": "4", "group": "G5", "votes": 1},
+    ]
+
+    deduped = dedupe_chapters(items)
+    ch1 = next(c for c in deduped if c["chapter"] == "1")
+    assert ch1["group"] == "Dominant"
+
+    ch4 = next(c for c in deduped if c["chapter"] == "4")
+    assert ch4["group"] == "HighVotes"
+    assert ch4["votes"] == 42
+    assert len(ch4["alternates"]) == 5
+
+
+def test_comix_adapter_forwards_max_pages(monkeypatch):
+    seen = {}
+
+    async def _fake_list_chapters(url: str, max_pages: int = 30, **kwargs):
+        seen["url"] = url
+        seen["max_pages"] = max_pages
+        return {"ok": True, "chapters": [], "pages_scanned": 1}
+
+    monkeypatch.setattr(comix, "list_chapters", _fake_list_chapters)
+    adapter = ComixAdapter()
+    asyncio.run(adapter.list_chapters("https://comix.li/title/123-demo", max_pages=45))
+    assert seen == {"url": "https://comix.li/title/123-demo", "max_pages": 45}
+
+
+def test_chapter_cache_write_stores_alias_url(tmp_path, monkeypatch):
+    cache_dir = tmp_path / "chapters_cache"
+    cache_dir.mkdir(parents=True)
+
+    orig_get = ext_cache.get_cached_chapters
+    orig_set = ext_cache.set_cached_chapters
+
+    monkeypatch.setattr(
+        catalog_router,
+        "get_cached_chapters",
+        lambda url, **kw: orig_get(url, cache_dir=cache_dir, **kw),
+    )
+    monkeypatch.setattr(
+        catalog_router,
+        "set_cached_chapters",
+        lambda url, **kw: orig_set(url, cache_dir=cache_dir, **kw),
+    )
+
+    app = FastAPI()
+    app.include_router(catalog_router.router)
+    client = TestClient(app)
+
+    resolved = "https://comix.li/title/999-canonical-slug"
+    alias = "https://comix.li/title/999-old-slug"
+    chapters = [{"url": f"{resolved}/1-chapter-1", "title": "Ch.1", "chapter": "1"}]
+
+    r_post = client.post(
+        "/api/manga/chapters/cache",
+        json={
+            "url": resolved,
+            "alias_url": alias,
+            "title": "Demo Series",
+            "chapters": chapters,
+            "source": "extension",
+            "pages_scanned": 3,
+        },
+    )
+    assert r_post.status_code == 200
+    assert r_post.json()["ok"] is True
+
+    r_hit_resolved = client.get("/api/manga/chapters/cache", params={"url": resolved})
+    assert r_hit_resolved.status_code == 200
+    assert r_hit_resolved.json()["hit"] is True
+    assert r_hit_resolved.json()["pages_scanned"] == 3
+
+    r_hit_alias = client.get("/api/manga/chapters/cache", params={"url": alias})
+    assert r_hit_alias.status_code == 200
+    assert r_hit_alias.json()["hit"] is True
+    assert len(r_hit_alias.json()["chapters"]) == 1

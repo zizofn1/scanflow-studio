@@ -266,6 +266,7 @@ class OvernightQueueRequest(BaseModel):
 
 class ChapterCacheWriteRequest(BaseModel):
     url: str
+    alias_url: str = ""
     title: str = ""
     synopsis: str = ""
     description: str = ""
