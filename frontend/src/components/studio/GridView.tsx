@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Maximize2, X } from 'lucide-react';
 import type { CaptureDetail } from '../../types/scanflow';
+import { getCaptureThumbUrl } from '../../services/api';
 
 export interface GridViewProps {
   detail: CaptureDetail;
@@ -74,7 +75,7 @@ export function GridView({
             >
               <div className="relative aspect-[3/4] bg-slate-100 dark:bg-[#0b0d14] overflow-hidden">
                 <img
-                  src={src}
+                  src={getCaptureThumbUrl(src, 360)}
                   alt={`Page ${idx + 1}`}
                   loading="lazy"
                   decoding="async"

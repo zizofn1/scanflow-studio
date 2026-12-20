@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import hashlib
 import io
 import json
 import logging
@@ -9,22 +10,26 @@ import mimetypes
 import os
 import re
 import shutil
+import tempfile
 import time
 import uuid
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from typing import List
 from urllib.parse import parse_qs, urlparse
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
+from PIL import Image
+from starlette.background import BackgroundTask
 
 import dataset_manager as dm
 import gdrive_sync
 import vault
 from core.captures_cache import get_captures_list, invalidate_captures_cache
-from core.config import CAPTURES_DIR, DEFAULT_UA, VALID_IMG_EXTS
+from core.config import CAPTURES_DIR, DEFAULT_UA, THUMBS_CACHE_DIR, VALID_IMG_EXTS
 from core.http_images import fetch_image_bytes_smart, infer_referer
 from core.library_series import upsert_series_from_chapter_dir
 from core.models import BubblesUpdateRequest, CapturePayload, ImportChapterRequest, ImportImageItem
@@ -546,6 +551,355 @@ def update_capture_bubbles(folder: str, req: BubblesUpdateRequest):
     return {"ok": True, "saved": str(target_file)}
 
 
+_LANG_TO_ISO = {
+    "korean": "ko",
+    "kr": "ko",
+    "japanese": "ja",
+    "jp": "ja",
+    "chinese": "zh",
+    "cn": "zh",
+    "english": "en",
+    "en": "en",
+    "arabic": "ar",
+    "ar": "ar",
+}
+
+CACHE_CONTROL_HEADER = "private, max-age=60, must-revalidate"
+
+
+def _build_comic_info_xml(
+    title: str,
+    series: str,
+    number: str,
+    page_count: int,
+    lang_iso: str = "ar",
+) -> bytes:
+    """Build valid Mihon/Tachiyomi-compatible ComicInfo.xml bytes."""
+    root = ET.Element(
+        "ComicInfo",
+        {
+            "xmlns:xsd": "http://www.w3.org/2001/XMLSchema",
+            "xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
+        },
+    )
+    ET.SubElement(root, "Title").text = title or ""
+    ET.SubElement(root, "Series").text = series or ""
+    if number:
+        ET.SubElement(root, "Number").text = number
+    ET.SubElement(root, "LanguageISO").text = lang_iso or "ar"
+    ET.SubElement(root, "PageCount").text = str(max(0, int(page_count)))
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def _select_chapter_pages(cv: vault.ChapterVaultReader, mode: str) -> List[str]:
+    """Choose translated or prepared/raw pages for export, excluding cover.* from raw pages."""
+    all_files = cv.list_files()
+    tr_files = sorted(
+        (f for f in all_files if f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS),
+        key=natural_sort_key,
+    )
+    prep_files = sorted(
+        (f for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS),
+        key=natural_sort_key,
+    )
+    raw_files = sorted(
+        (
+            f
+            for f in all_files
+            if "/" not in f
+            and Path(f).suffix.lower() in VALID_IMG_EXTS
+            and Path(f).stem.lower() != "cover"
+        ),
+        key=natural_sort_key,
+    )
+    return tr_files if (mode == "translated" and tr_files) else (prep_files or raw_files)
+
+
+def _maybe_restore_purged_chapter(d: Path, meta: dict) -> dict:
+    """Best-effort Drive restore for a purged chapter before skipping it during export."""
+    if not (meta.get("local_images_purged") and meta.get("drive_file_id") and gdrive_sync.is_authorized()):
+        return meta
+    try:
+        gdrive_sync.download_vault(str(meta["drive_file_id"]), d / vault.VAULT_FILENAME)
+        meta_path = d / "chapter_info.json"
+        with folder_lock(d.name):
+            fresh = read_capture_json(meta_path, {}) or {}
+            fresh["local_images_purged"] = False
+            atomic_write_json(meta_path, fresh)
+            meta = fresh
+        invalidate_captures_cache(d.name, CAPTURES_DIR)
+    except Exception as exc:
+        logger.warning("Export Drive restore failed for %s: %s", d.name, exc)
+    return meta
+
+
+def _iter_spooled(spooled: tempfile.SpooledTemporaryFile, chunk_size: int = 256 * 1024):
+    while True:
+        chunk = spooled.read(chunk_size)
+        if not chunk:
+            break
+        yield chunk
+
+
+def _format_ch_label(num: float, fallback_name: str) -> tuple[str, str]:
+    if num > 0 and num == int(num):
+        return f"Ch_{int(num)}", str(int(num))
+    if num > 0:
+        return f"Ch_{num}", str(num)
+    return fallback_name[:30], ""
+
+
+def _build_export_response(
+    chapters: List[tuple[float, Path, dict]],
+    *,
+    export_format: str,
+    mode: str,
+    series_name: str,
+    single_chapter: bool,
+) -> StreamingResponse:
+    """Build a SpooledTemporaryFile-backed streaming export response (.cbz / .pdf / .zip)."""
+    spooled = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)
+    skipped_purged: List[str] = []
+    total_pages = 0
+
+    try:
+        if export_format in ("cbz", "zip"):
+            with zipfile.ZipFile(spooled, "w", compression=zipfile.ZIP_STORED) as zf:
+                for ch_idx, (num, d, meta) in enumerate(chapters, 1):
+                    with vault.open_chapter_vault(d) as cv:
+                        chosen = _select_chapter_pages(cv, mode)
+                    if not chosen and meta.get("local_images_purged"):
+                        meta = _maybe_restore_purged_chapter(d, meta)
+                        with vault.open_chapter_vault(d) as cv:
+                            chosen = _select_chapter_pages(cv, mode)
+                    if not chosen:
+                        if meta.get("local_images_purged"):
+                            skipped_purged.append(d.name)
+                        continue
+
+                    ch_label, _ = _format_ch_label(num, d.name)
+                    prefix = "" if single_chapter else f"{ch_idx:03d}_{safe_segment(ch_label, 'ch')}/"
+                    with vault.open_chapter_vault(d) as cv:
+                        for p_idx, rel in enumerate(chosen, 1):
+                            data = cv.read_file(rel)
+                            if data:
+                                ext = Path(rel).suffix or ".webp"
+                                zf.writestr(f"{prefix}{p_idx:03d}{ext}", data)
+                                total_pages += 1
+
+                if export_format == "cbz":
+                    first_num, first_dir, first_meta = chapters[0]
+                    _, num_str = _format_ch_label(first_num, first_dir.name)
+                    title = str(first_meta.get("title") or first_dir.name) if single_chapter else series_name
+                    series_val = str(first_meta.get("series") or series_name)
+                    lang_iso = (
+                        "ar"
+                        if mode == "translated"
+                        else _LANG_TO_ISO.get(str(first_meta.get("lang", "")).lower(), "ar")
+                    )
+                    comic_xml = _build_comic_info_xml(
+                        title=title,
+                        series=series_val,
+                        number=num_str if single_chapter else "",
+                        page_count=total_pages,
+                        lang_iso=lang_iso,
+                    )
+                    zf.writestr("ComicInfo.xml", comic_xml)
+        elif export_format == "pdf":
+            pdf_images: List[Image.Image] = []
+            try:
+                for _num, d, meta in chapters:
+                    with vault.open_chapter_vault(d) as cv:
+                        chosen = _select_chapter_pages(cv, mode)
+                    if not chosen and meta.get("local_images_purged"):
+                        meta = _maybe_restore_purged_chapter(d, meta)
+                        with vault.open_chapter_vault(d) as cv:
+                            chosen = _select_chapter_pages(cv, mode)
+                    if not chosen:
+                        if meta.get("local_images_purged"):
+                            skipped_purged.append(d.name)
+                        continue
+
+                    with vault.open_chapter_vault(d) as cv:
+                        for rel in chosen:
+                            data = cv.read_file(rel)
+                            if not data:
+                                continue
+                            with Image.open(io.BytesIO(data)) as src_img:
+                                rgb = src_img.convert("RGB")
+                            pdf_images.append(rgb)
+                            total_pages += 1
+
+                if pdf_images:
+                    pdf_images[0].save(
+                        spooled,
+                        format="PDF",
+                        save_all=True,
+                        append_images=pdf_images[1:],
+                        resolution=100.0,
+                    )
+            finally:
+                for img in pdf_images:
+                    try:
+                        img.close()
+                    except Exception:
+                        pass
+
+        if total_pages == 0:
+            if skipped_purged:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Local images were purged and could not be exported: {', '.join(skipped_purged)}",
+                )
+            raise HTTPException(status_code=404, detail="No exportable images found")
+
+        spooled.seek(0)
+        suffix = "AR" if mode == "translated" else "RAW"
+        ext = export_format
+        fname = f"{safe_segment(series_name, 'manhwa')}_{suffix}.{ext}"
+        media_types = {
+            "cbz": "application/vnd.comicbook+zip",
+            "pdf": "application/pdf",
+            "zip": "application/zip",
+        }
+        headers = {"Content-Disposition": f'attachment; filename="{fname}"'}
+        if skipped_purged:
+            headers["X-ScanFlow-Skipped-Purged"] = ",".join(skipped_purged)
+        return StreamingResponse(
+            _iter_spooled(spooled),
+            media_type=media_types[export_format],
+            headers=headers,
+            background=BackgroundTask(spooled.close),
+        )
+    except Exception:
+        try:
+            spooled.close()
+        except Exception:
+            pass
+        raise
+
+
+def _etag_matches(if_none_match: str | None, etag: str) -> bool:
+    if not if_none_match:
+        return False
+    target = etag.strip()
+    if target.startswith("W/"):
+        target = target[2:].strip()
+    for part in if_none_match.split(","):
+        token = part.strip()
+        if token == "*":
+            return True
+        if token.startswith("W/"):
+            token = token[2:].strip()
+        if token == target:
+            return True
+    return False
+
+
+def _pick_default_thumb_subpath(chapter_dir: Path) -> str | None:
+    all_files = vault.list_vault_files(chapter_dir)
+    for cov in ("cover.webp", "cover.jpg", "cover.jpeg", "cover.png"):
+        if cov in all_files:
+            return cov
+    prep = sorted(
+        (f for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS),
+        key=natural_sort_key,
+    )
+    if prep:
+        return prep[0]
+    raw = sorted(
+        (
+            f
+            for f in all_files
+            if "/" not in f
+            and Path(f).suffix.lower() in VALID_IMG_EXTS
+            and Path(f).stem.lower() != "cover"
+        ),
+        key=natural_sort_key,
+    )
+    if raw:
+        return raw[0]
+    tr = sorted(
+        (f for f in all_files if f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS),
+        key=natural_sort_key,
+    )
+    if tr:
+        return tr[0]
+    return None
+
+
+@router.get("/api/captures/{folder}/export")
+def export_chapter(
+    folder: str,
+    format: str = Query("cbz", description="cbz | pdf"),
+    mode: str = Query("translated", description="translated | raw"),
+):
+    """Export a single chapter as a Mihon-compatible .cbz or .pdf."""
+    fmt = format.lower().strip()
+    md = mode.lower().strip()
+    if fmt not in ("cbz", "pdf"):
+        raise HTTPException(status_code=400, detail="format must be 'cbz' or 'pdf'")
+    if md not in ("translated", "raw"):
+        raise HTTPException(status_code=400, detail="mode must be 'translated' or 'raw'")
+
+    d = resolve_capture_dir(folder)
+    meta = read_capture_json(d / "chapter_info.json", {}, raise_on_error=False) or {}
+    num = parse_ch_num_simple(meta.get("chapter", ""), meta.get("title", ""), d.name)
+    series_name = str(meta.get("title") or d.name)
+    return _build_export_response(
+        [(max(0.0, num), d, meta)],
+        export_format=fmt,
+        mode=md,
+        series_name=series_name,
+        single_chapter=True,
+    )
+
+
+@router.get("/api/series/export")
+def export_series(
+    folders: str = Query(..., description="Comma-separated chapter folders"),
+    series: str = Query("manhwa", description="Series name for export filename"),
+    format: str = Query("cbz", description="cbz | pdf | zip"),
+    mode: str = Query("translated", description="translated | raw"),
+    order: str = Query("asc", description="asc | desc"),
+):
+    """Export a manhwa series as .cbz, .pdf, or .zip (default ascending Ch 1 -> Ch N)."""
+    fmt = format.lower().strip()
+    md = mode.lower().strip()
+    ord_dir = order.lower().strip()
+    if fmt not in ("cbz", "pdf", "zip"):
+        raise HTTPException(status_code=400, detail="format must be 'cbz', 'pdf', or 'zip'")
+    if md not in ("translated", "raw"):
+        raise HTTPException(status_code=400, detail="mode must be 'translated' or 'raw'")
+    if ord_dir not in ("asc", "desc"):
+        raise HTTPException(status_code=400, detail="order must be 'asc' or 'desc'")
+
+    raw_list = [f.strip() for f in folders.split(",") if f.strip()]
+    if not raw_list:
+        raise HTTPException(status_code=400, detail="No folders provided")
+
+    resolved: List[tuple[float, Path, dict]] = []
+    for f in raw_list:
+        try:
+            d = resolve_capture_dir(f)
+            meta = read_capture_json(d / "chapter_info.json", {}, raise_on_error=False) or {}
+            num = parse_ch_num_simple(meta.get("chapter", ""), meta.get("title", ""), d.name)
+            resolved.append((max(0.0, num), d, meta))
+        except Exception:
+            continue
+    if not resolved:
+        raise HTTPException(status_code=404, detail="No valid chapter folders found")
+
+    resolved.sort(key=lambda x: (x[0], natural_sort_key(x[1].name)), reverse=(ord_dir == "desc"))
+    return _build_export_response(
+        resolved,
+        export_format=fmt,
+        mode=md,
+        series_name=series,
+        single_chapter=False,
+    )
+
+
 @router.get("/api/series/export-zip")
 def export_series_zip(
     folders: str = Query(..., description="Comma-separated chapter folders"),
@@ -553,56 +907,83 @@ def export_series_zip(
     mode: str = Query("translated", description="translated | raw"),
 ):
     """Export an entire manhwa series as a single ZIP ordered from largest chapter to smallest."""
-    raw_list = [f.strip() for f in folders.split(",") if f.strip()]
-    if not raw_list:
-        raise HTTPException(status_code=400, detail="No folders provided")
+    return export_series(folders=folders, series=series, format="zip", mode=mode, order="desc")
 
-    resolved = []
-    for f in raw_list:
+
+@router.get("/captures/{folder}/thumb")
+def serve_capture_thumb(
+    folder: str,
+    request: Request,
+    w: int = Query(360, description="Target thumbnail width in px (clamped 64..1200)"),
+    subpath: str | None = Query(None, description="Optional relative image path inside chapter"),
+):
+    """Generate and serve a cached WebP thumbnail with ETag / 304 support."""
+    width = max(64, min(1200, int(w)))
+    target_dir = resolve_capture_dir(folder)
+
+    if subpath:
+        rel_clean = subpath.lstrip("/").replace("\\", "/")
+        if ".." in Path(rel_clean).parts:
+            raise HTTPException(status_code=400, detail="Invalid subpath")
+    else:
+        rel_clean = _pick_default_thumb_subpath(target_dir)
+        if not rel_clean:
+            raise HTTPException(status_code=404, detail="No image available for thumbnail")
+
+    stat_info = vault.stat_vault_file(target_dir, rel_clean)
+    if stat_info is None:
+        raise HTTPException(status_code=404, detail="Capture file not found")
+
+    src_mtime_ns, src_size = stat_info
+    cache_key = hashlib.sha256(
+        f"{target_dir.name}\0{rel_clean}\0{width}\0{src_mtime_ns}\0{src_size}".encode("utf-8")
+    ).hexdigest()[:32]
+    thumb_path = THUMBS_CACHE_DIR / f"{cache_key}.webp"
+
+    if not thumb_path.exists():
+        raw = vault.read_vault_file(target_dir, rel_clean)
+        if raw is None:
+            raise HTTPException(status_code=404, detail="Capture file not found")
+        THUMBS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp_path = THUMBS_CACHE_DIR / f"{cache_key}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
         try:
-            d = resolve_capture_dir(f)
-            meta = read_capture_json(d / "chapter_info.json", {}) or {}
-            num = parse_ch_num_simple(meta.get("chapter", ""), meta.get("title", ""), d.name)
-            resolved.append((max(0.0, num), d))
-        except Exception:
-            continue
-    resolved.sort(key=lambda x: x[0], reverse=True)
+            with Image.open(io.BytesIO(raw)) as img:
+                rgb = img.convert("RGB")
+                if rgb.width > width:
+                    ratio = width / float(rgb.width)
+                    new_h = max(1, int(round(rgb.height * ratio)))
+                    rgb = rgb.resize((width, new_h), Image.Resampling.LANCZOS)
+                rgb.save(tmp_path, format="WEBP", quality=80, method=4)
+            os.replace(tmp_path, thumb_path)
+        except Exception as exc:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+            raise HTTPException(status_code=500, detail=f"Failed to generate thumbnail: {exc}")
 
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
-        for ch_idx, (num, d) in enumerate(resolved, 1):
-            all_files = vault.list_vault_files(d)
-            tr_files = sorted((f for f in all_files if f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
-            prep_files = sorted((f for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
-            raw_files = sorted(
-                (f for f in all_files
-                 if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS and Path(f).stem.lower() != "cover"),
-                key=natural_sort_key,
-            )
-            chosen = tr_files if (mode == "translated" and tr_files) else (prep_files or raw_files)
-            ch_label = f"Ch_{int(num)}" if num == int(num) and num > 0 else f"Ch_{num}" if num > 0 else d.name[:30]
-            prefix = f"{ch_idx:03d}_{safe_segment(ch_label, 'ch')}"
-            for p_idx, rel in enumerate(chosen, 1):
-                data = vault.read_vault_file(d, rel)
-                if data:
-                    ext = Path(rel).suffix or ".webp"
-                    zf.writestr(f"{prefix}/{p_idx:03d}{ext}", data)
-
-    buf.seek(0)
-    fname = f"{safe_segment(series, 'manhwa')}_AR.zip"
-    return StreamingResponse(
-        buf,
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
-    )
+    st = thumb_path.stat()
+    etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+    headers = {"ETag": etag, "Cache-Control": CACHE_CONTROL_HEADER}
+    if _etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers=headers)
+    return Response(content=thumb_path.read_bytes(), media_type="image/webp", headers=headers)
 
 
 @router.get("/captures/{folder}/{subpath:path}")
-def serve_capture_file(folder: str, subpath: str):
+def serve_capture_file(folder: str, subpath: str, request: Request):
     """Serve chapter images transparently from either disk or encrypted chapter_vault.sflow."""
     target_dir = resolve_capture_dir(folder)
+    stat_info = vault.stat_vault_file(target_dir, subpath)
+    if stat_info is None:
+        raise HTTPException(status_code=404, detail="Capture file not found")
+    etag = f'"{stat_info[0]:x}-{stat_info[1]:x}"'
+    headers = {"ETag": etag, "Cache-Control": CACHE_CONTROL_HEADER}
+    if _etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers=headers)
     data = vault.read_vault_file(target_dir, subpath)
     if data is None:
         raise HTTPException(status_code=404, detail="Capture file not found")
     mime, _ = mimetypes.guess_type(subpath)
-    return Response(content=data, media_type=mime or "application/octet-stream")
+    return Response(content=data, media_type=mime or "application/octet-stream", headers=headers)

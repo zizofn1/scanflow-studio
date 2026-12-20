@@ -1,6 +1,7 @@
 import { AlertTriangle, BookOpen, Heart, RefreshCw, Search } from 'lucide-react';
 import type { CaptureSummary, SeriesGroup, StudioViewMode } from '../../types/scanflow';
 import { CATALOG_TAG_TO_LIBRARY_LABEL, formatChapterLabel } from '../../utils/grouping';
+import { getCaptureThumbUrl } from '../../services/api';
 import { CoverImage } from '../CoverImage';
 
 function getChapterShortStatus(c: CaptureSummary): { label: string; tone: 'emerald' | 'indigo' | 'amber' | 'slate' } {
@@ -142,7 +143,7 @@ export function SeriesGrid({
               }`}
             >
               <CoverImage
-                src={series.coverUrl}
+                src={getCaptureThumbUrl(series.coverUrl, 360)}
                 alt={series.name}
                 fallbackTitle={series.name}
                 className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"

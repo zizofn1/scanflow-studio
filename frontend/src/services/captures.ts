@@ -158,3 +158,84 @@ export async function deleteDatasetSample(id: string): Promise<{ ok: boolean }> 
 export function getDatasetExportUrl(): string {
   return `${API_BASE}/api/dataset/export`;
 }
+
+export type ExportFormat = 'cbz' | 'pdf' | 'zip';
+export type ExportMode = 'translated' | 'raw';
+export type ExportOrder = 'asc' | 'desc';
+
+export function getChapterExportUrl(
+  folder: string,
+  format: 'cbz' | 'pdf' = 'cbz',
+  mode: ExportMode = 'translated'
+): string {
+  const qs = new URLSearchParams({ format, mode });
+  return `${API_BASE}/api/captures/${encodeURIComponent(folder)}/export?${qs.toString()}`;
+}
+
+export function getSeriesExportUrl(opts: {
+  folders: string[];
+  series: string;
+  format?: ExportFormat;
+  mode?: ExportMode;
+  order?: ExportOrder;
+}): string {
+  const qs = new URLSearchParams({
+    folders: opts.folders.join(','),
+    series: opts.series,
+    format: opts.format ?? 'cbz',
+    mode: opts.mode ?? 'translated',
+    order: opts.order ?? 'asc',
+  });
+  return `${API_BASE}/api/series/export?${qs.toString()}`;
+}
+
+export function getCaptureThumbUrl(url?: string, width = 360): string {
+  if (!url) return '';
+  if (
+    url.startsWith('data:') ||
+    url.startsWith('blob:') ||
+    url.startsWith('/src/assets/')
+  ) {
+    return url;
+  }
+
+  let pathAndQuery = url;
+  if (API_BASE && url.startsWith(API_BASE)) {
+    pathAndQuery = url.slice(API_BASE.length);
+  } else if (url.startsWith('http://') || url.startsWith('https://')) {
+    return url;
+  }
+
+  // Never rewrite proxy-img or 0-chapter series-cover URLs
+  if (!pathAndQuery.startsWith('/captures/')) {
+    return url;
+  }
+
+  const qIdx = pathAndQuery.indexOf('?');
+  const pathOnly = qIdx >= 0 ? pathAndQuery.slice(0, qIdx) : pathAndQuery;
+  const rawQuery = qIdx >= 0 ? pathAndQuery.slice(qIdx + 1) : '';
+  const parts = pathOnly.slice('/captures/'.length).split('/');
+  if (parts.length < 2) return url;
+
+  const folder = parts[0];
+  const subpathRaw = parts.slice(1).join('/');
+  if (!folder || !subpathRaw || subpathRaw === 'thumb') {
+    return url;
+  }
+
+  let decodedSubpath = subpathRaw;
+  try {
+    decodedSubpath = decodeURIComponent(subpathRaw);
+  } catch {
+    decodedSubpath = subpathRaw;
+  }
+
+  const clampedW = Math.max(64, Math.min(1200, Math.round(width)));
+  const qs = new URLSearchParams({ w: String(clampedW), subpath: decodedSubpath });
+  if (rawQuery) {
+    const incoming = new URLSearchParams(rawQuery);
+    const t = incoming.get('t');
+    if (t) qs.set('t', t);
+  }
+  return `${API_BASE}/captures/${folder}/thumb?${qs.toString()}`;
+}

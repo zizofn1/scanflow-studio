@@ -26,6 +26,7 @@ READING_STATE_PATH = Path("data") / "reading_state.json"
 LIBRARY_SERIES_PATH = Path("data") / "library_series.json"
 SERIES_COVERS_DIR = Path("data") / "series_covers"
 CHAPTERS_CACHE_DIR = Path("data") / "cache" / "chapters"
+THUMBS_CACHE_DIR = Path("data") / "cache" / "thumbs"
 CHAPTERS_CACHE_TTL_SECONDS = 6 * 3600  # 6 hours
 
 LLAMA_SERVER_URL = os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080")

@@ -7,6 +7,7 @@ import {
   formatChapterLabel,
   normalizeSeriesKey,
 } from '../../utils/grouping';
+import { getCaptureThumbUrl } from '../../services/api';
 import { CoverImage } from '../CoverImage';
 
 export interface ContinueShelfProps {
@@ -68,7 +69,7 @@ export function ContinueShelf({
             >
               <div className="w-12 h-16 rounded-lg overflow-hidden bg-slate-900 shrink-0 border border-slate-200 dark:border-[#2a3146]">
                 <CoverImage
-                  src={chapter.cover_url}
+                  src={getCaptureThumbUrl(chapter.cover_url, 180)}
                   alt={chapter.series || chapter.title}
                   fallbackTitle={chapter.series || chapter.title}
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform"

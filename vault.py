@@ -20,8 +20,9 @@ import shutil
 import threading
 import time
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -480,6 +481,123 @@ def read_vault_file(chapter_dir: Path, rel_path: str) -> Optional[bytes]:
                     return decrypt_bytes(zf.read(webp_alt))
         except (zipfile.BadZipFile, ValueError, OSError) as exc:
             logger.warning("Failed to read '%s' from vault %s: %s", rel_clean, vault_path, exc)
+            return None
+    return None
+
+
+class ChapterVaultReader:
+    """Reads a chapter's `.sflow` ZIP directory once for multi-file operations (e.g. export)."""
+
+    def __init__(self, chapter_dir: Path):
+        self.chapter_dir = Path(chapter_dir)
+        self._resolved_dir = self.chapter_dir.resolve()
+        self._zf: Optional[zipfile.ZipFile] = None
+        self._zip_names: set[str] = set()
+
+        vault_path = self.chapter_dir / VAULT_FILENAME
+        if vault_path.exists() and _is_zip_vault(vault_path):
+            try:
+                self._zf = zipfile.ZipFile(vault_path, "r")
+                self._zip_names = set(self._zf.namelist())
+            except (zipfile.BadZipFile, OSError) as exc:
+                logger.warning("Failed to open vault %s: %s", vault_path, exc)
+                self.close()
+
+    def list_files(self, prefix: str = "") -> List[str]:
+        """List relative paths across the open ZIP vault and loose files on disk."""
+        names = set()
+        for n in self._zip_names:
+            if not prefix or n.startswith(prefix):
+                names.add(n)
+
+        root_str = str(self.chapter_dir)
+        if self.chapter_dir.exists():
+            stack = [root_str]
+            while stack:
+                cur = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.is_file(follow_symlinks=False):
+                                if entry.name == VAULT_FILENAME or entry.name.endswith(".json"):
+                                    continue
+                                rel = os.path.relpath(entry.path, root_str).replace("\\", "/")
+                                if not prefix or rel.startswith(prefix):
+                                    names.add(rel)
+                except OSError:
+                    continue
+        return sorted(names)
+
+    def read_file(self, rel_path: str) -> Optional[bytes]:
+        """Read a single file from disk or decrypt it using the already-open ZIP handle."""
+        rel_clean = rel_path.lstrip("/").replace("\\", "/")
+        disk_path = (self.chapter_dir / rel_clean).resolve()
+        if disk_path.exists() and disk_path.is_file() and disk_path.is_relative_to(self._resolved_dir):
+            try:
+                return disk_path.read_bytes()
+            except OSError:
+                return None
+
+        if self._zf is not None:
+            try:
+                if rel_clean in self._zip_names:
+                    return decrypt_bytes(self._zf.read(rel_clean))
+                webp_alt = Path(rel_clean).with_suffix(".webp").as_posix()
+                if webp_alt in self._zip_names:
+                    return decrypt_bytes(self._zf.read(webp_alt))
+            except (zipfile.BadZipFile, ValueError, OSError, KeyError) as exc:
+                logger.warning("Failed to read '%s' from open vault %s: %s", rel_clean, self.chapter_dir, exc)
+                return None
+        return None
+
+    def close(self) -> None:
+        if self._zf is not None:
+            try:
+                self._zf.close()
+            except Exception:
+                pass
+            self._zf = None
+
+
+@contextmanager
+def open_chapter_vault(chapter_dir: Path) -> Iterator[ChapterVaultReader]:
+    """Context manager opening a chapter's `.sflow` ZIP directory once for bulk reads."""
+    reader = ChapterVaultReader(chapter_dir)
+    try:
+        yield reader
+    finally:
+        reader.close()
+
+
+def stat_vault_file(chapter_dir: Path, rel_path: str) -> Optional[tuple[int, int]]:
+    """Return `(mtime_ns, size)` for a loose file or vaulted entry with zero decryption."""
+    rel_clean = rel_path.lstrip("/").replace("\\", "/")
+    disk_path = (chapter_dir / rel_clean).resolve()
+    if disk_path.exists() and disk_path.is_file() and disk_path.is_relative_to(chapter_dir.resolve()):
+        try:
+            st = disk_path.stat()
+            return st.st_mtime_ns, st.st_size
+        except OSError:
+            return None
+
+    vault_path = chapter_dir / VAULT_FILENAME
+    if vault_path.exists() and _is_zip_vault(vault_path):
+        try:
+            with zipfile.ZipFile(vault_path, "r") as zf:
+                names = set(zf.namelist())
+                matched: Optional[str] = None
+                if rel_clean in names:
+                    matched = rel_clean
+                else:
+                    webp_alt = Path(rel_clean).with_suffix(".webp").as_posix()
+                    if webp_alt in names:
+                        matched = webp_alt
+                if matched is not None:
+                    return vault_path.stat().st_mtime_ns, zf.getinfo(matched).file_size
+        except (zipfile.BadZipFile, OSError, KeyError) as exc:
+            logger.warning("Failed to stat '%s' in vault %s: %s", rel_clean, vault_path, exc)
             return None
     return None
 

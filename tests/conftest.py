@@ -20,6 +20,7 @@ def _isolate_live_data(monkeypatch, tmp_path):
     catalog_tags_path = tmp_path / "catalog_tags.json"
     jobs_state_path = tmp_path / "jobs_state.json"
     captures_dir = tmp_path / "captures"
+    thumbs_dir = tmp_path / "thumbs"
 
     # Never spawn a real llama-server during tests
     monkeypatch.setenv("SCANFLOW_AUTO_START_LLM", "0")
@@ -32,6 +33,7 @@ def _isolate_live_data(monkeypatch, tmp_path):
     monkeypatch.setattr(core_config, "CATALOG_TAGS_PATH", catalog_tags_path, raising=False)
     monkeypatch.setattr(core_config, "JOBS_STATE_PATH", jobs_state_path, raising=False)
     monkeypatch.setattr(core_config, "CAPTURES_DIR", captures_dir, raising=False)
+    monkeypatch.setattr(core_config, "THUMBS_CACHE_DIR", thumbs_dir, raising=False)
 
     # Redirect module-level references that may have been imported by value
     monkeypatch.setattr(library_series, "LIBRARY_SERIES_PATH", lib_path, raising=False)
@@ -40,6 +42,7 @@ def _isolate_live_data(monkeypatch, tmp_path):
     monkeypatch.setattr(routers_catalog, "CATALOG_TAGS_PATH", catalog_tags_path, raising=False)
     monkeypatch.setattr(routers_catalog, "CAPTURES_DIR", captures_dir, raising=False)
     monkeypatch.setattr(routers_captures, "CAPTURES_DIR", captures_dir, raising=False)
+    monkeypatch.setattr(routers_captures, "THUMBS_CACHE_DIR", thumbs_dir, raising=False)
     monkeypatch.setattr(pipeline_progress, "JOBS_STATE_PATH", jobs_state_path, raising=False)
 
     # Clear cached seeded roots so each test starts with a clean registry view

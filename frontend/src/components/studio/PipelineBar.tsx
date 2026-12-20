@@ -28,8 +28,8 @@ import type {
 } from '../../types/scanflow';
 import { PIPELINE_LANG_OPTIONS, toPipelineLang } from '../../utils/lang';
 import {
-  API_BASE,
   autoGenerateGlossary,
+  getChapterExportUrl,
   syncCaptureToDrive,
 } from '../../services/api';
 import { formatEta } from '../../utils/bubbleCanvas';
@@ -116,7 +116,7 @@ export function PipelineBar({
   const [autoGlossaryBusy, setAutoGlossaryBusy] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
 
-  const handleExport = (kind: 'cbz' | 'raw' | 'json') => {
+  const handleExport = (kind: 'cbz' | 'pdf' | 'raw_cbz' | 'json') => {
     setExportOpen(false);
     if (!detail || !chapter) return;
 
@@ -137,20 +137,28 @@ export function PipelineBar({
       a.href = url;
       a.download = `${detail.folder}_bubbles.json`;
       a.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       onNotify('Exported JSON', `${detail.folder}_bubbles.json downloaded.`, 'success');
       return;
     }
 
-    const mode = kind === 'cbz' ? 'translated' : 'raw';
-    const dlUrl = `${API_BASE}/api/series/export-zip?folders=${encodeURIComponent(chapter.folder)}&series=${encodeURIComponent(chapter.title)}&mode=${mode}`;
+    const format = kind === 'pdf' ? 'pdf' : 'cbz';
+    const mode = kind === 'raw_cbz' ? 'raw' : 'translated';
+    const ext = format;
+    const dlUrl = getChapterExportUrl(chapter.folder, format, mode);
     const a = document.createElement('a');
     a.href = dlUrl;
-    a.download = `${chapter.folder}_${mode}.zip`;
+    a.download = `${chapter.folder}_${mode === 'translated' ? 'ar' : 'raw'}.${ext}`;
     a.click();
-    onLog('Export', `Téléchargement archive ${kind === 'cbz' ? 'Translated ZIP' : 'Raw Images ZIP'} pour ${chapter.folder}`, 'success');
+    const label =
+      kind === 'pdf'
+        ? 'Translated PDF (.pdf)'
+        : kind === 'raw_cbz'
+          ? 'Raw Images CBZ (.cbz)'
+          : 'Translated CBZ (.cbz)';
+    onLog('Export', `Téléchargement ${label} pour ${chapter.folder}`, 'success');
     onNotify(
-      kind === 'cbz' ? 'Export Traduit lancé' : 'Export Raw lancé',
+      `Export ${label} lancé`,
       `${detail.images.length} pages en cours de téléchargement.`,
       'success'
     );
@@ -507,15 +515,23 @@ export function PipelineBar({
                     className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1f263b] flex items-center gap-2"
                   >
                     <Download className="h-3.5 w-3.5 text-emerald-500" />
-                    <span>Translated ZIP / CBZ</span>
+                    <span>Translated CBZ (.cbz)</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleExport('raw')}
+                    onClick={() => handleExport('pdf')}
+                    className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1f263b] flex items-center gap-2"
+                  >
+                    <Download className="h-3.5 w-3.5 text-amber-500" />
+                    <span>Translated PDF (.pdf)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExport('raw_cbz')}
                     className="w-full px-3.5 py-2 text-left text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1f263b] flex items-center gap-2"
                   >
                     <ImageIcon className="h-3.5 w-3.5 text-indigo-500" />
-                    <span>Raw Images ZIP</span>
+                    <span>Raw Images CBZ (.cbz)</span>
                   </button>
                   <button
                     type="button"
