@@ -31,7 +31,7 @@ import vault
 from core.captures_cache import get_captures_list, invalidate_captures_cache
 from core.config import CAPTURES_DIR, DEFAULT_UA, THUMBS_CACHE_DIR, VALID_IMG_EXTS
 from core.http_images import fetch_image_bytes_smart, infer_referer
-from core.library_series import upsert_series_from_chapter_dir
+from core.library_series import resolve_series_cover_path, upsert_series_from_chapter_dir
 from core.models import BubblesUpdateRequest, CapturePayload, ImportChapterRequest, ImportImageItem
 from core.pipeline_runtime import (
     archive_jsons_and_purge_images,
@@ -79,6 +79,71 @@ def _spawn_bg_task(coro, label: str) -> asyncio.Task:
     return task
 
 
+_LOCAL_ORIGIN_PREFIXES = (
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
+    "http://127.0.0.1:3000",
+    "http://localhost:3000",
+)
+
+
+def _normalize_capture_cover_url(raw_url: str) -> str:
+    clean = (raw_url or "").strip()
+    if not clean:
+        return ""
+    for prefix in _LOCAL_ORIGIN_PREFIXES:
+        if clean.startswith(prefix + "/proxy-img?") or clean.startswith(prefix + "/api/library/series-cover/"):
+            return clean[len(prefix):]
+    return clean
+
+
+def _ensure_capture_cover_file(target_dir: Path, cover_url: str, page_url: str) -> bool:
+    for cname in ("cover.webp", "cover.jpg", "cover.jpeg", "cover.png"):
+        if (target_dir / cname).is_file():
+            return True
+    clean = _normalize_capture_cover_url(cover_url)
+    if not clean:
+        return False
+    if clean.startswith("/api/library/series-cover/"):
+        fname = clean.removeprefix("/api/library/series-cover/").split("?", 1)[0].strip()
+        src_path = resolve_series_cover_path(fname)
+        if src_path is not None:
+            try:
+                (target_dir / f"cover{src_path.suffix.lower()}").write_bytes(src_path.read_bytes())
+                return True
+            except OSError:
+                return False
+        return False
+    real_u = clean
+    real_ref = ""
+    if "/proxy-img?" in clean:
+        qs = parse_qs(urlparse(clean).query)
+        real_u = (qs.get("url") or [""])[0]
+        real_ref = (qs.get("referer") or [""])[0]
+    if not real_u.startswith(("http://", "https://")):
+        return False
+    eff_ref = real_ref or infer_referer(real_u, page_url)
+    headers = {"User-Agent": DEFAULT_UA}
+    if eff_ref:
+        headers["Referer"] = eff_ref
+    try:
+        with httpx.Client(follow_redirects=True, timeout=6.0) as client:
+            r = client.get(real_u, headers=headers)
+            ct = (r.headers.get("content-type") or "").lower()
+            if r.status_code == 200 and len(r.content) >= 500 and ct.startswith("image/"):
+                if "webp" in ct or real_u.lower().split("?", 1)[0].endswith(".webp"):
+                    ext = ".webp"
+                elif "png" in ct or real_u.lower().split("?", 1)[0].endswith(".png"):
+                    ext = ".png"
+                else:
+                    ext = ".jpg"
+                (target_dir / f"cover{ext}").write_bytes(r.content)
+                return True
+    except Exception:
+        pass
+    return False
+
+
 @router.post("/api/capture")
 def receive_capture(payload: CapturePayload):
     """Receives images/slices from WebtoonSnap extension safely with per-folder lock."""
@@ -101,6 +166,8 @@ def receive_capture(payload: CapturePayload):
     out_path = target_dir / filename
     out_path.write_bytes(img_bytes)
 
+    norm_cover = _normalize_capture_cover_url(payload.cover_url)
+    should_fetch_cover = False
     with folder_lock(folder):
         meta_path = target_dir / "chapter_info.json"
         meta = read_capture_json(meta_path, {}, raise_on_error=False) or {}
@@ -111,6 +178,11 @@ def receive_capture(payload: CapturePayload):
             meta["series"] = payload.series
         if payload.chapter and not meta.get("chapter"):
             meta["chapter"] = payload.chapter
+        if norm_cover and not meta.get("cover_url"):
+            meta["cover_url"] = norm_cover
+        if norm_cover and not meta.get("_cover_attempted"):
+            should_fetch_cover = True
+            meta["_cover_attempted"] = True
         files = meta.setdefault("files", [])
         if filename not in [f.get("file") if isinstance(f, dict) else f for f in files]:
             files.append({
@@ -121,8 +193,11 @@ def receive_capture(payload: CapturePayload):
             })
         atomic_write_json(meta_path, meta)
 
+    if should_fetch_cover:
+        _ensure_capture_cover_file(target_dir, norm_cover, payload.url)
+
     try:
-        upsert_series_from_chapter_dir(target_dir, meta)
+        upsert_series_from_chapter_dir(target_dir, meta, fallback_cover_url=norm_cover)
     except Exception as exc:
         logger.warning("Failed to upsert library series for %s: %s", folder, exc)
     invalidate_captures_cache(folder, CAPTURES_DIR)
@@ -282,8 +357,11 @@ def _build_capture_summary(d: Path) -> dict:
         meta = {}
         storage_error = str(exc)
     custom_cover = next((c for c in ("cover.webp", "cover.jpg", "cover.png") if c in all_files), None)
+    meta_cover = str(meta.get("cover_url") or "").strip()
     if custom_cover:
         cover_url = f"/captures/{d.name}/{custom_cover}"
+    elif meta_cover:
+        cover_url = meta_cover
     elif prep_imgs:
         pick = prep_imgs[min(3, len(prep_imgs) - 1)] if len(prep_imgs) >= 4 else prep_imgs[len(prep_imgs) // 2]
         cover_url = f"/captures/{d.name}/prepared/{pick}"

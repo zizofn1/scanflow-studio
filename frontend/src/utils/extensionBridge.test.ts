@@ -1,9 +1,13 @@
 import { test, afterEach } from 'vitest';
 import assert from 'node:assert/strict';
 import {
+  deriveCanonicalSeriesUrl,
   extractAndImportChapter,
   extractChapterViaExtension,
+  fetchChaptersViaExtension,
+  fetchRemoteChaptersWithFallback,
   isKnownCloudflareUrl,
+  sanitizeSynopsis,
 } from './extensionBridge';
 
 const origWindow = (globalThis as { window?: unknown }).window;
@@ -94,6 +98,7 @@ test('extractChapterViaExtension forwards metadata and resolves folder on comple
     title: 'Demo — Ch.1',
     series: 'Demo',
     chapter: '1',
+    coverUrl: 'http://127.0.0.1:8000/proxy-img?url=https%3A%2F%2Fcdn.example%2Fposter.jpg',
     lang: 'en',
     onProgress: (st) => progressSeen.push(st.progress),
   });
@@ -104,6 +109,14 @@ test('extractChapterViaExtension forwards metadata and resolves folder on comple
   assert.equal(receivedPayload?.series, 'Demo');
   assert.equal(receivedPayload?.chapter, '1');
   assert.equal(receivedPayload?.title, 'Demo — Ch.1');
+  assert.equal(
+    receivedPayload?.coverUrl,
+    'http://127.0.0.1:8000/proxy-img?url=https%3A%2F%2Fcdn.example%2Fposter.jpg'
+  );
+  assert.equal(
+    receivedPayload?.cover_url,
+    'http://127.0.0.1:8000/proxy-img?url=https%3A%2F%2Fcdn.example%2Fposter.jpg'
+  );
   assert.equal(receivedPayload?.autoSendLocal, true);
   assert.ok(progressSeen.includes(50));
 });
@@ -177,4 +190,187 @@ test('extractAndImportChapter returns clear blocked error when WebtoonSnap is no
     assert.equal(res.blocked, true);
     assert.equal(res.error, 'Cloudflare ou 0 images trouvées — utilise WebtoonSnap.');
   }
+});
+
+test('deriveCanonicalSeriesUrl normalizes comix.li chapter URLs and other site patterns', () => {
+  assert.equal(
+    deriveCanonicalSeriesUrl('https://comix.li/title/6wqz-king-of-the-octagon/12345-chapter-86'),
+    'https://comix.li/title/6wqz-king-of-the-octagon'
+  );
+  assert.equal(
+    deriveCanonicalSeriesUrl('https://comix.li/title/6wqz-king-of-the-octagon/'),
+    'https://comix.li/title/6wqz-king-of-the-octagon'
+  );
+  assert.equal(
+    deriveCanonicalSeriesUrl('https://example.org/series/my-manhwa/chapter-12'),
+    'https://example.org/series/my-manhwa'
+  );
+  assert.equal(
+    deriveCanonicalSeriesUrl('https://www.webtoons.com/en/action/demo/ep-3/viewer?title_no=99&episode_no=3'),
+    'https://www.webtoons.com/en/action/demo/list?title_no=99'
+  );
+});
+
+test('sanitizeSynopsis rejects generic Comix SEO boilerplate in EN and AR', () => {
+  assert.equal(sanitizeSynopsis('Comix is the best site to read manga online for free.'), '');
+  assert.equal(sanitizeSynopsis('أفضل موقع لقراءة مانغا'), '');
+  assert.equal(
+    sanitizeSynopsis('A veteran fighter enters a brutal tournament to save his gym.'),
+    'A veteran fighter enters a brutal tournament to save his gym.'
+  );
+});
+
+test('fetchChaptersViaExtension emits status updates, resolves chapters, and handles cancellation', async () => {
+  const statuses: string[] = [];
+  let cancelSent = false;
+
+  installMockWindow((data, emit) => {
+    if (data.type === 'SCANFLOW_EXT_FETCH_CHAPTERS') {
+      const reqId = String((data.payload as Record<string, unknown>)?.requestId || '');
+      queueMicrotask(() => {
+        emit({
+          type: 'SCANFLOW_EXT_CHAPTERS_STATUS',
+          requestId: reqId,
+          phase: 'paginating',
+          message: 'comix.li — page 2/4...',
+        });
+        emit({
+          type: 'SCANFLOW_EXT_CHAPTERS_RESULT',
+          requestId: reqId,
+          ok: true,
+          title: 'King of the Octagon',
+          chapters: [{ url: 'https://comix.li/title/6wqz/1-chapter-1', title: 'Ch.1', chapter: '1' }],
+          cached: true,
+          pagesScanned: 4,
+        });
+      });
+    } else if (data.type === 'SCANFLOW_EXT_CANCEL_FETCH_CHAPTERS') {
+      cancelSent = true;
+    }
+  });
+
+  const res = await fetchChaptersViaExtension('https://comix.li/title/6wqz', {
+    onStatus: (st) => statuses.push(st.message),
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.chapters.length, 1);
+  assert.equal(res.pagesScanned, 4);
+  assert.ok(statuses.includes('comix.li — page 2/4...'));
+
+  const ac = new AbortController();
+  installMockWindow((data) => {
+    if (data.type === 'SCANFLOW_EXT_CANCEL_FETCH_CHAPTERS') {
+      cancelSent = true;
+    }
+  });
+  const pending = fetchChaptersViaExtension('https://comix.li/title/6wqz', {
+    signal: ac.signal,
+  });
+  ac.abort();
+  const cancelledRes = await pending;
+  assert.equal(cancelledRes.cancelled, true);
+  assert.equal(cancelSent, true);
+});
+
+test('fetchRemoteChaptersWithFallback hits 6h cache using canonical URL from chapter URL', async () => {
+  const seenUrls: string[] = [];
+  installMockWindow(() => {
+    throw new Error('Extension should not be invoked on cache hit');
+  });
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const u = String(input);
+    seenUrls.push(u);
+    if (u.includes('/api/manga/chapters/cache')) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          hit: true,
+          title: 'King of the Octagon',
+          series_url: 'https://comix.li/title/6wqz-king-of-the-octagon',
+          synopsis: 'Comix is the best site to read manga online for free.',
+          chapters: [{ url: 'https://comix.li/title/6wqz-king-of-the-octagon/1-chapter-86', title: 'Ch.86', chapter: '86' }],
+          cache_source: 'extension',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Unexpected fetch: ${u}`);
+  }) as typeof fetch;
+
+  const res = await fetchRemoteChaptersWithFallback({
+    seriesName: 'King of the Octagon',
+    rawUrl: 'https://comix.li/title/6wqz-king-of-the-octagon/12345-chapter-86',
+    extensionInstalled: true,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.cached, true);
+  assert.equal(res.chapters.length, 1);
+  assert.equal(res.synopsis, undefined);
+  assert.ok(seenUrls[0].includes(encodeURIComponent('https://comix.li/title/6wqz-king-of-the-octagon')));
+});
+
+test('fetchRemoteChaptersWithFallback falls back to WebtoonSnap when backend returns CF or 0 chapters', async () => {
+  let extCalled = false;
+  let cacheSaved = false;
+
+  installMockWindow((data, emit) => {
+    if (data.type === 'SCANFLOW_EXT_FETCH_CHAPTERS') {
+      extCalled = true;
+      const reqId = String((data.payload as Record<string, unknown>)?.requestId || '');
+      queueMicrotask(() => {
+        emit({
+          type: 'SCANFLOW_EXT_CHAPTERS_RESULT',
+          requestId: reqId,
+          ok: true,
+          title: 'Protected Series',
+          chapters: [{ url: 'https://cf-unknown.example/series/demo/ch-1', title: 'Ch.1', chapter: '1' }],
+          cached: false,
+          pagesScanned: 1,
+        });
+      });
+    }
+  });
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = String(input);
+    if (u.includes('/api/manga/chapters/cache') && (!init || !init.method || init.method === 'GET')) {
+      return new Response(JSON.stringify({ ok: true, hit: false, chapters: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/api/manga/chapters/cache') && init?.method === 'POST') {
+      cacheSaved = true;
+      return new Response(JSON.stringify({ ok: true, cached: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (u.includes('/api/series/remote-chapters')) {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          title: 'Protected Series',
+          series_url: 'https://cf-unknown.example/series/demo',
+          chapters: [],
+          cloudflare_blocked: true,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Unexpected fetch: ${u}`);
+  }) as typeof fetch;
+
+  const res = await fetchRemoteChaptersWithFallback({
+    seriesName: 'Protected Series',
+    rawUrl: 'https://cf-unknown.example/series/demo/chapter-1',
+    extensionInstalled: true,
+  });
+
+  assert.equal(extCalled, true);
+  assert.equal(res.ok, true);
+  assert.equal(res.chapters.length, 1);
+  assert.equal(cacheSaved, true);
 });

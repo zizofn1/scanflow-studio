@@ -24,12 +24,18 @@ import {
   API_BASE,
   checkSeriesUpdates,
   deleteLibrarySeries,
+  fetchCachedMangaChapters,
   fetchCatalogTags,
   fetchGDriveStatus,
   fetchLibrarySeries,
   fetchRemoteSeriesChapters,
   lockAllCaptures,
 } from '../../services/api';
+import {
+  deriveCanonicalSeriesUrl,
+  isKnownCloudflareUrl,
+  sanitizeSynopsis,
+} from '../../utils/extensionBridge';
 import { resolveBackendUrl } from '../../services/http';
 import { ContinueShelf } from './ContinueShelf';
 import { SERIES_TAGS, SeriesDetail } from './SeriesDetail';
@@ -308,25 +314,37 @@ export function LibrarySpace({
 
   useEffect(() => {
     if (!activeSeries) return;
-    if (activeSeries.synopsis || seriesSynopses[activeSeries.id]) return;
+    if (sanitizeSynopsis(activeSeries.synopsis) || sanitizeSynopsis(seriesSynopses[activeSeries.id])) return;
     const sampleUrl = activeSeries.chapters.find((c) => c.url)?.url || activeSeries.sourceUrl || '';
     if (!sampleUrl) return;
+    const canonicalUrl = deriveCanonicalSeriesUrl(sampleUrl) || sampleUrl;
     let alive = true;
-    fetchRemoteSeriesChapters(activeSeries.name, sampleUrl)
-      .then((res) => {
-        const text = (res as { synopsis?: string; description?: string }).synopsis ||
-          (res as { synopsis?: string; description?: string }).description || '';
-        if (alive && text.trim()) {
-          setSeriesSynopses((prev) => {
-            const next = { ...prev, [activeSeries.id]: text.trim() };
-            try {
-              localStorage.setItem('scanflow_series_synopsis', JSON.stringify(next));
-            } catch {
-              // ignore
-            }
-            return next;
-          });
+    const persistSynopsis = (raw: string) => {
+      const clean = sanitizeSynopsis(raw);
+      if (alive && clean) {
+        setSeriesSynopses((prev) => {
+          const next = { ...prev, [activeSeries.id]: clean };
+          try {
+            localStorage.setItem('scanflow_series_synopsis', JSON.stringify(next));
+          } catch {
+            // ignore
+          }
+          return next;
+        });
+      }
+    };
+    fetchCachedMangaChapters(canonicalUrl)
+      .then((cached) => {
+        if (!alive) return;
+        const cachedText = sanitizeSynopsis(cached.synopsis || cached.description || '');
+        if (cachedText) {
+          persistSynopsis(cachedText);
+          return;
         }
+        if (isKnownCloudflareUrl(canonicalUrl)) return;
+        return fetchRemoteSeriesChapters(activeSeries.name, canonicalUrl).then((res) => {
+          persistSynopsis(res.synopsis || res.description || '');
+        });
       })
       .catch(() => {});
     return () => {
@@ -340,7 +358,7 @@ export function LibrarySpace({
       <SeriesDetail
         key={activeSeries.id}
         series={activeSeries}
-        synopsis={activeSeries.synopsis || seriesSynopses[activeSeries.id]}
+        synopsis={sanitizeSynopsis(activeSeries.synopsis || seriesSynopses[activeSeries.id]) || undefined}
         isFavorite={activeSeries.id in favorites}
         seriesTag={
           seriesTags[activeSeries.id] ||

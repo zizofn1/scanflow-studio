@@ -141,10 +141,12 @@ export async function checkSeriesUpdates(
 
 export async function fetchRemoteSeriesChapters(
   series: string,
-  chapterUrl?: string
+  chapterUrl?: string,
+  options?: { refresh?: boolean }
 ): Promise<MangaChaptersResponse> {
   const params = new URLSearchParams({ series });
   if (chapterUrl) params.set('chapter_url', chapterUrl);
+  if (options?.refresh) params.set('refresh', 'true');
   const res = await apiRequest(`/api/series/remote-chapters?${params.toString()}`, {}, 45000);
   if (!res.ok) {
     throw await readJsonDetailError(res, `Remote chapters failed (${res.status})`);

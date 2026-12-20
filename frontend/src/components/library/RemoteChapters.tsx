@@ -1,18 +1,34 @@
-import { useEffect, useState } from 'react';
-import { Check, Download, Loader2, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Check, Database, Download, ExternalLink, Loader2, RefreshCw, ShieldAlert, Sparkles } from 'lucide-react';
 import type { MangaChaptersResponse, SeriesGroup } from '../../types/scanflow';
 import { toConcretePipelineLang } from '../../utils/lang';
 import { parseChapterNumber } from '../../utils/grouping';
+import { buildImportedChapterMatcher, normalizeCanonicalChapterKey } from '../../utils/chapterHelpers';
 import { startPipelineJob } from '../../services/api';
 import { useExtensionVersion } from '../../hooks/useExtensionVersion';
-import { extractAndImportChapter, isWebtoonSnapInstalled } from '../../utils/extensionBridge';
+import {
+  deriveCanonicalSeriesUrl,
+  extractAndImportChapter,
+  isKnownCloudflareUrl,
+  isWebtoonSnapInstalled,
+  type ExtChaptersPhase,
+} from '../../utils/extensionBridge';
+
+const formatCacheAge = (ageSec?: number): string => {
+  if (ageSec === undefined || ageSec < 60) return "à l'instant";
+  if (ageSec < 3600) return `il y a ${Math.round(ageSec / 60)} min`;
+  const hrs = Math.round((ageSec / 3600) * 10) / 10;
+  return `il y a ${hrs} h`;
+};
 
 export interface RemoteChaptersProps {
   series: SeriesGroup;
   remoteData: MangaChaptersResponse | null;
   loading: boolean;
   error: string | null;
+  extPhase?: ExtChaptersPhase;
   onRetry: () => void;
+  onRefresh?: () => void;
   onRefreshCaptures?: () => void | Promise<void>;
   onNotify?: (
     title: string,
@@ -26,7 +42,9 @@ export function RemoteChapters({
   remoteData,
   loading,
   error,
+  extPhase,
   onRetry,
+  onRefresh,
   onRefreshCaptures,
   onNotify,
 }: RemoteChaptersProps) {
@@ -34,6 +52,8 @@ export function RemoteChapters({
   const [selectedRemoteUrls, setSelectedRemoteUrls] = useState<string[]>([]);
   const [importingRemoteUrl, setImportingRemoteUrl] = useState<string | null>(null);
   const [remoteBatchProg, setRemoteBatchProg] = useState<{ cur: number; tot: number } | null>(null);
+  const [sessionImportedUrls, setSessionImportedUrls] = useState<string[]>([]);
+  const [sessionImportedKeys, setSessionImportedKeys] = useState<string[]>([]);
   const [extExtractStatus, setExtExtractStatus] = useState<{
     title: string;
     progress: number;
@@ -43,10 +63,69 @@ export function RemoteChapters({
 
   useEffect(() => {
     setSelectedRemoteUrls([]);
+    setSessionImportedUrls([]);
+    setSessionImportedKeys([]);
   }, [series.id]);
+
+  const importedMatcher = useMemo(
+    () =>
+      buildImportedChapterMatcher(
+        [series],
+        series.name,
+        sessionImportedUrls,
+        sessionImportedKeys
+      ),
+    [series, sessionImportedUrls, sessionImportedKeys]
+  );
+
+  const rawSeriesUrl = series.chapters.find((c) => c.url)?.url || series.sourceUrl || '';
+  const canonicalSeriesUrl =
+    remoteData?.series_url || deriveCanonicalSeriesUrl(rawSeriesUrl) || rawSeriesUrl;
+  const isBlocked =
+    Boolean(remoteData?.cloudflare_blocked) ||
+    (!loading &&
+      !error &&
+      (!remoteData || remoteData.chapters.length === 0) &&
+      isKnownCloudflareUrl(canonicalSeriesUrl));
+
+  const markImported = (url: string, chapter: string) => {
+    setSessionImportedUrls((prev) => (prev.includes(url) ? prev : [...prev, url]));
+    const canonKey = normalizeCanonicalChapterKey(chapter);
+    if (canonKey !== null) {
+      setSessionImportedKeys((prev) => (prev.includes(canonKey) ? prev : [...prev, canonKey]));
+    }
+  };
+
+  const handleRefreshClick = () => {
+    if (loading) return;
+    if (onRefresh) onRefresh();
+    else onRetry();
+  };
 
   return (
     <div className="p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          {remoteData?.cached && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400 font-semibold">
+              <Database className="h-3 w-3" />
+              Cache 6h · {formatCacheAge(remoteData.cache_age_sec)}
+              {remoteData.cache_source === 'extension' ? ' (Extension)' : ' (Serveur)'}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={handleRefreshClick}
+          disabled={loading}
+          title="Forcer le rechargement (ignore le cache 6h)"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2a3147] text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1a2030] disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <span>Actualiser</span>
+        </button>
+      </div>
+
       {extExtractStatus && (
         <div
           className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-3 ${
@@ -68,9 +147,22 @@ export function RemoteChapters({
         </div>
       )}
       {loading ? (
-        <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          <span>Chargement des chapitres depuis le site original...</span>
+        <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
+          <div className="flex items-center gap-2">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>Chargement des chapitres depuis le site original...</span>
+          </div>
+          {extPhase && extPhase.phase !== 'idle' && extPhase.message && (
+            <span
+              className={`text-[11px] text-center max-w-md ${
+                extPhase.phase === 'captcha' || extPhase.captchaDetected
+                  ? 'text-amber-500 font-semibold'
+                  : 'text-sky-500/90'
+              }`}
+            >
+              {extPhase.message}
+            </span>
+          )}
         </div>
       ) : error ? (
         <div className="py-8 text-center space-y-2">
@@ -84,7 +176,45 @@ export function RemoteChapters({
           </button>
         </div>
       ) : !remoteData || remoteData.chapters.length === 0 ? (
-        <p className="py-10 text-center text-xs text-slate-500">Aucun chapitre trouvé sur le site original.</p>
+        isBlocked ? (
+          <div className="py-10 text-center space-y-3">
+            <ShieldAlert className="h-7 w-7 text-amber-500 mx-auto" />
+            <p className="text-xs font-semibold text-amber-500">
+              Cloudflare / CAPTCHA détecté sur ce site.
+            </p>
+            <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
+              {extVersion.installed || isWebtoonSnapInstalled()
+                ? 'Validez la vérification dans l’onglet ouvert par WebtoonSnap puis cliquez sur Actualiser.'
+                : 'Installez WebtoonSnap v2.1 pour contourner Cloudflare automatiquement ou ouvrez le site.'}
+            </p>
+            {remoteData?.error && (
+              <p className="text-[11px] text-slate-400 max-w-sm mx-auto">{remoteData.error}</p>
+            )}
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={handleRefreshClick}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-amber-500/40 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 text-xs font-semibold"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Réessayer</span>
+              </button>
+              {canonicalSeriesUrl && (
+                <a
+                  href={canonicalSeriesUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Ouvrir le site</span>
+                </a>
+              )}
+            </div>
+          </div>
+        ) : (
+          <p className="py-10 text-center text-xs text-slate-500">Aucun chapitre trouvé sur le site original.</p>
+        )
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-[#23293a]">
@@ -139,6 +269,7 @@ export function RemoteChapters({
                     });
                     if (res.ok) {
                       importedCount += 1;
+                      markImported(ch.url, ch.chapter);
                       if (res.via === 'extension' && i < targets.length - 1) {
                         await new Promise((resolve) => setTimeout(resolve, 250));
                       }
@@ -213,6 +344,7 @@ export function RemoteChapters({
                     });
                     if (res.ok) {
                       importedCount += 1;
+                      markImported(ch.url, ch.chapter);
                       if (res.folder) {
                         await startPipelineJob({
                           folder: res.folder,
@@ -261,9 +393,7 @@ export function RemoteChapters({
           </div>
           <div className="max-h-[520px] overflow-y-auto space-y-2 pr-1">
             {remoteData.chapters.map((ch) => {
-              const alreadyLocal = series.chapters.some(
-                (loc) => loc.url === ch.url || (ch.chapter && String(loc.chapter) === String(ch.chapter))
-              );
+              const alreadyLocal = importedMatcher.isImported(ch);
               const checked = selectedRemoteUrls.includes(ch.url);
               const busy = importingRemoteUrl === ch.url;
               return (
@@ -319,6 +449,7 @@ export function RemoteChapters({
                           },
                         });
                         if (res.ok) {
+                          markImported(ch.url, ch.chapter);
                           await onRefreshCaptures?.();
                           onNotify?.(
                             'Chapitre importé',

@@ -210,6 +210,7 @@ export interface MangaChaptersResponse {
   cache_source?: string;
   cached_at?: number;
   cache_age_sec?: number;
+  error?: string;
 }
 
 export interface CompletedStreamPage {

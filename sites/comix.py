@@ -22,6 +22,7 @@ from sites.utils import (
     extract_chapters_from_html,
     get_browser,
     google_translate_text,
+    sanitize_synopsis,
 )
 
 # Passive Cloudflare JSD beacon (/cdn-cgi/challenge-platform/scripts/jsd/main.js)
@@ -809,8 +810,10 @@ async def list_chapters(
             syn = ""
             try:
                 syn = await page.evaluate("""() => {
-                    const el = document.querySelector('[class*="synopsis"], [class*="description"], meta[name="description"]');
-                    return el ? (el.content || el.innerText || '').trim() : '';
+                    const el = document.querySelector('[class*="synopsis"], [class*="description"]');
+                    if (el && (el.innerText || '').trim()) return (el.innerText || '').trim();
+                    const meta = document.querySelector('meta[name="description"]');
+                    return meta ? (meta.content || '').trim() : '';
                 }""")
             except Exception:
                 pass
@@ -979,8 +982,10 @@ async def list_chapters(
                     syn = ""
                     try:
                         syn = pg.evaluate("""() => {
-                            const el = document.querySelector('[class*="synopsis"], [class*="description"], meta[name="description"]');
-                            return el ? (el.content || el.innerText || '').trim() : '';
+                            const el = document.querySelector('[class*="synopsis"], [class*="description"]');
+                            if (el && (el.innerText || '').trim()) return (el.innerText || '').trim();
+                            const meta = document.querySelector('meta[name="description"]');
+                            return meta ? (meta.content || '').trim() : '';
                         }""")
                     except Exception:
                         pass
@@ -1145,9 +1150,10 @@ async def list_chapters(
                     all_cx.append(ch)
         pages_scanned_out = len(html_pages_cx)
     all_cx = dedupe_chapters(all_cx)
+    syn_cx = sanitize_synopsis(syn_cx)
     if syn_cx and not is_cf_blocked:
         async with httpx.AsyncClient(timeout=6.0) as gt_c:
-            syn_cx = await google_translate_text(gt_c, syn_cx, "ar")
+            syn_cx = sanitize_synopsis(await google_translate_text(gt_c, syn_cx, "ar"))
     return {
         "ok": not (is_cf_blocked and len(all_cx) == 0),
         "title": title_cx or url,

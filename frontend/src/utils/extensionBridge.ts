@@ -1,5 +1,78 @@
-import type { CaptureSummary } from '../types/scanflow';
-import { extractChapterUrl, importChapterToWorkspace } from '../services/api';
+import type {
+  CaptureSummary,
+  MangaChapterListing,
+  MangaChaptersResponse,
+} from '../types/scanflow';
+import {
+  extractChapterUrl,
+  fetchCachedMangaChapters,
+  fetchRemoteSeriesChapters,
+  importChapterToWorkspace,
+  saveCachedMangaChapters,
+} from '../services/api';
+
+const GENERIC_SITE_SYNOPSIS_RE =
+  /(?:comix\s+is\s+the\s+best\s+site\s+to\s+read|best\s+(?:site|website)\s+to\s+read\s+(?:manga|manhwa|manhua|webtoon|comics?)|read\s+(?:free\s+)?(?:manga|manhwa|manhua|webtoon)s?\s+online\s+(?:for\s+)?free|أفضل\s+موقع\s+لقراءة\s+(?:ال)?(?:مانغا|مانجا|مانهوا|مانها|ويبتون)|(?:كوميكس|comix)\s+هو\s+أفضل\s+موقع|لقراءة\s+(?:ال)?(?:مانغا|مانجا|مانهوا)\s+(?:أون\s*لاين|اون\s*لاين|مجان[اًا]))/i;
+
+export function isGenericSiteSynopsis(text?: string | null): boolean {
+  const clean = (text || '').trim();
+  if (!clean) return true;
+  return GENERIC_SITE_SYNOPSIS_RE.test(clean);
+}
+
+export function sanitizeSynopsis(text?: string | null): string {
+  const clean = (text || '').trim();
+  if (!clean || isGenericSiteSynopsis(clean)) return '';
+  return clean;
+}
+
+/**
+ * Mirrors backend `sites.utils.derive_series_url_from_chapter` so the frontend
+ * hits the exact same 6h chapter cache key populated by `SeriesChaptersModal`.
+ */
+export function deriveCanonicalSeriesUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return '';
+  try {
+    const u = new URL(trimmed);
+    const host = u.hostname.toLowerCase();
+    const origin = `${u.protocol}//${u.host}`;
+    if (host.includes('webtoons.com')) {
+      const titleNo = u.searchParams.get('title_no');
+      if (titleNo) {
+        const parts = u.pathname.split('/').filter(Boolean);
+        if (parts.length >= 3) {
+          return `https://www.webtoons.com/${parts[0]}/${parts[1]}/${parts[2]}/list?title_no=${encodeURIComponent(titleNo)}`;
+        }
+      }
+    }
+    if (host.includes('comic.naver.com')) {
+      const titleId = u.searchParams.get('titleId');
+      if (titleId) {
+        return `https://comic.naver.com/webtoon/list?titleId=${encodeURIComponent(titleId)}`;
+      }
+    }
+    const mTitle = u.pathname.match(/^\/title\/([^/]+)(?:\/.*)?$/i);
+    if (mTitle) {
+      return `${origin}/title/${mTitle[1]}`;
+    }
+    const mSeries = u.pathname.match(/^\/series\/([^/]+)(?:\/.*)?$/i);
+    if (mSeries) {
+      return `${origin}/series/${mSeries[1]}`;
+    }
+    const mCh = u.pathname.match(/^\/([a-z0-9-]+?)-(?:chapter|ch|ep)-\d+\/?$/i);
+    if (mCh) {
+      return `${origin}/manga/${mCh[1]}/`;
+    }
+    const mMadara = u.pathname.match(/^\/manga\/([^/]+)(?:\/.*)?$/i);
+    if (mMadara) {
+      return `${origin}/manga/${mMadara[1]}/`;
+    }
+    return `${origin}${u.pathname.replace(/\/+$/, '') || '/'}${u.search}`;
+  } catch {
+    return trimmed;
+  }
+}
 
 export const KNOWN_CF_HOSTS = ['comix.li', 'asurascans.com', 'arabshentai.com'] as const;
 
@@ -39,6 +112,7 @@ export interface ExtExtractParams {
   title?: string;
   series?: string;
   chapter?: string;
+  coverUrl?: string;
   lang: string;
   strategy?: 'auto' | 'direct' | 'screenshot';
   outputMode?: 'original' | 'clean' | 'ocr';
@@ -197,6 +271,8 @@ export function extractChapterViaExtension(params: ExtExtractParams): Promise<Ex
           title: params.title,
           series: params.series,
           chapter: params.chapter,
+          coverUrl: params.coverUrl || '',
+          cover_url: params.coverUrl || '',
           lang: params.lang,
           strategy: params.strategy || 'auto',
           outputMode: params.outputMode || 'original',
@@ -272,6 +348,7 @@ export async function extractAndImportChapter(
       title: params.title,
       series: params.series,
       chapter: params.chapter,
+      coverUrl: params.coverUrl,
       lang: params.lang,
       onProgress: (st) => params.onProgress?.({ ...st, via: 'extension' }),
     });
@@ -353,4 +430,319 @@ export async function extractAndImportChapter(
     imageCount: ext.images.length,
     via: 'backend',
   };
+}
+
+export interface ExtChaptersPhase {
+  phase: 'idle' | 'background' | 'captcha' | 'paginating';
+  message: string;
+  captchaDetected?: boolean;
+  pagesScanned?: number;
+}
+
+export interface ExtFetchChaptersParams {
+  url: string;
+  refresh?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  onStatus?: (status: ExtChaptersPhase) => void;
+}
+
+export interface ExtFetchChaptersResult {
+  ok: boolean;
+  title: string;
+  chapters: MangaChapterListing[];
+  cached: boolean;
+  captchaDetected: boolean;
+  pagesScanned: number;
+  error?: string;
+  cancelled?: boolean;
+  timedOut?: boolean;
+}
+
+/**
+ * Triggers WebtoonSnap extension chapter listing (`SCANFLOW_EXT_FETCH_CHAPTERS`
+ * -> `SCANFLOW_EXT_CHAPTERS_STATUS` / `SCANFLOW_EXT_CHAPTERS_RESULT`) with
+ * cancellation (`SCANFLOW_EXT_CANCEL_FETCH_CHAPTERS`) and a 95s default timeout.
+ */
+export function fetchChaptersViaExtension(
+  seriesUrl: string,
+  options: Omit<ExtFetchChaptersParams, 'url'> = {}
+): Promise<ExtFetchChaptersResult> {
+  if (typeof window === 'undefined') {
+    return Promise.resolve({
+      ok: false,
+      title: '',
+      chapters: [],
+      cached: false,
+      captchaDetected: false,
+      pagesScanned: 0,
+      error: 'WebtoonSnap unavailable outside browser.',
+    });
+  }
+
+  if (options.signal?.aborted) {
+    return Promise.resolve({
+      ok: false,
+      title: '',
+      chapters: [],
+      cached: false,
+      captchaDetected: false,
+      pagesScanned: 0,
+      cancelled: true,
+    });
+  }
+
+  const requestId = `ch_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const timeoutMs = options.timeoutMs ?? 95000;
+
+  return new Promise<ExtFetchChaptersResult>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const sendCancel = () => {
+      try {
+        window.postMessage(
+          { type: 'SCANFLOW_EXT_CANCEL_FETCH_CHAPTERS', payload: { requestId } },
+          '*'
+        );
+      } catch {
+        // ignore
+      }
+    };
+
+    const onAbort = () => {
+      sendCancel();
+      finish({
+        ok: false,
+        title: '',
+        chapters: [],
+        cached: false,
+        captchaDetected: false,
+        pagesScanned: 0,
+        cancelled: true,
+      });
+    };
+
+    const cleanup = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      window.removeEventListener('message', onMessage);
+      options.signal?.removeEventListener('abort', onAbort);
+    };
+
+    const finish = (res: ExtFetchChaptersResult) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(res);
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      const d = event.data;
+      if (!d || typeof d !== 'object') return;
+      if (d.requestId && d.requestId !== requestId) return;
+
+      if (d.type === 'SCANFLOW_EXT_CHAPTERS_STATUS') {
+        options.onStatus?.({
+          phase: (d.phase as ExtChaptersPhase['phase']) || 'background',
+          message: String(d.message || ''),
+          captchaDetected: Boolean(d.captchaDetected),
+          pagesScanned: Number(d.pagesScanned) || undefined,
+        });
+        return;
+      }
+
+      if (d.type !== 'SCANFLOW_EXT_CHAPTERS_RESULT') return;
+
+      const chapters = Array.isArray(d.chapters) ? (d.chapters as MangaChapterListing[]) : [];
+      finish({
+        ok: Boolean(d.ok) && chapters.length > 0,
+        title: String(d.title || ''),
+        chapters,
+        cached: Boolean(d.cached),
+        captchaDetected: Boolean(d.captchaDetected || d.cloudflare_blocked),
+        pagesScanned: Number(d.pagesScanned) || 1,
+        error: d.error ? String(d.error) : undefined,
+      });
+    };
+
+    window.addEventListener('message', onMessage);
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+
+    timer = setTimeout(() => {
+      sendCancel();
+      finish({
+        ok: false,
+        title: '',
+        chapters: [],
+        cached: false,
+        captchaDetected: true,
+        pagesScanned: 0,
+        timedOut: true,
+        error: 'Délai dépassé lors de la récupération via WebtoonSnap.',
+      });
+    }, timeoutMs);
+
+    options.onStatus?.({
+      phase: 'background',
+      message: 'Récupération des chapitres via WebtoonSnap (arrière-plan)...',
+      captchaDetected: false,
+    });
+
+    window.postMessage(
+      {
+        type: 'SCANFLOW_EXT_FETCH_CHAPTERS',
+        payload: {
+          url: seriesUrl,
+          requestId,
+          refresh: Boolean(options.refresh),
+        },
+      },
+      '*'
+    );
+  });
+}
+
+export interface FetchRemoteChaptersWithFallbackParams {
+  seriesName: string;
+  rawUrl: string;
+  refresh?: boolean;
+  extensionInstalled?: boolean;
+  signal?: AbortSignal;
+  onStatus?: (status: ExtChaptersPhase) => void;
+  timeoutMs?: number;
+}
+
+/**
+ * Fetches remote chapters for `Library -> SeriesDetail -> Site Original`:
+ * 1. Canonicalizes chapter URLs to their series URL so the 6h cache matches `SeriesChaptersModal`.
+ * 2. Checks the 6h backend cache (unless `refresh=true`).
+ * 3. Fast-paths known Cloudflare hosts to WebtoonSnap if installed.
+ * 4. Calls backend `fetchRemoteSeriesChapters(...)`; falls back to WebtoonSnap on CF, 0 chapters, or timeout/error.
+ */
+export async function fetchRemoteChaptersWithFallback(
+  params: FetchRemoteChaptersWithFallbackParams
+): Promise<MangaChaptersResponse> {
+  const canonicalUrl = deriveCanonicalSeriesUrl(params.rawUrl) || (params.rawUrl || '').trim();
+  const canUseExt = Boolean(params.extensionInstalled || isWebtoonSnapInstalled());
+
+  const sanitizeResponse = (resp: MangaChaptersResponse): MangaChaptersResponse => ({
+    ...resp,
+    synopsis: sanitizeSynopsis(resp.synopsis) || undefined,
+    description: sanitizeSynopsis(resp.description) || undefined,
+  });
+
+  // 1. 6h Cache-first lookup (unless user clicked Actualiser)
+  if (!params.refresh && canonicalUrl) {
+    try {
+      const cachedRes = await fetchCachedMangaChapters(canonicalUrl);
+      if (params.signal?.aborted) {
+        return { ok: false, title: params.seriesName, series_url: canonicalUrl, chapters: [] };
+      }
+      if (cachedRes.hit && Array.isArray(cachedRes.chapters) && cachedRes.chapters.length > 0) {
+        return sanitizeResponse({
+          ok: true,
+          title: cachedRes.title || params.seriesName,
+          series_url: cachedRes.series_url || canonicalUrl,
+          synopsis: cachedRes.synopsis,
+          description: cachedRes.description,
+          chapters: cachedRes.chapters,
+          total: cachedRes.total ?? cachedRes.chapters.length,
+          cloudflare_blocked: false,
+          cached: true,
+          cache_source: cachedRes.cache_source || 'extension',
+          cached_at: cachedRes.cached_at,
+          cache_age_sec: cachedRes.cache_age_sec,
+        });
+      }
+    } catch {
+      // Proceed with live fetch if cache endpoint is unreachable
+    }
+  }
+
+  const runExtensionFetch = async (): Promise<MangaChaptersResponse> => {
+    const extRes = await fetchChaptersViaExtension(canonicalUrl, {
+      refresh: params.refresh,
+      signal: params.signal,
+      onStatus: params.onStatus,
+      timeoutMs: params.timeoutMs,
+    });
+    if (extRes.cancelled) {
+      return { ok: false, title: params.seriesName, series_url: canonicalUrl, chapters: [] };
+    }
+    if (extRes.ok && extRes.chapters.length > 0) {
+      if (!extRes.cached && canonicalUrl) {
+        saveCachedMangaChapters({
+          url: canonicalUrl,
+          title: extRes.title || params.seriesName,
+          chapters: extRes.chapters,
+          source: 'extension',
+          pages_scanned: extRes.pagesScanned,
+        }).catch(() => {});
+      }
+      return {
+        ok: true,
+        title: extRes.title || params.seriesName,
+        series_url: canonicalUrl,
+        chapters: extRes.chapters,
+        total: extRes.chapters.length,
+        cloudflare_blocked: false,
+        cached: true,
+        cache_source: 'extension',
+        cache_age_sec: 0,
+      };
+    }
+    return {
+      ok: false,
+      title: extRes.title || params.seriesName,
+      series_url: canonicalUrl,
+      chapters: [],
+      cloudflare_blocked: Boolean(extRes.captchaDetected || extRes.timedOut),
+      error: extRes.error,
+    };
+  };
+
+  // 2. Fast path for known CF hosts when WebtoonSnap is installed
+  if (canonicalUrl && canUseExt && isKnownCloudflareUrl(canonicalUrl)) {
+    return runExtensionFetch();
+  }
+
+  // 3. Backend fetch
+  try {
+    const data = sanitizeResponse(
+      await fetchRemoteSeriesChapters(params.seriesName, canonicalUrl || undefined, {
+        refresh: params.refresh,
+      })
+    );
+    if (params.signal?.aborted) {
+      return { ok: false, title: params.seriesName, series_url: canonicalUrl, chapters: [] };
+    }
+    const isCfOrEmpty =
+      Boolean(data.cloudflare_blocked) ||
+      (data.chapters.length === 0 && Boolean(canonicalUrl));
+    if (isCfOrEmpty && canonicalUrl && canUseExt) {
+      return runExtensionFetch();
+    }
+    return data;
+  } catch (err) {
+    if (params.signal?.aborted) {
+      return { ok: false, title: params.seriesName, series_url: canonicalUrl, chapters: [] };
+    }
+    if (canonicalUrl && canUseExt) {
+      return runExtensionFetch();
+    }
+    if (canonicalUrl && isKnownCloudflareUrl(canonicalUrl)) {
+      return {
+        ok: false,
+        title: params.seriesName,
+        series_url: canonicalUrl,
+        chapters: [],
+        cloudflare_blocked: true,
+        error: err instanceof Error ? err.message : undefined,
+      };
+    }
+    throw err;
+  }
 }

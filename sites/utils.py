@@ -350,6 +350,35 @@ def extract_chapters_from_html(html: str, base_url: str) -> dict:
     return {"title": page_title, "chapters": found}
 
 
+_GENERIC_SITE_SYNOPSIS_RE = re.compile(
+    r"(?:"
+    r"comix\s+is\s+the\s+best\s+site\s+to\s+read"
+    r"|best\s+(?:site|website)\s+to\s+read\s+(?:manga|manhwa|manhua|webtoon|comics?)"
+    r"|read\s+(?:free\s+)?(?:manga|manhwa|manhua|webtoon)s?\s+online\s+(?:for\s+)?free"
+    r"|أفضل\s+موقع\s+لقراءة\s+(?:ال)?(?:مانغا|مانجا|مانهوا|مانها|ويبتون)"
+    r"|(?:كوميكس|comix)\s+هو\s+أفضل\s+موقع"
+    r"|لقراءة\s+(?:ال)?(?:مانغا|مانجا|مانهوا)\s+(?:أون\s*لاين|اون\s*لاين|مجان[اًا])"
+    r")",
+    re.I,
+)
+
+
+def is_generic_site_synopsis(text: Optional[str]) -> bool:
+    """Return True if text is empty or matches generic site-level SEO boilerplate."""
+    clean = (text or "").strip()
+    if not clean:
+        return True
+    return bool(_GENERIC_SITE_SYNOPSIS_RE.search(clean))
+
+
+def sanitize_synopsis(text: Optional[str]) -> str:
+    """Strip synopsis text and drop generic site-level SEO taglines."""
+    clean = (text or "").strip()
+    if not clean or is_generic_site_synopsis(clean):
+        return ""
+    return clean
+
+
 def derive_series_url_from_chapter(chapter_url: str) -> str:
     """Derive a series home/list URL from a single chapter URL."""
     if not chapter_url or not chapter_url.startswith("http"):
@@ -367,12 +396,18 @@ def derive_series_url_from_chapter(chapter_url: str) -> str:
         title_id = (qs.get("titleId") or [None])[0]
         if title_id:
             return f"https://comic.naver.com/webtoon/list?titleId={title_id}"
+    m_title = re.match(r"^/title/([^/]+)(?:/.*)?$", p.path, re.I)
+    if m_title:
+        return f"{p.scheme}://{p.netloc}/title/{m_title.group(1)}"
+    m_series = re.match(r"^/series/([^/]+)(?:/.*)?$", p.path, re.I)
+    if m_series:
+        return f"{p.scheme}://{p.netloc}/series/{m_series.group(1)}"
     m_ch = re.match(r"^/([a-z0-9-]+?)-(?:chapter|ch|ep)-\d+/?$", p.path, re.I)
     if m_ch:
         return f"{p.scheme}://{p.netloc}/manga/{m_ch.group(1)}/"
-    m_madara = re.match(r"^(/manga/[^/]+/)", p.path, re.I)
+    m_madara = re.match(r"^/manga/([^/]+)(?:/.*)?$", p.path, re.I)
     if m_madara:
-        return f"{p.scheme}://{p.netloc}{m_madara.group(1)}"
+        return f"{p.scheme}://{p.netloc}/manga/{m_madara.group(1)}/"
     return ""
 
 

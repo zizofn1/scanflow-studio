@@ -477,3 +477,88 @@ def test_receive_capture_returns_folder_and_saves_series_chapter(tmp_path, monke
     assert meta["chapter"] == "1"
     assert meta["title"] == "Demo Series — Ch.1"
 
+
+def test_canonical_comix_series_url_derivation_and_cache_hit(tmp_path, monkeypatch):
+    from sites.utils import derive_series_url_from_chapter
+
+    chapter_url = "https://comix.li/title/6wqz-king-of-the-octagon/12345-chapter-86"
+    canonical = "https://comix.li/title/6wqz-king-of-the-octagon"
+    assert derive_series_url_from_chapter(chapter_url) == canonical
+    assert derive_series_url_from_chapter(canonical + "/") == canonical
+    assert derive_series_url_from_chapter("https://asura.example/series/solo-leveling/chapter-10") == "https://asura.example/series/solo-leveling"
+
+    cache_dir = tmp_path / "chapters_cache"
+    cache_dir.mkdir(parents=True)
+
+    monkeypatch.setattr(
+        catalog_router,
+        "get_cached_chapters",
+        lambda url, **kw: ext_cache.get_cached_chapters(url, cache_dir=cache_dir, **kw),
+    )
+    monkeypatch.setattr(
+        catalog_router,
+        "set_cached_chapters",
+        lambda url, **kw: ext_cache.set_cached_chapters(url, cache_dir=cache_dir, **kw),
+    )
+
+    app = FastAPI()
+    app.include_router(catalog_router.router)
+    client = TestClient(app)
+
+    # Populate cache via canonical series URL (as SeriesChaptersModal does)
+    r_save = client.post(
+        "/api/manga/chapters/cache",
+        json={
+            "url": canonical,
+            "title": "King of the Octagon",
+            "synopsis": "Comix is the best site to read manga online for free.",
+            "chapters": [{"url": chapter_url, "title": "Ch.86", "chapter": "86"}],
+            "source": "extension",
+            "pages_scanned": 2,
+        },
+    )
+    assert r_save.status_code == 200
+    assert r_save.json()["series_url"] == canonical
+
+    # Querying cache with a chapter URL MUST hit the canonical series cache AND strip boilerplate synopsis
+    r_hit = client.get("/api/manga/chapters/cache", params={"url": chapter_url})
+    assert r_hit.status_code == 200
+    hit_body = r_hit.json()
+    assert hit_body["hit"] is True
+    assert len(hit_body["chapters"]) == 1
+    assert hit_body["synopsis"] == ""
+
+    # Querying /api/series/remote-chapters with the chapter URL resolves canonically & hits cache
+    called_urls = []
+
+    async def fake_list_chapters_for_url(url, max_pages=30, use_cache=True):
+        called_urls.append((url, use_cache))
+        cached = ext_cache.get_cached_chapters(url, cache_dir=cache_dir)
+        assert cached is not None
+        return cached
+
+    monkeypatch.setattr(catalog_router, "list_chapters_for_url", fake_list_chapters_for_url)
+    r_remote = client.get(
+        "/api/series/remote-chapters",
+        params={"series": "King of the Octagon", "chapter_url": chapter_url},
+    )
+    assert r_remote.status_code == 200
+    assert r_remote.json()["cached"] is True
+    assert r_remote.json()["synopsis"] == ""
+    assert called_urls == [(canonical, True)]
+
+
+def test_generic_site_synopsis_filtered_en_and_ar():
+    from sites.utils import is_generic_site_synopsis, sanitize_synopsis
+
+    assert is_generic_site_synopsis("Comix is the best site to read manga online for free.") is True
+    assert is_generic_site_synopsis("The best website to read manhwa and webtoons!") is True
+    assert is_generic_site_synopsis("كوميكس هو أفضل موقع لقراءة مانغا أون لاين مجانًا") is True
+    assert is_generic_site_synopsis("أفضل موقع لقراءة المانهوا") is True
+    assert sanitize_synopsis("Comix is the best site to read manga.") == ""
+    assert sanitize_synopsis("أفضل موقع لقراءة مانغا") == ""
+
+    real = "A retired MMA champion returns to the octagon to protect his younger brother."
+    assert is_generic_site_synopsis(real) is False
+    assert sanitize_synopsis(real) == real
+

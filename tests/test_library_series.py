@@ -199,3 +199,76 @@ def test_last_chapter_purge_countdown_and_execution(lib_env):
     preview_after = typeset_stage.preview_purge_local_images_sync(purge_after_days=3)
     assert preview_after["to_purge_count"] == 0
     assert preview_after["to_keep"][0]["reason"] == "already_purged"
+
+
+def test_library_series_rejects_generic_seo_synopsis(lib_env):
+    client = lib_env["client"]
+    core_library_series.upsert_library_series(
+        "King of the Octagon",
+        source_url="https://comix.li/title/6wqz-king-of-the-octagon",
+        synopsis="Comix is the best site to read manga online for free.",
+    )
+    core_library_series.upsert_library_series(
+        "Another Series",
+        source_url="https://comix.li/title/xyz-another",
+        synopsis="أفضل موقع لقراءة مانغا",
+    )
+    core_library_series.upsert_library_series(
+        "Real Story",
+        source_url="https://comix.li/title/abc-real",
+        synopsis="A young fighter climbs the underground ranks.",
+    )
+
+    r_list = client.get("/api/library/series")
+    assert r_list.status_code == 200
+    by_name = {s["name"]: s for s in r_list.json()["series"]}
+    assert by_name["King of the Octagon"]["synopsis"] == ""
+    assert by_name["Another Series"]["synopsis"] == ""
+    assert by_name["Real Story"]["synopsis"] == "A young fighter climbs the underground ranks."
+
+
+def test_receive_capture_preserves_cover_url_and_local_series_cover(lib_env, monkeypatch):
+    import base64
+
+    monkeypatch.setattr(captures_router, "record_discover_source", lambda _url: None)
+    monkeypatch.setattr(captures_router, "invalidate_captures_cache", lambda *_a, **_kw: None)
+
+    client = lib_env["client"]
+    captures_dir = lib_env["captures_dir"]
+    covers_dir = lib_env["covers_dir"]
+
+    # Seed a cached poster cover file
+    poster_bytes = b"\xff\xd8\xff\xe0real-poster-bytes"
+    cached_fname = core_library_series.cache_series_cover_bytes(
+        "Poster Series", poster_bytes, ext=".jpg", overwrite=True
+    )
+    assert cached_fname
+    assert (covers_dir / cached_fname).is_file()
+
+    tiny_png = base64.b64encode(b"\x89PNG\r\n\x1a\npage1").decode("ascii")
+    r_cap = client.post(
+        "/api/capture",
+        json={
+            "chapter_folder": "Poster_Series_Ch1",
+            "title": "Poster Series — Ch.1",
+            "url": "https://comix.li/title/poster/1-chapter-1",
+            "series": "Poster Series",
+            "chapter": "1",
+            "cover_url": f"http://127.0.0.1:8000/api/library/series-cover/{cached_fname}",
+            "lang": "en",
+            "slice_index": 1,
+            "filename": "001.png",
+            "image_data_url": f"data:image/png;base64,{tiny_png}",
+        },
+    )
+    assert r_cap.status_code == 200
+    ch_dir = captures_dir / r_cap.json()["folder"]
+    assert (ch_dir / "cover.jpg").read_bytes() == poster_bytes
+
+    meta = core_storage.read_capture_json(ch_dir / "chapter_info.json", {})
+    assert meta["cover_url"] == f"/api/library/series-cover/{cached_fname}"
+
+    r_list = client.get("/api/captures")
+    assert r_list.status_code == 200
+    cap_item = next(c for c in r_list.json()["chapters"] if c["folder"] == r_cap.json()["folder"])
+    assert cap_item["cover_url"] == f"/captures/{ch_dir.name}/cover.jpg"

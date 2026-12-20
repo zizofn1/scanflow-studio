@@ -28,13 +28,18 @@ import type {
 import { formatChapterLabel, parseChapterNumber } from '../../utils/grouping';
 import { CoverImage } from '../CoverImage';
 import {
-  fetchRemoteSeriesChapters,
   fetchSeriesCover,
   fetchSeriesFlagged,
   getChapterExportUrl,
   getSeriesExportUrl,
   syncCaptureToDrive,
 } from '../../services/api';
+import { useExtensionVersion } from '../../hooks/useExtensionVersion';
+import {
+  fetchRemoteChaptersWithFallback,
+  isWebtoonSnapInstalled,
+  type ExtChaptersPhase,
+} from '../../utils/extensionBridge';
 import { RemoteChapters } from './RemoteChapters';
 
 export const SERIES_TAGS = ['En cours', 'Préféré', 'Terminé', 'À lire', 'En pause'] as const;
@@ -87,6 +92,7 @@ export function SeriesDetail({
   onRemoveFromLibrary,
   onNotify,
 }: SeriesDetailProps) {
+  const extVersion = useExtensionVersion();
   const [checkedFolders, setCheckedFolders] = useState<string[]>([]);
   const [chapterSortAsc, setChapterSortAsc] = useState<boolean>(false);
   const [batchBusy, setBatchBusy] = useState(false);
@@ -105,6 +111,14 @@ export function SeriesDetail({
   const [remoteData, setRemoteData] = useState<MangaChaptersResponse | null>(null);
   const [loadingRemote, setLoadingRemote] = useState(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
+  const [remoteExtPhase, setRemoteExtPhase] = useState<ExtChaptersPhase>({ phase: 'idle', message: '' });
+  const remoteAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      remoteAbortRef.current?.abort();
+    };
+  }, []);
 
   const chapterFoldersKey = series.chapters.map((c) => c.folder).join(',');
 
@@ -182,19 +196,41 @@ export function SeriesDetail({
     }
   };
 
-  const loadRemoteChapters = useCallback(async () => {
+  const loadRemoteChapters = useCallback(async (refresh = false) => {
+    remoteAbortRef.current?.abort();
+    const controller = new AbortController();
+    remoteAbortRef.current = controller;
     setLoadingRemote(true);
     setRemoteError(null);
+    setRemoteExtPhase({ phase: 'idle', message: '' });
     try {
       const sampleUrl = series.chapters.find((c) => c.url)?.url || series.sourceUrl || '';
-      const data = await fetchRemoteSeriesChapters(series.name, sampleUrl);
-      setRemoteData(data);
+      const data = await fetchRemoteChaptersWithFallback({
+        seriesName: series.name,
+        rawUrl: sampleUrl,
+        refresh,
+        extensionInstalled: extVersion.installed || isWebtoonSnapInstalled(),
+        signal: controller.signal,
+        onStatus: (st) => {
+          if (!controller.signal.aborted) {
+            setRemoteExtPhase(st);
+          }
+        },
+      });
+      if (!controller.signal.aborted) {
+        setRemoteData(data);
+      }
     } catch (err) {
-      setRemoteError(err instanceof Error ? err.message : 'Erreur lors du chargement du site original');
+      if (!controller.signal.aborted) {
+        setRemoteError(err instanceof Error ? err.message : 'Erreur lors du chargement du site original');
+      }
     } finally {
-      setLoadingRemote(false);
+      if (!controller.signal.aborted) {
+        setLoadingRemote(false);
+        setRemoteExtPhase({ phase: 'idle', message: '' });
+      }
     }
-  }, [series.chapters, series.name, series.sourceUrl]);
+  }, [extVersion.installed, series.chapters, series.name, series.sourceUrl]);
 
   useEffect(() => {
     if (series.chapters.length === 0 && !remoteData && !loadingRemote && !remoteError) {
@@ -615,8 +651,12 @@ export function SeriesDetail({
             remoteData={remoteData}
             loading={loadingRemote}
             error={remoteError}
+            extPhase={remoteExtPhase}
             onRetry={() => {
-              void loadRemoteChapters();
+              void loadRemoteChapters(false);
+            }}
+            onRefresh={() => {
+              void loadRemoteChapters(true);
             }}
             onRefreshCaptures={onRefreshCaptures}
             onNotify={onNotify}

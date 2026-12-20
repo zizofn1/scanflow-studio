@@ -36,7 +36,12 @@ from sites import (
     list_chapters_for_url,
 )
 from sites.health import get_sites_health_report, run_sites_health_audit
-from sites.utils import derive_series_url_from_chapter, enrich_latest_items, extract_chapters_from_html
+from sites.utils import (
+    derive_series_url_from_chapter,
+    enrich_latest_items,
+    extract_chapters_from_html,
+    sanitize_synopsis,
+)
 from sites.discovery import analyze_site_url
 
 router = APIRouter()
@@ -301,6 +306,7 @@ async def get_series_remote_chapters(
     series: str = Query(..., description="Series name"),
     sample_url: str = Query("", description="Any known chapter/series URL"),
     chapter_url: str = Query("", description="Alias for sample_url"),
+    refresh: bool = Query(False, description="Bypass 6h chapter cache"),
 ):
     """Find the series on its original source site (or via search) and return all remote chapters."""
     eff_url = (chapter_url or sample_url or "").strip()
@@ -315,7 +321,13 @@ async def get_series_remote_chapters(
             target_url = results[0].get("url") or ""
     if not target_url:
         raise HTTPException(status_code=404, detail=f"Impossible de trouver '{series}' sur les sites sources.")
-    return await list_manga_chapters(url=target_url, max_pages=10)
+    res = await list_manga_chapters(url=target_url, max_pages=10, refresh=refresh)
+    if isinstance(res, dict):
+        if "synopsis" in res:
+            res["synopsis"] = sanitize_synopsis(res.get("synopsis"))
+        if "description" in res:
+            res["description"] = sanitize_synopsis(res.get("description"))
+    return res
 
 
 @router.get("/api/catalog/tags")
@@ -527,15 +539,29 @@ async def list_manga_chapters(
     refresh: bool = Query(False, description="Bypass 6h chapter cache"),
 ):
     """Scrapes ALL chapter links across paginated manga series pages (with 6h cache)."""
-    return await list_chapters_for_url(url, max_pages=max_pages, use_cache=not refresh)
+    eff_url = derive_series_url_from_chapter(url) or url
+    res = await list_chapters_for_url(eff_url, max_pages=max_pages, use_cache=not refresh)
+    if isinstance(res, dict):
+        if "synopsis" in res:
+            res["synopsis"] = sanitize_synopsis(res.get("synopsis"))
+        if "description" in res:
+            res["description"] = sanitize_synopsis(res.get("description"))
+    return res
 
 
 @router.get("/api/manga/chapters/cache")
 def get_manga_chapters_cache(url: str = Query(..., description="Series URL")):
     """Return cached chapter list if present and within the 6-hour TTL."""
-    cached = get_cached_chapters(url)
+    canonical = derive_series_url_from_chapter(url)
+    cached = get_cached_chapters(canonical) if canonical else None
+    if cached is None and canonical != url:
+        cached = get_cached_chapters(url)
     if cached is None:
         return {"ok": True, "hit": False, "chapters": []}
+    if "synopsis" in cached:
+        cached["synopsis"] = sanitize_synopsis(cached.get("synopsis"))
+    if "description" in cached:
+        cached["description"] = sanitize_synopsis(cached.get("description"))
     return {"ok": True, "hit": True, **cached}
 
 
@@ -547,35 +573,49 @@ def save_manga_chapters_cache(payload: ChapterCacheWriteRequest):
         raise HTTPException(status_code=400, detail="Invalid URL scheme")
     if not payload.chapters:
         raise HTTPException(status_code=400, detail="Chapters list cannot be empty")
+    clean_syn = sanitize_synopsis(payload.synopsis)
+    clean_desc = sanitize_synopsis(payload.description)
+    canonical = derive_series_url_from_chapter(raw_url) or raw_url
     entry = set_cached_chapters(
-        raw_url,
+        canonical,
         chapters=payload.chapters,
         title=payload.title,
-        synopsis=payload.synopsis,
-        description=payload.description,
+        synopsis=clean_syn,
+        description=clean_desc,
         source=payload.source or "extension",
         pages_scanned=max(1, int(payload.pages_scanned or 1)),
     )
     if entry is None:
         raise HTTPException(status_code=400, detail="Unable to cache chapter list")
+    if normalize_series_url(raw_url) != normalize_series_url(canonical):
+        set_cached_chapters(
+            raw_url,
+            chapters=payload.chapters,
+            title=payload.title,
+            synopsis=clean_syn,
+            description=clean_desc,
+            source=payload.source or "extension",
+            pages_scanned=max(1, int(payload.pages_scanned or 1)),
+        )
     alias_url = (payload.alias_url or "").strip()
     if (
         alias_url.startswith(("http://", "https://"))
+        and normalize_series_url(alias_url) != normalize_series_url(canonical)
         and normalize_series_url(alias_url) != normalize_series_url(raw_url)
     ):
         set_cached_chapters(
             alias_url,
             chapters=payload.chapters,
             title=payload.title,
-            synopsis=payload.synopsis,
-            description=payload.description,
+            synopsis=clean_syn,
+            description=clean_desc,
             source=payload.source or "extension",
             pages_scanned=max(1, int(payload.pages_scanned or 1)),
         )
     return {
         "ok": True,
         "cached": True,
-        "series_url": raw_url,
+        "series_url": canonical,
         "total": len(payload.chapters),
         "expires_at": entry["expires_at"],
     }

@@ -26,7 +26,14 @@ import {
   saveCachedMangaChapters,
   trackDownloadJob,
 } from '../services/api';
-import { extractAndImportChapter, isWebtoonSnapInstalled } from '../utils/extensionBridge';
+import {
+  extractAndImportChapter,
+  fetchChaptersViaExtension,
+  isKnownCloudflareUrl,
+  isWebtoonSnapInstalled,
+  sanitizeSynopsis,
+  type ExtChaptersPhase,
+} from '../utils/extensionBridge';
 import { toConcretePipelineLang } from '../utils/lang';
 import {
   applyGroupFilter,
@@ -59,11 +66,7 @@ interface SeriesChaptersModalProps {
   onNotify: (title: string, message: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
-type ExtFetchPhase = {
-  phase: 'idle' | 'background' | 'captcha' | 'paginating';
-  message: string;
-  captchaDetected?: boolean;
-};
+type ExtFetchPhase = ExtChaptersPhase;
 
 const formatCacheAge = (ageSec?: number): string => {
   if (ageSec === undefined || ageSec < 60) return "à l'instant";
@@ -125,101 +128,63 @@ export function SeriesChaptersModal({
 
     const forceRefresh = forceRefreshRef.current;
     forceRefreshRef.current = false;
-    const requestId = `ch_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
+    const controller = new AbortController();
     let cancelled = false;
-    let extFetchActive = false;
-    let extTimeout: ReturnType<typeof setTimeout> | null = null;
     setChaptersData(null);
     setSelectedChapterUrls([]);
     setLoadingChapters(true);
     setExtPhase({ phase: 'idle', message: '' });
 
-    const onExtMsg = (event: MessageEvent) => {
-      const d = event.data;
-      if (!d || typeof d !== 'object' || cancelled) return;
-      if (d.requestId && d.requestId !== requestId) return;
-
-      if (d.type === 'SCANFLOW_EXT_CHAPTERS_STATUS') {
-        setExtPhase({
-          phase: (d.phase as ExtFetchPhase['phase']) || 'background',
-          message: String(d.message || ''),
-          captchaDetected: Boolean(d.captchaDetected),
-        });
-        return;
-      }
-
-      if (d.type !== 'SCANFLOW_EXT_CHAPTERS_RESULT') return;
-      extFetchActive = false;
-      if (extTimeout) clearTimeout(extTimeout);
+    const triggerExtFetch = async (refresh: boolean, fallbackData?: MangaChaptersResponse) => {
+      const extRes = await fetchChaptersViaExtension(series.url, {
+        refresh,
+        signal: controller.signal,
+        onStatus: (st) => {
+          if (!cancelled) setExtPhase(st);
+        },
+      });
+      if (cancelled || extRes.cancelled) return;
       setLoadingChapters(false);
       setExtPhase({ phase: 'idle', message: '' });
 
-      if (d.ok && Array.isArray(d.chapters) && d.chapters.length > 0) {
-        if (!d.cached && series.url) {
-          // Fallback: ensure extension-fetched chapters are persisted in backend 6h cache
+      if (extRes.ok && extRes.chapters.length > 0) {
+        if (!extRes.cached && series.url) {
           saveCachedMangaChapters({
             url: series.url,
-            title: d.title || series.title,
-            chapters: d.chapters,
+            title: extRes.title || series.title,
+            chapters: extRes.chapters,
             source: 'extension',
-            pages_scanned: Number(d.pagesScanned) || 1,
+            pages_scanned: extRes.pagesScanned,
           }).catch(() => {});
         }
         setChaptersData({
           ok: true,
-          title: d.title || series.title,
+          title: extRes.title || series.title,
           series_url: series.url,
-          chapters: d.chapters,
+          chapters: extRes.chapters,
           cloudflare_blocked: false,
           cached: true,
           cache_source: 'extension',
           cache_age_sec: 0,
         });
-        onNotify('WebtoonSnap', `${d.chapters.length} chapitres récupérés via votre navigateur.`, 'success');
+        onNotify('WebtoonSnap', `${extRes.chapters.length} chapitres récupérés via votre navigateur.`, 'success');
       } else {
-        setChaptersData({
-          ok: false,
-          title: d.title || series.title,
-          series_url: series.url,
-          chapters: [],
-          cloudflare_blocked: Boolean(d.captchaDetected || d.cloudflare_blocked),
-        });
-        if (d.error) onNotify('WebtoonSnap', String(d.error), 'warning');
-      }
-    };
-    window.addEventListener('message', onExtMsg);
-
-    const triggerExtFetch = (refresh: boolean, fallbackData?: MangaChaptersResponse) => {
-      extFetchActive = true;
-      setExtPhase({
-        phase: 'background',
-        message: 'Récupération des chapitres via WebtoonSnap (arrière-plan)...',
-        captchaDetected: false,
-      });
-      window.postMessage(
-        {
-          type: 'SCANFLOW_EXT_FETCH_CHAPTERS',
-          payload: {
-            url: series.url,
-            requestId,
-            refresh,
-          },
-        },
-        '*'
-      );
-      extTimeout = setTimeout(() => {
-        if (!cancelled) {
-          extFetchActive = false;
-          setLoadingChapters(false);
-          setExtPhase({ phase: 'idle', message: '' });
-          setChaptersData(
-            fallbackData
-              ? { ...fallbackData, cloudflare_blocked: true }
-              : { ok: false, title: series.title, series_url: series.url, chapters: [], cloudflare_blocked: true }
-          );
+        setChaptersData(
+          extRes.timedOut && fallbackData
+            ? { ...fallbackData, cloudflare_blocked: true }
+            : {
+                ok: false,
+                title: extRes.title || series.title,
+                series_url: series.url,
+                chapters: [],
+                cloudflare_blocked: Boolean(extRes.captchaDetected || extRes.timedOut),
+              }
+        );
+        if (extRes.error && !extRes.timedOut) {
+          onNotify('WebtoonSnap', extRes.error, 'warning');
         }
-      }, 95000);
+      }
     };
 
     const run = async () => {
@@ -233,8 +198,8 @@ export function SeriesChaptersModal({
               ok: true,
               title: cachedRes.title || series.title,
               series_url: cachedRes.series_url || series.url,
-              synopsis: cachedRes.synopsis,
-              description: cachedRes.description,
+              synopsis: sanitizeSynopsis(cachedRes.synopsis) || undefined,
+              description: sanitizeSynopsis(cachedRes.description) || undefined,
               chapters: cachedRes.chapters,
               total: cachedRes.total ?? cachedRes.chapters.length,
               cloudflare_blocked: false,
@@ -253,9 +218,9 @@ export function SeriesChaptersModal({
 
       if (cancelled) return;
 
-      // 2. Fast path for comix.li when WebtoonSnap extension is installed
-      if (/comix\.li/i.test(series.url || '') && extVersion.installed) {
-        triggerExtFetch(forceRefresh);
+      // 2. Fast path for known CF hosts when WebtoonSnap extension is installed
+      if (isKnownCloudflareUrl(series.url || '') && extVersion.installed) {
+        await triggerExtFetch(forceRefresh);
         return;
       }
 
@@ -265,9 +230,9 @@ export function SeriesChaptersModal({
         if (cancelled) return;
         const isCf =
           Boolean(data.cloudflare_blocked) ||
-          (data.chapters.length === 0 && /comix\.li/i.test(series.url || ''));
+          (data.chapters.length === 0 && isKnownCloudflareUrl(series.url || ''));
         if (isCf && series.url && extVersion.installed) {
-          triggerExtFetch(forceRefresh, data);
+          await triggerExtFetch(forceRefresh, data);
           return;
         }
         setChaptersData(data);
@@ -280,18 +245,11 @@ export function SeriesChaptersModal({
       }
     };
 
-    run();
+    void run();
 
     return () => {
       cancelled = true;
-      if (extFetchActive) {
-        window.postMessage(
-          { type: 'SCANFLOW_EXT_CANCEL_FETCH_CHAPTERS', payload: { requestId } },
-          '*'
-        );
-      }
-      if (extTimeout) clearTimeout(extTimeout);
-      window.removeEventListener('message', onExtMsg);
+      controller.abort();
     };
   }, [series, refreshTrigger, extVersion.installed, onNotify]);
 
@@ -547,9 +505,10 @@ export function SeriesChaptersModal({
     );
   };
 
-  const synopsis =
+  const synopsis = sanitizeSynopsis(
     (chaptersData as { synopsis?: string; description?: string } | null)?.synopsis ||
-    (chaptersData as { synopsis?: string; description?: string } | null)?.description;
+    (chaptersData as { synopsis?: string; description?: string } | null)?.description
+  );
 
   const allVisibleSelected =
     visibleChapters.length > 0 && visibleChapters.every((c) => selectedChapterUrls.includes(c.url));

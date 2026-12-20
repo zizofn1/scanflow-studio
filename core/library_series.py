@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import core.config as core_config
 from core.storage import atomic_write_json, read_capture_json, safe_segment
+from sites.utils import sanitize_synopsis
 import vault
 
 logger = logging.getLogger(__name__)
@@ -207,7 +208,7 @@ def _merge_entry(
     eff_source_url = (source_url or "").strip() or str(prev.get("source_url") or "").strip()
     eff_source_id = (source_id or "").strip() or str(prev.get("source_id") or "").strip()
     eff_lang = (lang or "").strip() or str(prev.get("lang") or "").strip()
-    eff_synopsis = (synopsis or "").strip() or str(prev.get("synopsis") or "").strip()
+    eff_synopsis = sanitize_synopsis(synopsis) or sanitize_synopsis(str(prev.get("synopsis") or ""))
     eff_local_cover = (local_cover_file or "").strip() or str(prev.get("local_cover_file") or "").strip()
 
     if eff_local_cover:
@@ -395,7 +396,11 @@ def list_library_series() -> List[Dict[str, Any]]:
 
     with _library_series_lock:
         data = _read_registry_unlocked()
-        items = [dict(v) for v in data.values()]
+        items = []
+        for v in data.values():
+            entry = dict(v)
+            entry["synopsis"] = sanitize_synopsis(str(entry.get("synopsis") or ""))
+            items.append(entry)
 
     items.sort(key=lambda x: str(x.get("updated_at") or x.get("added_at") or ""), reverse=True)
     return items

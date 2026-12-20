@@ -694,6 +694,7 @@ if (!window.__WEBTOON_SNAP_V2__) {
             title,
             series,
             chapter,
+            coverUrl: payload?.coverUrl || payload?.cover_url || '',
             lang: payload?.lang || 'korean',
             strategy: payload?.strategy || 'auto',
             outputMode: payload?.outputMode || 'original',
