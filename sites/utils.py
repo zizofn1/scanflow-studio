@@ -829,18 +829,50 @@ async def playwright_extract_images(
             return _cf_result(init_title, page.url)
 
         await page.wait_for_timeout(1500)
-        await page.evaluate("""async () => {
-            const maxSteps = 40;
-            const maxMs = 6000;
+        scrolled_urls = await page.evaluate("""async () => {
+            const maxSteps = 120;
+            const maxMs = 15000;
+            const step = 2500;
             const started = Date.now();
-            const totalH = Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0);
-            const step = Math.max(1200, Math.ceil((totalH + 1200) / maxSteps));
-            for (let i = 0, y = 0; i < maxSteps && y < totalH + step; i++, y += step) {
+            const collected = new Set();
+            const attrs = ["data-url", "data-src", "data-lazy-src", "data-original", "data-cfsrc"];
+            const junkRe = /bg_transparency|spinner|loading|blank|pixel|\/covers?\/|cover\.mihumh\.top/i;
+            const collect = () => {
+                for (const i of document.querySelectorAll("img")) {
+                    let u = "";
+                    for (const a of attrs) {
+                        const v = (i.getAttribute(a) || "").trim();
+                        if (v && /^https?:/i.test(v) && !junkRe.test(v)) { u = v; break; }
+                    }
+                    if (!u) {
+                        const s = (i.currentSrc || i.getAttribute("src") || "").trim();
+                        if (s && /^https?:/i.test(s) && !junkRe.test(s)) u = s;
+                    }
+                    if (u) collected.add(u);
+                }
+            };
+            let lastH = Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0);
+            let stable = 0;
+            for (let i = 0; i < maxSteps; i++) {
                 if (Date.now() - started > maxMs) break;
-                window.scrollTo(0, y);
+                const scrollH = Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0);
+                const nextY = Math.min((window.scrollY || 0) + step, Math.max(0, scrollH - window.innerHeight));
+                window.scrollTo(0, nextY);
                 await new Promise(r => setTimeout(r, 90));
+                collect();
+                const afterH = Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0);
+                if (window.scrollY + window.innerHeight >= afterH - 50) {
+                    if (Math.abs(afterH - lastH) <= 10) stable += 1;
+                    else stable = 0;
+                    if (stable >= 2) break;
+                } else {
+                    stable = 0;
+                }
+                lastH = afterH;
             }
-            window.scrollTo(0, document.body?.scrollHeight || totalH);
+            window.scrollTo(0, Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0));
+            collect();
+            return Array.from(collected);
         }""")
         await page.wait_for_timeout(1000)
         title = await page.title()
@@ -879,12 +911,16 @@ async def playwright_extract_images(
                 .filter(x => x.url);
         }""")
         clean_dom = [x for x in dom_images if isinstance(x, dict) and x.get("url") and not AD_RE.search(x["url"])]
+        clean_scrolled = [u for u in (scrolled_urls or []) if isinstance(u, str) and not AD_RE.search(u)]
         clean_int = [u for u in intercepted_images if isinstance(u, str) and not AD_RE.search(u)]
-        flat_imgs = [
-            x["url"] if isinstance(x, dict) and x.get("url") else x
-            for x in (clean_dom if len(clean_dom) >= len(clean_int) else clean_int)
-            if (isinstance(x, dict) and x.get("url")) or isinstance(x, str)
-        ]
+        if len(clean_scrolled) > len(clean_dom) and len(clean_scrolled) >= len(clean_int):
+            flat_imgs = clean_scrolled
+        else:
+            flat_imgs = [
+                x["url"] if isinstance(x, dict) and x.get("url") else x
+                for x in (clean_dom if len(clean_dom) >= len(clean_int) else clean_int)
+                if (isinstance(x, dict) and x.get("url")) or isinstance(x, str)
+            ]
         if not flat_imgs and detect_cloudflare(body=html[:8000], title=title):
             return _cf_result(title, final_url)
         return {
@@ -967,18 +1003,50 @@ async def playwright_extract_images(
                             "error": f"Playwright extract timed out after {overall_timeout:.1f}s",
                         }
                     pg.wait_for_timeout(1500)
-                    pg.evaluate("""async () => {
-                        const maxSteps = 40;
-                        const maxMs = 6000;
+                    scrolled_sync = pg.evaluate("""async () => {
+                        const maxSteps = 120;
+                        const maxMs = 15000;
+                        const step = 2500;
                         const started = Date.now();
-                        const totalH = Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0);
-                        const step = Math.max(1200, Math.ceil((totalH + 1200) / maxSteps));
-                        for (let i = 0, y = 0; i < maxSteps && y < totalH + step; i++, y += step) {
+                        const collected = new Set();
+                        const attrs = ["data-url", "data-src", "data-lazy-src", "data-original", "data-cfsrc"];
+                        const junkRe = /bg_transparency|spinner|loading|blank|pixel|\/covers?\/|cover\.mihumh\.top/i;
+                        const collect = () => {
+                            for (const i of document.querySelectorAll("img")) {
+                                let u = "";
+                                for (const a of attrs) {
+                                    const v = (i.getAttribute(a) || "").trim();
+                                    if (v && /^https?:/i.test(v) && !junkRe.test(v)) { u = v; break; }
+                                }
+                                if (!u) {
+                                    const s = (i.currentSrc || i.getAttribute("src") || "").trim();
+                                    if (s && /^https?:/i.test(s) && !junkRe.test(s)) u = s;
+                                }
+                                if (u) collected.add(u);
+                            }
+                        };
+                        let lastH = Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0);
+                        let stable = 0;
+                        for (let i = 0; i < maxSteps; i++) {
                             if (Date.now() - started > maxMs) break;
-                            window.scrollTo(0, y);
+                            const scrollH = Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0);
+                            const nextY = Math.min((window.scrollY || 0) + step, Math.max(0, scrollH - window.innerHeight));
+                            window.scrollTo(0, nextY);
                             await new Promise(r => setTimeout(r, 90));
+                            collect();
+                            const afterH = Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0);
+                            if (window.scrollY + window.innerHeight >= afterH - 50) {
+                                if (Math.abs(afterH - lastH) <= 10) stable += 1;
+                                else stable = 0;
+                                if (stable >= 2) break;
+                            } else {
+                                stable = 0;
+                            }
+                            lastH = afterH;
                         }
-                        window.scrollTo(0, document.body?.scrollHeight || totalH);
+                        window.scrollTo(0, Math.max(document.body?.scrollHeight || 0, document.documentElement?.scrollHeight || 0));
+                        collect();
+                        return Array.from(collected);
                     }""")
                     pg.wait_for_timeout(1000)
                     t = pg.title()
@@ -992,7 +1060,7 @@ async def playwright_extract_images(
                     }""")
                     junk_pat = re.compile(r"bg_transparency|spinner|loading|blank|pixel|/covers?/|cover\.mihumh\.top", re.I)
                     merged = list(dict.fromkeys([
-                        x for x in (dom_imgs + img_urls)
+                        x for x in ((scrolled_sync or []) + dom_imgs + img_urls)
                         if x.startswith("http") and not AD_RE.search(x) and not junk_pat.search(x)
                     ]))
                     if not merged and detect_cloudflare(body=(pg.content() or "")[:8000], title=t):

@@ -81,11 +81,94 @@ def test_import_chapter_forwards_referer_and_saves_images(isolated_app, monkeypa
     assert resp.status_code == 200
     body = resp.json()
     assert body["ok"] is True
+    assert body["requested_count"] == 2
     assert body["saved_count"] == 2
+    assert body["failed_count"] == 0
     assert body["capture"]["image_count"] == 2
     assert ("https://cdn.example/page1.png", "https://comix.li/title/demo/1-chapter-1") in seen_referers
     assert ("https://cdn.example/page2.png", "https://comix.li/title/demo/1-chapter-1") in seen_referers
     assert ("https://cdn.example/cover.png", "https://comix.li/title/demo/1-chapter-1") in seen_referers
+
+
+def test_import_chapter_retries_transient_failure_and_reports_counts(isolated_app, monkeypatch):
+    attempts: dict[str, int] = {}
+
+    async def _fake_sleep(_delay):
+        return None
+
+    async def _fake_fetch_flaky(client, url, referer="", min_bytes=200):
+        attempts[url] = attempts.get(url, 0) + 1
+        # Simulate transient failure on first attempt for page2, succeeds on retry
+        if url.endswith("page2.png") and attempts[url] == 1:
+            return None
+        return _FAKE_PNG + b"\x00" * 600, "image/png", ".png"
+
+    monkeypatch.setattr(captures_router, "fetch_image_bytes_smart", _fake_fetch_flaky)
+    monkeypatch.setattr(captures_router.asyncio, "sleep", _fake_sleep)
+
+    client = TestClient(isolated_app["app"])
+    resp = client.post(
+        "/api/chapters/import",
+        json={
+            "title": "Retry Test Ch.4",
+            "url": "https://comix.li/title/demo/4-chapter-4",
+            "referer": "https://comix.li/title/demo/4-chapter-4",
+            "lang": "en",
+            "series": "Retry Demo",
+            "chapter": "4",
+            "images": [
+                {"url": "https://cdn.example/page1.png"},
+                {"url": "https://cdn.example/page2.png"},
+                {"url": "https://cdn.example/page3.png"},
+            ],
+        },
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["requested_count"] == 3
+    assert body["saved_count"] == 3
+    assert body["failed_count"] == 0
+    assert attempts["https://cdn.example/page2.png"] == 2
+
+
+def test_import_chapter_reports_partial_failed_count_when_above_threshold(isolated_app, monkeypatch):
+    async def _fake_sleep(_delay):
+        return None
+
+    async def _fake_fetch_partial_ok(client, url, referer="", min_bytes=200):
+        if url.endswith("page3.png"):
+            return None
+        return _FAKE_PNG + b"\x00" * 600, "image/png", ".png"
+
+    monkeypatch.setattr(captures_router, "fetch_image_bytes_smart", _fake_fetch_partial_ok)
+    monkeypatch.setattr(captures_router.asyncio, "sleep", _fake_sleep)
+
+    client = TestClient(isolated_app["app"])
+    resp = client.post(
+        "/api/chapters/import",
+        json={
+            "title": "Partial OK Ch.5",
+            "url": "https://comix.li/title/demo/5-chapter-5",
+            "referer": "https://comix.li/title/demo/5-chapter-5",
+            "lang": "en",
+            "series": "Retry Demo",
+            "chapter": "5",
+            "images": [
+                {"url": "https://cdn.example/page1.png"},
+                {"url": "https://cdn.example/page2.png"},
+                {"url": "https://cdn.example/page3.png"},
+            ],
+        },
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["requested_count"] == 3
+    assert body["saved_count"] == 2
+    assert body["failed_count"] == 1
 
 
 def test_import_chapter_returns_cdn_blocked_and_cleans_up_on_403_or_majority_failure(

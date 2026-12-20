@@ -270,7 +270,20 @@ async def import_chapter(req: ImportChapterRequest):
     url_items_count = sum(
         1 for item in req.images if item.url and not (item.data_url and "," in item.data_url)
     )
-    sem = asyncio.Semaphore(10)
+    sem = asyncio.Semaphore(6)
+    retry_delays = (0.5, 1.2)
+
+    async def _fetch_with_retry(client: httpx.AsyncClient, target_url: str, ref: str):
+        for attempt in range(len(retry_delays) + 1):
+            try:
+                fetched = await fetch_image_bytes_smart(client, target_url, referer=ref, min_bytes=200)
+                if fetched:
+                    return fetched
+            except (httpx.TimeoutException, httpx.TransportError, OSError) as exc:
+                logger.warning("Transient error fetching %s (attempt %d): %s", target_url, attempt + 1, exc)
+            if attempt < len(retry_delays):
+                await asyncio.sleep(retry_delays[attempt])
+        return None
 
     async def _fetch_one(client: httpx.AsyncClient, idx: int, item: ImportImageItem):
         img_bytes = None
@@ -288,7 +301,7 @@ async def import_chapter(req: ImportChapterRequest):
                 return None
             ref = item_ref or req_ref or eff_referer or infer_referer(target_url, req.url)
             async with sem:
-                fetched = await fetch_image_bytes_smart(client, target_url, referer=ref, min_bytes=200)
+                fetched = await _fetch_with_retry(client, target_url, ref)
                 if fetched:
                     img_bytes, _ct, ext = fetched
         if img_bytes:
@@ -312,12 +325,21 @@ async def import_chapter(req: ImportChapterRequest):
             except Exception:
                 pass
     saved_files = [r for r in results if r is not None]
+    requested_count = len(req.images)
+    saved_count = len(saved_files)
+    failed_count = requested_count - saved_count
 
-    if not saved_files or (url_items_count >= 2 and len(saved_files) < url_items_count * 0.5):
+    if failed_count > 0:
+        logger.warning(
+            "Chapter import %s partial failure: %d/%d saved (%d failed)",
+            folder, saved_count, requested_count, failed_count,
+        )
+
+    if not saved_files or (url_items_count >= 2 and saved_count < url_items_count * 0.5):
         await asyncio.to_thread(shutil.rmtree, target_dir, True)
         raise HTTPException(
             status_code=502,
-            detail=f"CDN_BLOCKED: Failed to download/decode images ({len(saved_files)}/{len(req.images)} saved)",
+            detail=f"CDN_BLOCKED: Failed to download/decode images ({saved_count}/{requested_count} saved)",
             headers={"X-Import-Error-Code": "cdn_blocked"},
         )
 
@@ -339,8 +361,8 @@ async def import_chapter(req: ImportChapterRequest):
         "chapter": req.chapter or "",
         "url": req.url or "",
         "lang": req.lang.value,
-        "image_count": len(saved_files),
-        "raw_count": len(saved_files),
+        "image_count": saved_count,
+        "raw_count": saved_count,
         "has_prepared": False,
         "has_ocr": False,
         "has_translation": False,
@@ -350,7 +372,14 @@ async def import_chapter(req: ImportChapterRequest):
         "cover_url": cover_url_out,
         "drive_status": "uploading" if gdrive_ok else "",
     }
-    return {"ok": True, "folder": folder, "saved_count": len(saved_files), "capture": capture_summary}
+    return {
+        "ok": True,
+        "folder": folder,
+        "requested_count": requested_count,
+        "saved_count": saved_count,
+        "failed_count": failed_count,
+        "capture": capture_summary,
+    }
 
 
 def _build_capture_summary(d: Path) -> dict:

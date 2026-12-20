@@ -5,6 +5,7 @@ if (!window.__WEBTOON_SNAP_V2__) {
   let scrollbarStyleEl = null;
   let activeScrollContainer = null;
   let pickerCleanup = null;
+  let scrollAbortRequested = false;
 
   const JUNK_URL_RE = /(logo|avatar|icon|favicon|banner|discord|patreon|ko-fi|kofi|paypal|facebook|twitter|ads|doubleclick|googlesyndication|gravatar|emoji|spinner|loading|loader|placeholder|bg_transparency|blank\.gif|pixel\.gif|1x1|comment|\/covers?\/|cover\.mihumh\.top)/i;
 
@@ -15,12 +16,16 @@ if (!window.__WEBTOON_SNAP_V2__) {
     '#_imageList img',                   // Webtoons
     '.chapter-content img',
     '.reader-content img',
+    'div.reader img',
+    'div.chapter-images img',
     '.vung-doc img',
     '.page-break img',
     '#chapter-content img',
     '.comic-page img',
     '[data-chapter-pages] img',
-    '.viewer_lst img'
+    '.viewer_lst img',
+    '#__nuxt main img',
+    '[class*="chapter-images"] img'
   ];
 
   function resolveUrl(raw) {
@@ -104,8 +109,8 @@ if (!window.__WEBTOON_SNAP_V2__) {
         }
       }
 
-      // 3. Next.js __NEXT_DATA__
-      if (sc.id === '__NEXT_DATA__') {
+      // 3. Next.js __NEXT_DATA__ / Nuxt __NUXT_DATA__
+      if (sc.id === '__NEXT_DATA__' || sc.id === '__NUXT_DATA__') {
         try {
           const data = JSON.parse(text);
           const found = [];
@@ -113,7 +118,10 @@ if (!window.__WEBTOON_SNAP_V2__) {
             if (!node) return;
             if (Array.isArray(node)) {
               const imgStrings = node.filter(
-                (x) => typeof x === 'string' && /^https?:\/\/.+\.(jpg|jpeg|png|webp|avif)(\?|$)/i.test(x)
+                (x) =>
+                  typeof x === 'string' &&
+                  /^https?:\/\/.+\.(jpg|jpeg|png|webp|avif)(\?|$)/i.test(x) &&
+                  !JUNK_URL_RE.test(x)
               );
               if (imgStrings.length >= 3 && imgStrings.length > found.length) {
                 found.length = 0;
@@ -181,9 +189,20 @@ if (!window.__WEBTOON_SNAP_V2__) {
       const w = img.naturalWidth || Math.round(r.width) || Number(img.getAttribute('width')) || 0;
       const h = img.naturalHeight || Math.round(r.height) || Number(img.getAttribute('height')) || 0;
 
-      // Keep loaded large images OR unloaded lazy-loaded images with data-src
-      const hasLazyAttr = Boolean(img.getAttribute('data-src') || img.getAttribute('data-original') || img.getAttribute('data-lazy-src'));
-      if ((w >= 320 && h >= 180) || (w === 0 && hasLazyAttr)) {
+      // Keep loaded large images OR unloaded lazy/decoding images (naturalWidth === 0)
+      // Only reject known tiny icons whose natural dimensions are already loaded.
+      const natW = img.naturalWidth || 0;
+      const natH = img.naturalHeight || 0;
+      const isKnownTiny = (natW > 0 && natW < 320) || (natH > 0 && natH < 180);
+      if (isKnownTiny) continue;
+
+      const hasLazyAttr = Boolean(
+        img.getAttribute('data-src') ||
+        img.getAttribute('data-original') ||
+        img.getAttribute('data-lazy-src') ||
+        img.getAttribute('data-url')
+      );
+      if ((w >= 320 && h >= 180) || natW === 0 || hasLazyAttr) {
         candidates.push({ url, w, h });
       }
     }
@@ -448,6 +467,7 @@ if (!window.__WEBTOON_SNAP_V2__) {
 
   const HANDLED_CONTENT_TYPES = new Set([
     'PING',
+    'STOP_CAPTURE',
     'SCAN_PAGE',
     'SCROLL_AND_LOAD_IMAGES',
     'START_PICKER',
@@ -468,6 +488,12 @@ if (!window.__WEBTOON_SNAP_V2__) {
         return;
       }
 
+      if (msg.type === 'STOP_CAPTURE') {
+        scrollAbortRequested = true;
+        sendResponse({ ok: true });
+        return;
+      }
+
       if (msg.type === 'SCAN_PAGE') {
         sendResponse(scanChapterMedia());
         return;
@@ -475,28 +501,85 @@ if (!window.__WEBTOON_SNAP_V2__) {
 
       if (msg.type === 'SCROLL_AND_LOAD_IMAGES') {
         const waitMs = (ms) => new Promise((r) => setTimeout(r, ms));
+        scrollAbortRequested = false;
         forceEagerLoadImages();
+
+        // Fast-path: if embedded scripts (e.g., __NUXT_DATA__, __NEXT_DATA__, ts_reader, imgHttps)
+        // already expose a complete chapter image array, collect it immediately.
+        const scriptUrls = extractFromScripts().filter((u) => !JUNK_URL_RE.test(u));
+        if (scriptUrls.length >= 3) {
+          const canvases = Array.from(document.querySelectorAll('canvas')).filter((cv) => {
+            const r = cv.getBoundingClientRect();
+            return Math.max(cv.width, r.width) >= 280 && Math.max(cv.height, r.height) >= 180;
+          });
+          sendResponse(buildScanResult(scriptUrls, canvases.length, 'script-json'));
+          return;
+        }
+
         const prevContainer = activeScrollContainer;
         activeScrollContainer = findScrollContainer();
-        const maxSteps = 30;
-        const maxTotalMs = 5000;
+        const collectedUrls = new Set();
+        const collectCurrent = () => {
+          const partial = scanChapterMedia();
+          if (Array.isArray(partial?.images)) {
+            for (const u of partial.images) {
+              if (u && !JUNK_URL_RE.test(u)) collectedUrls.add(u);
+            }
+          }
+        };
+
+        collectCurrent();
+
+        const maxSteps = 250;
+        const maxTotalMs = 35000;
         const started = Date.now();
-        let y = 0;
+        let lastScrollHeight = getScrollMetrics().scrollHeight;
+        let stableBottomCount = 0;
+
         for (let step = 0; step < maxSteps; step++) {
-          if (Date.now() - started > maxTotalMs) break;
+          if (scrollAbortRequested || Date.now() - started > maxTotalMs) break;
           const m = getScrollMetrics();
-          const inc = Math.max(500, Math.floor(m.vh * 0.9));
-          y += inc;
-          scrollToY(y);
+          const inc = Math.max(Math.floor(m.vh * 1.5), 1400);
+          const nextY = Math.min(m.scrollY + inc, Math.max(0, m.scrollHeight - m.vh));
+          scrollToY(nextY);
           forceEagerLoadImages();
-          await waitMs(100);
-          if (y >= m.scrollHeight) break;
+          await waitMs(120);
+          collectCurrent();
+
+          const after = getScrollMetrics();
+          const atBottom = after.scrollY + after.vh >= after.scrollHeight - 50;
+          if (atBottom) {
+            if (Math.abs(after.scrollHeight - lastScrollHeight) <= 10) {
+              stableBottomCount += 1;
+            } else {
+              stableBottomCount = 0;
+            }
+            if (stableBottomCount >= 2) break;
+          } else {
+            stableBottomCount = 0;
+          }
+          lastScrollHeight = after.scrollHeight;
         }
+
         await waitMs(400);
         forceEagerLoadImages();
+        collectCurrent();
         scrollToY(0);
         activeScrollContainer = prevContainer;
-        sendResponse(scanChapterMedia());
+
+        const finalScan = scanChapterMedia();
+        const merged = Array.from(new Set([...collectedUrls, ...(finalScan.images || [])]));
+        sendResponse({
+          ...finalScan,
+          images: merged,
+          imgCount: merged.length,
+          recommended:
+            finalScan.canvasCount >= 2 && merged.length < finalScan.canvasCount
+              ? 'screenshot'
+              : merged.length >= 2
+                ? 'direct'
+                : 'screenshot'
+        });
         return;
       }
 
