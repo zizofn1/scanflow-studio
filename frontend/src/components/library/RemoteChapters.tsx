@@ -75,6 +75,7 @@ export function RemoteChapters({
                   (a, b) => parseChapterNumber(a.chapter, a.title) - parseChapterNumber(b.chapter, b.title)
                 );
                 setRemoteBatchProg({ cur: 0, tot: targets.length });
+                let importedAny = false;
                 for (let i = 0; i < targets.length; i++) {
                   const ch = targets[i];
                   setRemoteBatchProg({ cur: i + 1, tot: targets.length });
@@ -91,11 +92,14 @@ export function RemoteChapters({
                         cover_url: series.coverUrl || undefined,
                         images: ext.images.map((u) => ({ url: u })),
                       });
-                      onRefreshCaptures?.();
+                      importedAny = true;
                     }
                   } catch {
                     // continue
                   }
+                }
+                if (importedAny) {
+                  await onRefreshCaptures?.();
                 }
                 setImportingRemoteUrl(null);
                 setRemoteBatchProg(null);
@@ -120,6 +124,7 @@ export function RemoteChapters({
                 );
                 const lang = toConcretePipelineLang(series.lang);
                 setRemoteBatchProg({ cur: 0, tot: targets.length });
+                let importedAny = false;
                 for (let i = 0; i < targets.length; i++) {
                   const ch = targets[i];
                   setRemoteBatchProg({ cur: i + 1, tot: targets.length });
@@ -136,7 +141,7 @@ export function RemoteChapters({
                         cover_url: series.coverUrl || undefined,
                         images: ext.images.map((u) => ({ url: u })),
                       });
-                      onRefreshCaptures?.();
+                      importedAny = true;
                       if (imp?.folder) {
                         await startPipelineJob({
                           folder: imp.folder,
@@ -154,6 +159,9 @@ export function RemoteChapters({
                   } catch {
                     // continue
                   }
+                }
+                if (importedAny) {
+                  await onRefreshCaptures?.();
                 }
                 setImportingRemoteUrl(null);
                 setRemoteBatchProg(null);

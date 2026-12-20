@@ -294,6 +294,8 @@ export function WebtoonView({
                   <img
                     src={src}
                     alt={`${detail.title} — Page ${idx + 1}`}
+                    loading={idx < 4 ? 'eager' : 'lazy'}
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className={`w-full h-auto block ${gapless ? '' : 'rounded-lg shadow-xl'}`}
                   />

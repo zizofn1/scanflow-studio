@@ -134,6 +134,7 @@ export function subscribeToPipelineJob(
   onError?: (err: string) => void
 ): () => void {
   const es = new EventSource(`${API_BASE}/api/jobs/${encodeURIComponent(jobId)}/stream`);
+  const stampedUrls = new Map<number, string>();
   let closed = false;
 
   const closeStream = () => {
@@ -147,12 +148,18 @@ export function subscribeToPipelineJob(
     if (closed) return;
     try {
       const parsed: PipelineJobEvent = JSON.parse(msg.data);
+      const stamp = Date.now();
       const normalized: PipelineJobEvent = {
         ...parsed,
-        completed_pages: (parsed.completed_pages || []).map((p) => ({
-          ...p,
-          url: withCacheBuster(resolveBackendUrl(p.url)),
-        })),
+        completed_pages: (parsed.completed_pages || []).map((p) => {
+          const cached = stampedUrls.get(p.page_idx);
+          if (cached) {
+            return { ...p, url: cached };
+          }
+          const url = withCacheBuster(resolveBackendUrl(p.url), stamp);
+          stampedUrls.set(p.page_idx, url);
+          return { ...p, url };
+        }),
       };
       onEvent(normalized);
       const st = normalized.status as string;

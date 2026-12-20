@@ -48,6 +48,7 @@ const resolveTagCoverUrl = (rawCover: string, sourceUrl: string): string => {
 
 interface LibrarySpaceProps {
   captures: CaptureSummary[];
+  localSeriesGroups?: SeriesGroup[];
   loading: boolean;
   error?: string | null;
   onRetry?: () => void | Promise<void>;
@@ -69,6 +70,7 @@ interface LibrarySpaceProps {
 
 export function LibrarySpace({
   captures,
+  localSeriesGroups,
   loading,
   error,
   onRetry,
@@ -210,8 +212,15 @@ export function LibrarySpace({
   };
 
   const seriesGroups = useMemo(
-    () => mergeLibrarySeries(captures, persistedSeries, catalogTags, resolveTagCoverUrl),
-    [captures, persistedSeries, catalogTags]
+    () =>
+      mergeLibrarySeries(
+        captures,
+        persistedSeries,
+        catalogTags,
+        resolveTagCoverUrl,
+        localSeriesGroups
+      ),
+    [captures, persistedSeries, catalogTags, localSeriesGroups]
   );
 
   const adultSeriesKeys = useMemo(() => {

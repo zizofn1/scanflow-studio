@@ -83,6 +83,7 @@ export function LectureView({
   const restoredForFolderRef = useRef<string | null>(null);
   const confirmedRef = useRef<string | null>(chapter.read_confirmed_at ? chapter.folder : null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<{
     folder: string;
     pct: number;
@@ -176,6 +177,10 @@ export function LectureView({
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('beforeunload', onBeforeUnload);
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
       flushPendingSave();
     };
   }, [chapter.folder, flushPendingSave]);
@@ -230,26 +235,31 @@ export function LectureView({
     /* Pure Distraction-Free Lecture Mode: Eye-Care Themes, Brightness, Auto-Hide HUD & Live Turbo AR */
     <div
       ref={scrollContainerRef}
-      onScroll={(e) => {
+      onScroll={() => {
         if (!chapter?.folder) return;
-        const el = e.currentTarget;
-        const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
-        const pct = Math.min(100, Math.round((el.scrollTop / maxScroll) * 100));
-        setReadProgress(pct);
-        const atBottom =
-          (el.scrollHeight > el.clientHeight + 80 && el.scrollTop + el.clientHeight >= el.scrollHeight - 150) ||
-          pct >= 95;
-        if (atBottom) {
-          if (confirmedRef.current !== chapter.folder) {
-            confirmedRef.current = chapter.folder;
-            saveNow(100);
-            onMarkChapterRead?.();
+        if (scrollRafRef.current !== null) return;
+        scrollRafRef.current = requestAnimationFrame(() => {
+          scrollRafRef.current = null;
+          const el = scrollContainerRef.current;
+          if (!el || !chapter?.folder) return;
+          const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
+          const pct = Math.min(100, Math.round((el.scrollTop / maxScroll) * 100));
+          setReadProgress((prev) => (prev === pct ? prev : pct));
+          const atBottom =
+            (el.scrollHeight > el.clientHeight + 80 && el.scrollTop + el.clientHeight >= el.scrollHeight - 150) ||
+            pct >= 95;
+          if (atBottom) {
+            if (confirmedRef.current !== chapter.folder) {
+              confirmedRef.current = chapter.folder;
+              saveNow(100);
+              onMarkChapterRead?.();
+            } else {
+              scheduleProgressSave(100);
+            }
           } else {
-            scheduleProgressSave(100);
+            scheduleProgressSave(pct);
           }
-        } else {
-          scheduleProgressSave(pct);
-        }
+        });
       }}
       className={`fixed inset-0 z-50 overflow-y-auto transition-colors duration-200 ${
         readerBg === 'warm'

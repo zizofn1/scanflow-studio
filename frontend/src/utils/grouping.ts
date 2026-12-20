@@ -188,11 +188,12 @@ export function mergeLibrarySeries(
   captures: CaptureSummary[],
   persistedSeries: PersistedLibrarySeries[] = [],
   catalogTags: Record<string, CatalogTagEntry> = {},
-  resolveExternalCover?: (rawCover: string, sourceUrl: string) => string
+  resolveExternalCover?: (rawCover: string, sourceUrl: string) => string,
+  precomputedGroups?: SeriesGroup[]
 ): SeriesGroup[] {
   const byKey = new Map<string, SeriesGroup>();
 
-  for (const g of groupCapturesBySeries(captures)) {
+  for (const g of precomputedGroups ?? groupCapturesBySeries(captures)) {
     const key = normalizeSeriesKey(g.name);
     byKey.set(key, { ...g });
   }

@@ -41,12 +41,17 @@ export function SplitCurtainViewer({
       onPointerUp={() => {
         draggingRef.current = false;
       }}
+      onPointerCancel={() => {
+        draggingRef.current = false;
+      }}
       className={`relative select-none overflow-hidden cursor-ew-resize ${className}`}
     >
       {/* Base layer: Arabic Translated */}
       <img
         src={translatedUrl}
         alt={`${alt} (Arabic Typeset)`}
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         draggable={false}
         className="w-full h-auto block"
@@ -60,6 +65,8 @@ export function SplitCurtainViewer({
         <img
           src={originalUrl}
           alt={`${alt} (Original)`}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           draggable={false}
           className="w-full h-full object-cover block"

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cancelPipelineJob, fetchAllJobs } from '../services/api';
 
-export function useJobs(pollIntervalMs = 2000) {
+export function useJobs(activePollMs = 2000, idlePollMs = 12000) {
   const [jobs, setJobs] = useState<Array<Record<string, unknown>>>([]);
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
@@ -27,7 +27,7 @@ export function useJobs(pollIntervalMs = 2000) {
     try {
       const next = await fetchAllJobs(controller.signal);
       if (!mountedRef.current || controller.signal.aborted) return;
-      setJobs(next);
+      setJobs((prev) => (prev.length === 0 && next.length === 0 ? prev : next));
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
@@ -48,15 +48,51 @@ export function useJobs(pollIntervalMs = 2000) {
     [refreshJobs]
   );
 
+  const hasActiveJobs = useMemo(
+    () => jobs.some((j) => j.status === 'running' || j.status === 'queued'),
+    [jobs]
+  );
+
   useEffect(() => {
     void fetchJobsImpl(false);
-    const id = setInterval(() => {
-      void fetchJobsImpl(true);
-    }, pollIntervalMs);
-    return () => {
-      clearInterval(id);
+  }, [fetchJobsImpl]);
+
+  useEffect(() => {
+    const intervalMs = hasActiveJobs ? activePollMs : idlePollMs;
+    let id: ReturnType<typeof setInterval> | null = null;
+
+    const start = () => {
+      if (id !== null || document.hidden) return;
+      id = setInterval(() => {
+        if (!document.hidden) {
+          void fetchJobsImpl(true);
+        }
+      }, intervalMs);
     };
-  }, [pollIntervalMs, fetchJobsImpl]);
+
+    const stop = () => {
+      if (id !== null) {
+        clearInterval(id);
+        id = null;
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        void fetchJobsImpl(true);
+        start();
+      }
+    };
+
+    start();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [hasActiveJobs, activePollMs, idlePollMs, fetchJobsImpl]);
 
   const runningJobsCount = useMemo(
     () => jobs.filter((j) => j.status === 'running').length,

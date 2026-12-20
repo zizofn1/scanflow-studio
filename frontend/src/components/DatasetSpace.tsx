@@ -12,6 +12,8 @@ import { AutoCollectorTab } from './AutoCollectorTab';
 
 export type DatasetTab = 'crops' | 'auto-collector';
 
+const PAGE_SIZE = 50;
+
 interface DatasetSpaceProps {
   initialTab?: DatasetTab;
   onNotify: (title: string, description: string, variant?: 'info' | 'success' | 'warning' | 'error') => void;
@@ -23,6 +25,7 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
   const [stats, setStats] = useState<DatasetStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [langFilter, setLangFilter] = useState<'ALL' | LangCode>('ALL');
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [draftTexts, setDraftTexts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
 
@@ -53,11 +56,20 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
     loadStats();
   }, []);
 
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [langFilter]);
+
   const visibleSamples = useMemo(() => {
     if (!stats) return [];
     if (langFilter === 'ALL') return stats.samples;
     return stats.samples.filter((s) => s.lang === langFilter);
   }, [langFilter, stats]);
+
+  const paginatedSamples = useMemo(
+    () => visibleSamples.slice(0, visibleCount),
+    [visibleSamples, visibleCount]
+  );
 
   const handleSaveGroundTruth = async (sample: DatasetSample) => {
     const gt = (draftTexts[sample.id] ?? sample.ground_truth).trim();
@@ -225,7 +237,7 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
         </div>
 
         <span className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400">
-          Showing {visibleSamples.length} crops
+          Showing {paginatedSamples.length} / {visibleSamples.length} crops
         </span>
       </div>
 
@@ -240,8 +252,9 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
           </p>
         </div>
       ) : (
+        <>
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {visibleSamples.map((sample) => (
+          {paginatedSamples.map((sample) => (
             <article
               key={sample.id}
               className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] overflow-hidden flex flex-col"
@@ -251,6 +264,8 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
                 <img
                   src={sample.crop_url}
                   alt={`OCR crop ${sample.id}`}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="max-h-full max-w-full object-contain rounded shadow-sm"
                 />
@@ -323,6 +338,18 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
             </article>
           ))}
         </div>
+        {visibleSamples.length > visibleCount && (
+          <div className="flex justify-center pt-2">
+            <button
+              type="button"
+              onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+              className="px-4 py-2 rounded-lg border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1a2030] transition-colors"
+            >
+              Charger plus (+{PAGE_SIZE} · {visibleSamples.length - visibleCount} restants)
+            </button>
+          </div>
+        )}
+        </>
       )}
         </>
       )}

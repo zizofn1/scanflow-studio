@@ -1,4 +1,4 @@
-import React, { Component, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Component, lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -32,13 +32,29 @@ import { useJobs } from './hooks/useJobs';
 import { useReadingState } from './hooks/useReadingState';
 import { useToasts } from './hooks/useToasts';
 import { LibrarySpace } from './components/library/LibrarySpace';
-import { BrowseSpace } from './components/BrowseSpace';
-import { JobsSpace } from './components/JobsSpace';
-import { StudioSpace } from './components/studio/StudioSpace';
-import { GlossariesSpace } from './components/GlossariesSpace';
-import { DatasetSpace, type DatasetTab } from './components/DatasetSpace';
-import { SettingsSpace } from './components/SettingsSpace';
-import { CommandPalette } from './components/CommandPalette';
+import type { DatasetTab } from './components/DatasetSpace';
+
+const BrowseSpace = lazy(() =>
+  import('./components/BrowseSpace').then((m) => ({ default: m.BrowseSpace }))
+);
+const JobsSpace = lazy(() =>
+  import('./components/JobsSpace').then((m) => ({ default: m.JobsSpace }))
+);
+const StudioSpace = lazy(() =>
+  import('./components/studio/StudioSpace').then((m) => ({ default: m.StudioSpace }))
+);
+const GlossariesSpace = lazy(() =>
+  import('./components/GlossariesSpace').then((m) => ({ default: m.GlossariesSpace }))
+);
+const DatasetSpace = lazy(() =>
+  import('./components/DatasetSpace').then((m) => ({ default: m.DatasetSpace }))
+);
+const SettingsSpace = lazy(() =>
+  import('./components/SettingsSpace').then((m) => ({ default: m.SettingsSpace }))
+);
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
 
 const NAV_ITEMS: Array<{ id: SpaceId; label: string; icon: typeof BookOpen }> = [
   { id: 'library', label: 'Library', icon: BookOpen },
@@ -656,6 +672,7 @@ export default function App() {
           {activeSpace === 'library' && (
             <LibrarySpace
               captures={captures}
+              localSeriesGroups={seriesGroups}
               loading={loadingCaptures}
               error={capturesError}
               onRetry={() => {
@@ -697,6 +714,13 @@ export default function App() {
             />
           )}
 
+          <Suspense
+            fallback={
+              <div className="p-12 text-center text-xs text-slate-500 dark:text-slate-400">
+                Chargement…
+              </div>
+            }
+          >
           {isCatalogueAlias(activeSpace) && (
             <BrowseSpace
               initialTab={
@@ -788,6 +812,7 @@ export default function App() {
               onHealthChanged={() => void refreshHealth()}
             />
           )}
+          </Suspense>
           </SpaceErrorBoundary>
         </main>
       </div>
@@ -985,20 +1010,24 @@ export default function App() {
       </div>
 
       {/* Global Ctrl+K Command Palette */}
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        seriesGroups={seriesGroups}
-        activeChapter={activeChapter}
-        darkMode={darkMode}
-        onNavigateSpace={(space) => setActiveSpace(space)}
-        onOpenSeries={(seriesId) => {
-          setSelectedSeriesId(seriesId);
-          setActiveSpace('library');
-        }}
-        onOpenChapter={handleOpenChapter}
-        onToggleTheme={() => setDarkMode((d) => !d)}
-      />
+      {paletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={paletteOpen}
+            onClose={() => setPaletteOpen(false)}
+            seriesGroups={seriesGroups}
+            activeChapter={activeChapter}
+            darkMode={darkMode}
+            onNavigateSpace={(space) => setActiveSpace(space)}
+            onOpenSeries={(seriesId) => {
+              setSelectedSeriesId(seriesId);
+              setActiveSpace('library');
+            }}
+            onOpenChapter={handleOpenChapter}
+            onToggleTheme={() => setDarkMode((d) => !d)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

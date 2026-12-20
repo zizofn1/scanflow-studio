@@ -76,6 +76,8 @@ export function GridView({
                 <img
                   src={src}
                   alt={`Page ${idx + 1}`}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
@@ -146,6 +148,7 @@ export function GridView({
                   : detail.images[lightboxIdx].url
               }
               alt={`Zoomed page ${lightboxIdx + 1}`}
+              decoding="async"
               referrerPolicy="no-referrer"
               className="max-h-[88vh] w-auto rounded-lg shadow-2xl"
             />

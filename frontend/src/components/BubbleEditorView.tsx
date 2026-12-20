@@ -12,8 +12,50 @@ import {
   Trash2,
   VolumeX,
 } from 'lucide-react';
-import type { CaptureDetail, CapturePageData, OcrBubble } from '../types/scanflow';
+import type { CaptureDetail, CaptureImageItem, CapturePageData, OcrBubble } from '../types/scanflow';
 import { hitTestBubble, scaleBubbleBox } from '../utils/bubbleCanvas';
+
+export function resolveDraftSync(params: {
+  currentFolder: string;
+  nextFolder: string;
+  isDirty: boolean;
+  currentDraft: CapturePageData[];
+  nextSourcePages: CapturePageData[];
+}): { pagesDraft: CapturePageData[]; dirty: boolean; didReset: boolean } {
+  const { currentFolder, nextFolder, isDirty, currentDraft, nextSourcePages } = params;
+  if (currentFolder === nextFolder && isDirty) {
+    return { pagesDraft: currentDraft, dirty: true, didReset: false };
+  }
+  return {
+    pagesDraft: structuredClone(nextSourcePages),
+    dirty: false,
+    didReset: true,
+  };
+}
+
+export function patchBubbleInDraft(
+  pages: CapturePageData[],
+  activePageIdx: number,
+  bubbleIdx: number,
+  patch: Partial<OcrBubble>,
+  images?: CaptureImageItem[]
+): CapturePageData[] {
+  const nextPages = pages.map((p) => p);
+  while (nextPages.length <= activePageIdx) {
+    const idx = nextPages.length;
+    nextPages.push({
+      page_idx: idx,
+      filename: images?.[idx]?.filename || `page_${idx + 1}.jpg`,
+      bubbles: [],
+    });
+  }
+  const targetPage = nextPages[activePageIdx];
+  const nextBubbles = targetPage.bubbles.map((b, bIdx) =>
+    bIdx === bubbleIdx ? { ...b, ...patch, edited_by: 'user' as const } : b
+  );
+  nextPages[activePageIdx] = { ...targetPage, bubbles: nextBubbles };
+  return nextPages;
+}
 
 interface BubbleEditorViewProps {
   detail: CaptureDetail;
@@ -62,11 +104,31 @@ export function BubbleEditorView({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textareaRefs = useRef<Record<number, HTMLTextAreaElement | null>>({});
   const cardRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const lastFolderRef = useRef<string>(detail.folder);
+  const dirtyRef = useRef<boolean>(false);
 
-  // Sync when chapter detail changes (e.g. after Auto All finishes streaming)
   useEffect(() => {
-    setPagesDraft(
-      structuredClone(detail.translated_pages.length > 0 ? detail.translated_pages : detail.ocr_pages)
+    dirtyRef.current = dirty;
+  }, [dirty]);
+
+  // Sync when chapter changes or clean; never overwrite unsaved edits on background SSE ticks
+  useEffect(() => {
+    const nextSourcePages =
+      detail.translated_pages.length > 0 ? detail.translated_pages : detail.ocr_pages;
+    const prevFolder = lastFolderRef.current;
+    if (prevFolder === detail.folder && dirtyRef.current) {
+      return;
+    }
+    lastFolderRef.current = detail.folder;
+    dirtyRef.current = false;
+    setPagesDraft((currentDraft) =>
+      resolveDraftSync({
+        currentFolder: prevFolder,
+        nextFolder: detail.folder,
+        isDirty: false,
+        currentDraft,
+        nextSourcePages,
+      }).pagesDraft
     );
     setDirty(false);
   }, [detail.folder, detail.translated_pages, detail.ocr_pages]);
@@ -249,14 +311,9 @@ export function BubbleEditorView({
 
   const updateBubble = (bubbleIdx: number, patch: Partial<OcrBubble>) => {
     setPagesDraft((prev) =>
-      prev.map((page, pIdx) => {
-        if (pIdx !== activePageIdx) return page;
-        const nextBubbles = page.bubbles.map((b, bIdx) =>
-          bIdx === bubbleIdx ? { ...b, ...patch, edited_by: 'user' as const } : b
-        );
-        return { ...page, bubbles: nextBubbles };
-      })
+      patchBubbleInDraft(prev, activePageIdx, bubbleIdx, patch, detail.images)
     );
+    dirtyRef.current = true;
     setDirty(true);
   };
 

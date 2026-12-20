@@ -82,6 +82,8 @@ export function GlossariesSpace({
   const [selectedSeries, setSelectedSeries] = useState<string>(seriesList[0] || '');
   const [rows, setRows] = useState<EditableRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
 
@@ -137,9 +139,16 @@ export function GlossariesSpace({
     let active = true;
     (async () => {
       setLoading(true);
+      setLoadError(null);
       try {
         const data = await fetchGlossary(selectedSeries);
         if (active) setRows(entriesToRows(data.entries || {}));
+      } catch (err) {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : 'Unable to load glossary from server.';
+        setLoadError(msg);
+        onLog('Glossary', msg, 'error');
+        onNotify('Glossary load failed', msg, 'error');
       } finally {
         if (active) setLoading(false);
       }
@@ -147,7 +156,7 @@ export function GlossariesSpace({
     return () => {
       active = false;
     };
-  }, [selectedSeries]);
+  }, [selectedSeries, reloadNonce, onLog, onNotify]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -348,7 +357,7 @@ export function GlossariesSpace({
           </button>
           <button
             type="button"
-            disabled={saving || !selectedSeries}
+            disabled={saving || loading || Boolean(loadError) || !selectedSeries}
             onClick={handleSave}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold disabled:opacity-50"
           >
@@ -690,6 +699,19 @@ export function GlossariesSpace({
 
           {loading ? (
             <div className="p-10 text-center text-xs text-slate-500">Loading glossary...</div>
+          ) : loadError ? (
+            <div className="p-10 text-center space-y-3">
+              <p className="text-xs text-rose-500 font-medium">
+                Impossible de charger le glossaire : {loadError}
+              </p>
+              <button
+                type="button"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+              >
+                Réessayer
+              </button>
+            </div>
           ) : filteredRows.length === 0 ? (
             <div className="p-12 text-center text-xs text-slate-500 dark:text-slate-400">
               No glossary terms yet. Add character names or sects above so the LLM translates them consistently.

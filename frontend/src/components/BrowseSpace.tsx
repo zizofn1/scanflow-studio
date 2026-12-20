@@ -64,6 +64,8 @@ const DEFAULT_SITES = [
 
 const isAdultSite = (idOrLabel: string) => /hentai|18\+|nsfw|manhwa18|adult/i.test(idOrLabel);
 
+const MAX_CACHE_ENTRIES = 20;
+
 export function BrowseSpace({
   onImportedChapter,
   onNotify,
@@ -85,6 +87,7 @@ export function BrowseSpace({
   const [catalogTags, setCatalogTags] = useState<Record<string, CatalogTagEntry>>({});
   const [allResults, setAllResults] = useState<MangaSearchResult[]>([]);
   const [searchSourceStatus, setSearchSourceStatus] = useState<Record<string, SearchSourceStatus> | null>(null);
+  const [sourcesReady, setSourcesReady] = useState(false);
   const cacheRef = useRef<Map<string, MangaSearchResult[]>>(new Map());
 
   useEffect(() => {
@@ -107,28 +110,39 @@ export function BrowseSpace({
   const [activeSeries, setActiveSeries] = useState<MangaSearchResult | null>(null);
 
   useEffect(() => {
-    fetchCatalogTags().then(setCatalogTags);
-    fetchDiscoverSources().then((d) => {
-      if (d.custom && d.custom.length > 0) {
-        const merged = [...DEFAULT_SITES];
-        for (const c of d.custom) {
-          if (!merged.some((m) => m.id === c.id)) {
-            merged.push({ id: c.id, label: c.label || c.host });
-          }
-        }
-        setSiteOptions(merged);
-        // +18 sites start in 'exclude' (orange) by default until clicked
-        setSiteStates((prev) => {
-          const next = { ...prev };
+    let alive = true;
+    fetchCatalogTags().then((tags) => {
+      if (alive) setCatalogTags(tags);
+    });
+    fetchDiscoverSources()
+      .then((d) => {
+        if (!alive) return;
+        if (d.custom && d.custom.length > 0) {
+          const merged = [...DEFAULT_SITES];
           for (const c of d.custom) {
-            if (isAdultSite(c.id) || isAdultSite(c.label || c.host)) {
-              if (!(c.id in next)) next[c.id] = 'exclude';
+            if (!merged.some((m) => m.id === c.id)) {
+              merged.push({ id: c.id, label: c.label || c.host });
             }
           }
-          return next;
-        });
-      }
-    });
+          setSiteOptions(merged);
+          // +18 sites start in 'exclude' (orange) by default until clicked
+          setSiteStates((prev) => {
+            const next = { ...prev };
+            for (const c of d.custom) {
+              if (isAdultSite(c.id) || isAdultSite(c.label || c.host)) {
+                if (!(c.id in next)) next[c.id] = 'exclude';
+              }
+            }
+            return next;
+          });
+        }
+      })
+      .finally(() => {
+        if (alive) setSourcesReady(true);
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const includedSites = useMemo(
@@ -148,7 +162,11 @@ export function BrowseSpace({
     const sitesParam = activeFetchSites.length > 0 ? activeFetchSites : ['all'];
     const cacheKey = `${sitesParam.join(',')}:${genre}:${sort}:${page}`;
     if (!forceRefresh && cacheRef.current.has(cacheKey)) {
-      setAllResults(cacheRef.current.get(cacheKey)!);
+      const cached = cacheRef.current.get(cacheKey)!;
+      // Refresh LRU order
+      cacheRef.current.delete(cacheKey);
+      cacheRef.current.set(cacheKey, cached);
+      setAllResults(cached);
       setLoading(false);
       return;
     }
@@ -161,7 +179,13 @@ export function BrowseSpace({
         page,
       });
       const items = res.results || [];
+      cacheRef.current.delete(cacheKey);
       cacheRef.current.set(cacheKey, items);
+      while (cacheRef.current.size > MAX_CACHE_ENTRIES) {
+        const oldestKey = cacheRef.current.keys().next().value;
+        if (oldestKey === undefined) break;
+        cacheRef.current.delete(oldestKey);
+      }
       setAllResults(items);
       onLog('Browse', `Loaded ${items.length} series (genre=${genre}, sort=${sort}, page=${page}).`, 'info');
     } catch (err) {
@@ -172,8 +196,9 @@ export function BrowseSpace({
   }, [excludedSites, genre, includedSites, onLog, onNotify, page, siteOptions, sort]);
 
   useEffect(() => {
+    if (!sourcesReady) return;
     loadCatalog(false);
-  }, [loadCatalog]);
+  }, [sourcesReady, loadCatalog]);
 
   // 3-state local filter + tag filter: hide 'hidden' items by default unless tagFilter === 'hidden'
   const results = useMemo(() => {

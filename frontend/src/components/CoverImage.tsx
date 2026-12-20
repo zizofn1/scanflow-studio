@@ -8,10 +8,15 @@ interface CoverImageProps {
   fallbackTitle?: string;
 }
 
-export function CoverImage({ src, alt, className = '', fallbackTitle }: CoverImageProps) {
-  const [failed, setFailed] = useState(false);
+export function isCoverFailed(src: string | undefined, failedSrc: string | null): boolean {
+  return !src || failedSrc === src;
+}
 
-  if (!src || failed) {
+export function CoverImage({ src, alt, className = '', fallbackTitle }: CoverImageProps) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const failed = isCoverFailed(src, failedSrc);
+
+  if (failed) {
     return (
       <div
         className={`flex flex-col items-center justify-center bg-gradient-to-br from-slate-200 via-slate-100 to-indigo-100 dark:from-[#171c2b] dark:via-[#121624] dark:to-[#1d1c34] p-4 text-center ${className}`}
@@ -29,9 +34,10 @@ export function CoverImage({ src, alt, className = '', fallbackTitle }: CoverIma
       src={src}
       alt={alt}
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src ?? null)}
       className={className}
       loading="lazy"
+      decoding="async"
     />
   );
 }

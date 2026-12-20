@@ -1,35 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   CheckCircle2,
   Chrome,
   Download,
   FileCode2,
   FolderPlus,
-  Globe,
   Link2,
   Loader2,
-  Search,
   ShieldAlert,
   Upload,
 } from 'lucide-react';
-import type {
-  CaptureSummary,
-  MangaChapterListing,
-  MangaChaptersResponse,
-  MangaSearchResult,
-  SearchSource,
-} from '../types/scanflow';
-import {
-  extractChapterUrl,
-  fetchDiscoverSources,
-  fetchMangaChapters,
-  importChapterToWorkspace,
-  searchMangaOnline,
-} from '../services/api';
+import type { CaptureSummary } from '../types/scanflow';
+import { extractChapterUrl, importChapterToWorkspace } from '../services/api';
 import { parseChapterRange } from '../utils/grouping';
-import { inferPipelineLangFromUrl, toConcretePipelineLang } from '../utils/lang';
-import { CoverImage } from './CoverImage';
+import { inferPipelineLangFromUrl } from '../utils/lang';
 
 interface DiscoverSpaceProps {
   onImportedChapter: (capture: CaptureSummary, openNow: boolean) => void;
@@ -38,43 +22,9 @@ interface DiscoverSpaceProps {
   embedded?: boolean;
 }
 
-const DEFAULT_SOURCE_OPTIONS: Array<{ id: string; label: string }> = [
-  { id: 'all', label: 'All Sources' },
-  { id: 'webtoons_en', label: 'Webtoons EN' },
-  { id: 'webtoons_zh', label: 'Webtoons ZH' },
-  { id: 'naver_kr', label: 'Naver KR' },
-  { id: 'mangadex', label: 'MangaDex' },
-];
+const MAX_LOCAL_IMAGES = 40;
 
 export function DiscoverSpace({ onImportedChapter, onNotify, onLog, embedded = false }: DiscoverSpaceProps) {
-  // Search state
-  const [query, setQuery] = useState('');
-  const [source, setSource] = useState<SearchSource>('all');
-  const [sourceOptions, setSourceOptions] = useState(DEFAULT_SOURCE_OPTIONS);
-  const [results, setResults] = useState<MangaSearchResult[]>([]);
-  const [searching, setSearching] = useState(false);
-
-  useEffect(() => {
-    fetchDiscoverSources().then((d) => {
-      if (d.custom && d.custom.length > 0) {
-        const merged = [...DEFAULT_SOURCE_OPTIONS];
-        for (const c of d.custom) {
-          if (!merged.some((m) => m.id === c.id)) {
-            merged.push({ id: c.id, label: c.label || c.host });
-          }
-        }
-        setSourceOptions(merged);
-      }
-    });
-  }, []);
-
-  // Chapter Browser modal/view state
-  const [selectedSeries, setSelectedSeries] = useState<MangaSearchResult | null>(null);
-  const [chaptersData, setChaptersData] = useState<MangaChaptersResponse | null>(null);
-  const [loadingChapters, setLoadingChapters] = useState(false);
-  const [chapterQuery, setChapterQuery] = useState('');
-  const [extractingChapterUrl, setExtractingChapterUrl] = useState<string | null>(null);
-
   // Direct URL / HTML / Drop Extractor state
   const [extractMode, setExtractMode] = useState<'url' | 'html' | 'local'>('url');
   const [directUrl, setDirectUrl] = useState('');
@@ -86,6 +36,7 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog, embedded = f
     chapter: string;
     url: string;
     lang: string;
+    warning?: string;
     images: Array<{ url?: string; data_url?: string }>;
   } | null>(null);
   const [extractingDirect, setExtractingDirect] = useState(false);
@@ -127,69 +78,6 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog, embedded = f
     window.postMessage({ type: 'SCANFLOW_PING' }, '*');
     return () => window.removeEventListener('message', onMessage);
   }, [directUrl, onLog, onNotify]);
-
-  const handleSearchSubmit = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    setSearching(true);
-    setSelectedSeries(null);
-    try {
-      const res = await searchMangaOnline(query, source);
-      setResults(res.results);
-      onLog('Discover', `Recherche "${query || '*'}" (${source}) -> ${res.count} résultats.`);
-    } catch (err) {
-      onNotify('Search failed', err instanceof Error ? err.message : 'Unable to search sources.', 'error');
-    } finally {
-      setSearching(false);
-    }
-  };
-
-  const handleSelectSearchSeries = async (series: MangaSearchResult) => {
-    setSelectedSeries(series);
-    setLoadingChapters(true);
-    setChapterQuery('');
-    try {
-      const data = await fetchMangaChapters(series);
-      setChaptersData(data);
-    } catch (err) {
-      onNotify('Chapter list failed', err instanceof Error ? err.message : 'Could not load chapters.', 'error');
-    } finally {
-      setLoadingChapters(false);
-    }
-  };
-
-  const handleExtractFromBrowser = async (chapter: MangaChapterListing) => {
-    if (!selectedSeries) return;
-    setExtractingChapterUrl(chapter.url);
-    try {
-      const ext = await extractChapterUrl(chapter.url);
-      if (ext.cloudflare_blocked) {
-        setDirectUrl(chapter.url);
-        setCloudflareWarning(true);
-        onNotify(
-          'Cloudflare protection detected',
-          'Use the WebtoonSnap Chrome Extension button to capture this chapter in a background tab.',
-          'warning'
-        );
-        return;
-      }
-      const imported = await importChapterToWorkspace({
-        title: `${chapter.title} | ${selectedSeries.title}`,
-        series: selectedSeries.title,
-        chapter: chapter.chapter,
-        url: chapter.url,
-        lang: toConcretePipelineLang(selectedSeries.lang),
-        cover_url: selectedSeries.cover,
-        images: ext.images.map((u) => ({ url: u })),
-      });
-      onLog('Extractor', `Chapitre ${chapter.chapter} de ${selectedSeries.title} importé dans le workspace.`, 'success');
-      onNotify('Chapter extracted & saved', `${selectedSeries.title} Ch. ${chapter.chapter} is ready in Studio.`, 'success');
-      onImportedChapter(imported.capture, true);
-    } catch (err) {
-      onNotify('Extraction error', err instanceof Error ? err.message : 'Failed to extract chapter.', 'error');
-    } finally {
-      setExtractingChapterUrl(null);
-    }
-  };
 
   const handleDirectExtract = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -256,8 +144,10 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog, embedded = f
       return;
     }
 
+    const truncated = imageFiles.length > MAX_LOCAL_IMAGES;
+    const selectedFiles = imageFiles.slice(0, MAX_LOCAL_IMAGES);
     const dataUrls = await Promise.all(
-      imageFiles.slice(0, 40).map(
+      selectedFiles.map(
         (file) =>
           new Promise<string>((resolve) => {
             const reader = new FileReader();
@@ -267,20 +157,30 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog, embedded = f
       )
     );
 
+    const warning = truncated
+      ? `Import limité à ${MAX_LOCAL_IMAGES} images sur ${imageFiles.length} sélectionnées (${imageFiles.length - MAX_LOCAL_IMAGES} ignorée(s)).`
+      : undefined;
+
     const baseName = imageFiles[0].name.replace(/\.[^.]+$/, '').replace(/[_-]?\d+$/, '') || 'Local Upload';
     setExtractedPreview({
       title: `${baseName} (Local Import)`,
       series: baseName,
       chapter: '1',
       url: '',
-      lang: 'korean',
+      lang: 'kr',
+      warning,
       images: dataUrls.filter(Boolean).map((data_url) => ({ data_url })),
     });
-    onNotify('Local images loaded', `${dataUrls.length} pages ready to save to workspace.`, 'success');
+    if (warning) {
+      onNotify('Limite de 40 images', warning, 'warning');
+      onLog('Extractor', warning, 'warn');
+    } else {
+      onNotify('Local images loaded', `${dataUrls.length} pages ready to save to workspace.`, 'success');
+    }
   };
 
   const handleTriggerExtension = () => {
-    const target = directUrl.trim() || selectedSeries?.url || 'https://comic.naver.com/';
+    const target = directUrl.trim() || 'https://comic.naver.com/';
     window.postMessage({ type: 'SCANFLOW_PING' }, '*');
     window.postMessage({ type: 'SCANFLOW_EXT_EXTRACT', url: target, autoSendLocal: true }, '*');
     setExtStatusMsg(
@@ -309,20 +209,11 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog, embedded = f
     }
   };
 
-  const filteredChapters = useMemo(() => {
-    if (!chaptersData) return [];
-    const q = chapterQuery.trim().toLowerCase();
-    if (!q) return chaptersData.chapters;
-    return chaptersData.chapters.filter(
-      (c) => c.title.toLowerCase().includes(q) || c.chapter.toLowerCase().includes(q)
-    );
-  }, [chaptersData, chapterQuery]);
-
   const parsedRangePreview = useMemo(() => parseChapterRange(chapterRange), [chapterRange]);
 
   return (
     <div className="space-y-8">
-      {/* Header & Unified Global Search Bar */}
+      {/* Header */}
       <section className="space-y-4">
         <div>
           {!embedded && (
@@ -335,94 +226,6 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog, embedded = f
           </p>
         </div>
       </section>
-
-      {/* Chapter Browser OR Poster Results Grid */}
-      {selectedSeries ? (
-        <section className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] overflow-hidden">
-          <div className="p-5 border-b border-slate-200 dark:border-[#23293a] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-4 min-w-0">
-              <button
-                type="button"
-                onClick={() => setSelectedSeries(null)}
-                className="p-2 rounded-lg border border-slate-200 dark:border-[#23293a] hover:bg-slate-100 dark:hover:bg-[#1a2030] text-slate-600 dark:text-slate-300"
-                aria-label="Back to search results"
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </button>
-              <div className="w-12 aspect-[2/3] rounded-md overflow-hidden border border-slate-200 dark:border-[#23293a] shrink-0">
-                <CoverImage
-                  src={selectedSeries.cover}
-                  alt={selectedSeries.title}
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs text-slate-500 dark:text-slate-400">
-                  {selectedSeries.source_label} · {selectedSeries.lang}
-                </div>
-                <h2 className="text-base font-bold text-slate-900 dark:text-white truncate">
-                  {selectedSeries.title}
-                </h2>
-              </div>
-            </div>
-
-            <div className="relative sm:w-64">
-              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="search"
-                value={chapterQuery}
-                onChange={(e) => setChapterQuery(e.target.value)}
-                placeholder="Filter chapters..."
-                aria-label="Filter series chapters"
-                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-slate-900 dark:text-white"
-              />
-            </div>
-          </div>
-
-          {loadingChapters ? (
-            <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400 flex items-center justify-center gap-2">
-              <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
-              <span>Fetching chapter list...</span>
-            </div>
-          ) : (
-            <div className="max-h-[360px] overflow-y-auto divide-y divide-slate-200/70 dark:divide-[#1f2536]">
-              {filteredChapters.map((ch) => {
-                const isBusy = extractingChapterUrl === ch.url;
-                return (
-                  <div
-                    key={ch.url}
-                    className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-slate-50 dark:hover:bg-[#181d2b] transition-colors"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        Ch. {ch.chapter} — {ch.title}
-                      </div>
-                      {ch.date && (
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
-                          {ch.date}
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={Boolean(extractingChapterUrl)}
-                      onClick={() => handleExtractFromBrowser(ch)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
-                    >
-                      {isBusy ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Download className="h-3.5 w-3.5" />
-                      )}
-                      <span>{isBusy ? 'Extracting...' : 'Extract & Open'}</span>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      ) : null}
 
       {/* Direct URL / Multi-Chapter / HTML / Local Drop & WebtoonSnap Extension */}
       <section className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-5 space-y-5">
@@ -613,6 +416,12 @@ export function DiscoverSpace({ onImportedChapter, onNotify, onLog, embedded = f
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
                   {extractedPreview.images.length} images ready · Series: {extractedPreview.series} · Ch. {extractedPreview.chapter}
                 </div>
+                {extractedPreview.warning && (
+                  <div className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{extractedPreview.warning}</span>
+                  </div>
+                )}
               </div>
             </div>
 

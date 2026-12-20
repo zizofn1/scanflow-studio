@@ -75,12 +75,39 @@ export function useHealth(options: UseHealthOptions = {}) {
 
     void initial();
 
-    const interval = setInterval(() => {
-      void fetchHealthImpl(true);
-    }, pollIntervalMs);
+    let interval: ReturnType<typeof setInterval> | null = null;
+
+    const start = () => {
+      if (interval !== null || document.hidden) return;
+      interval = setInterval(() => {
+        if (!document.hidden) {
+          void fetchHealthImpl(true);
+        }
+      }, pollIntervalMs);
+    };
+
+    const stop = () => {
+      if (interval !== null) {
+        clearInterval(interval);
+        interval = null;
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        void fetchHealthImpl(true);
+        start();
+      }
+    };
+
+    start();
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
-      clearInterval(interval);
+      stop();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [pollIntervalMs, fetchHealthImpl]);
 

@@ -15,7 +15,9 @@ export async function fetchGlossarySeries(): Promise<string[]> {
 
 export async function fetchGlossary(series: string): Promise<GlossaryData> {
   const res = await apiRequest(`/api/glossaries/${encodeURIComponent(series)}`, {}, 4000);
-  if (!res.ok) return { series, entries: {} };
+  if (!res.ok) {
+    throw await readJsonDetailError(res, `Failed loading glossary (${res.status})`);
+  }
   return res.json();
 }
 

@@ -278,11 +278,17 @@ export function StudioSpace({
       }
     };
 
+    const onWindowBlur = () => {
+      setPeekingOriginal(false);
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
     };
   }, [detail, lightboxIdx, viewMode, shortcutsOpen, confirmDiscardIfDirty, initialViewMode, onBackToLibrary, onSelectChapter, chapter?.folder, chapter?.series, chapter?.title, onMarkChapterRead, onSaveReadingProgress]);
 
@@ -341,39 +347,45 @@ export function StudioSpace({
           completed_pages: [],
         });
 
+        const appliedPages = new Set<number>();
         unsubscribeRef.current = subscribeToPipelineJob(
           started.job_id,
           req,
           (event) => {
             setActiveJob(event);
 
-            // Live page-by-page DOM swap as completed_pages grows without losing scroll position
+            // Live page-by-page DOM swap only for newly completed pages
             if (event.completed_pages && event.completed_pages.length > 0) {
-              const stamp = Date.now();
-              onUpdateDetail((prev) => {
-                if (!prev || prev.folder !== event.folder) return prev;
-                const nextImages = [...(prev.images || [])];
-                const nextTranslated = [...(prev.translated_pages || [])];
-                for (const cp of event.completed_pages) {
-                  if (nextImages[cp.page_idx]) {
-                    nextImages[cp.page_idx] = {
-                      ...nextImages[cp.page_idx],
-                      translated_url: opts.run_typeset
-                        ? withCacheBuster(cp.url, stamp)
-                        : nextImages[cp.page_idx].translated_url,
-                    };
-                  }
-                  if (cp.bubbles && nextTranslated[cp.page_idx]) {
-                    nextTranslated[cp.page_idx] = {
-                      ...nextTranslated[cp.page_idx],
-                      bubbles: cp.bubbles,
-                    };
-                  }
+              const newPages = event.completed_pages.filter((cp) => !appliedPages.has(cp.page_idx));
+              if (newPages.length > 0) {
+                for (const cp of newPages) {
+                  appliedPages.add(cp.page_idx);
                 }
-                return { ...prev, images: nextImages, translated_pages: nextTranslated };
-              });
-              if (opts.run_typeset) {
-                setShowArabic(true);
+                onUpdateDetail((prev) => {
+                  if (!prev || prev.folder !== event.folder) return prev;
+                  const nextImages = [...(prev.images || [])];
+                  const nextTranslated = [...(prev.translated_pages || [])];
+                  for (const cp of newPages) {
+                    if (nextImages[cp.page_idx]) {
+                      nextImages[cp.page_idx] = {
+                        ...nextImages[cp.page_idx],
+                        translated_url: opts.run_typeset
+                          ? cp.url
+                          : nextImages[cp.page_idx].translated_url,
+                      };
+                    }
+                    if (cp.bubbles && nextTranslated[cp.page_idx]) {
+                      nextTranslated[cp.page_idx] = {
+                        ...nextTranslated[cp.page_idx],
+                        bubbles: cp.bubbles,
+                      };
+                    }
+                  }
+                  return { ...prev, images: nextImages, translated_pages: nextTranslated };
+                });
+                if (opts.run_typeset) {
+                  setShowArabic(true);
+                }
               }
             }
 
@@ -432,27 +444,33 @@ export function StudioSpace({
         run_typeset: true,
         stream_pages: true,
       };
+      const appliedPages = new Set<number>();
       unsubscribeRef.current = subscribeToPipelineJob(
         running.job_id,
         dummyReq,
         (event) => {
           setActiveJob(event);
           if (event.completed_pages && event.completed_pages.length > 0) {
-            const stamp = Date.now();
-            onUpdateDetail((prev) => {
-              if (!prev || prev.folder !== event.folder) return prev;
-              const nextImages = [...(prev.images || [])];
-              for (const cp of event.completed_pages) {
-                if (nextImages[cp.page_idx]) {
-                  nextImages[cp.page_idx] = {
-                    ...nextImages[cp.page_idx],
-                    translated_url: withCacheBuster(cp.url, stamp),
-                  };
-                }
+            const newPages = event.completed_pages.filter((cp) => !appliedPages.has(cp.page_idx));
+            if (newPages.length > 0) {
+              for (const cp of newPages) {
+                appliedPages.add(cp.page_idx);
               }
-              return { ...prev, images: nextImages };
-            });
-            setShowArabic(true);
+              onUpdateDetail((prev) => {
+                if (!prev || prev.folder !== event.folder) return prev;
+                const nextImages = [...(prev.images || [])];
+                for (const cp of newPages) {
+                  if (nextImages[cp.page_idx]) {
+                    nextImages[cp.page_idx] = {
+                      ...nextImages[cp.page_idx],
+                      translated_url: cp.url,
+                    };
+                  }
+                }
+                return { ...prev, images: nextImages };
+              });
+              setShowArabic(true);
+            }
           }
           if (event.status === 'done') {
             unsubscribeRef.current = null;

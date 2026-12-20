@@ -113,4 +113,39 @@ describe('subscribeToPipelineJob', () => {
     es.onerror?.();
     expect(onError).not.toHaveBeenCalled();
   });
+
+  it('stamps ?t= once per completed page index across SSE ticks', () => {
+    vi.stubGlobal('EventSource', MockEventSource);
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1000);
+      const events: PipelineJobEvent[] = [];
+      subscribeToPipelineJob('job4', DUMMY_REQ, (e) => events.push(e));
+      const es = MockEventSource.instances[0];
+
+      es.emit({
+        job_id: 'job4',
+        folder: 'demo',
+        status: 'running',
+        completed_pages: [{ page_idx: 0, url: '/captures/demo/translated/001.jpg' }],
+      });
+      const firstStampUrl = events[0].completed_pages[0].url;
+      expect(firstStampUrl).toContain('?t=1000');
+
+      vi.setSystemTime(2500);
+      es.emit({
+        job_id: 'job4',
+        folder: 'demo',
+        status: 'running',
+        completed_pages: [
+          { page_idx: 0, url: '/captures/demo/translated/001.jpg' },
+          { page_idx: 1, url: '/captures/demo/translated/002.jpg' },
+        ],
+      });
+      expect(events[1].completed_pages[0].url).toBe(firstStampUrl);
+      expect(events[1].completed_pages[1].url).toContain('?t=2500');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
