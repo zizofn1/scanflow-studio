@@ -1,10 +1,16 @@
 import type {
   AppSettings,
   CapturesDiskUsage,
+  FreeMemoryResponse,
   HealthStatus,
+  LlmActionResponse,
+  LlmProfileId,
+  LlmSlots,
+  MemoryStats,
   PurgeExecuteResponse,
   PurgePreviewResponse,
   SettingsResponse,
+  SystemRestartResponse,
 } from '../types/scanflow';
 import { apiRequest, jsonInit, readTextError } from './http';
 
@@ -41,6 +47,51 @@ export async function fetchSettings(): Promise<SettingsResponse> {
 
 export async function updateSettings(payload: Partial<AppSettings>): Promise<SettingsResponse> {
   const res = await apiRequest('/api/settings', jsonInit('PUT', payload), 10000);
+  if (!res.ok) {
+    throw await readTextError(res, `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function fetchMemoryStats(): Promise<{ ok: boolean } & MemoryStats> {
+  const res = await apiRequest('/api/settings/memory', { method: 'GET' }, 10000);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+export async function freeMemory(): Promise<FreeMemoryResponse> {
+  const res = await apiRequest('/api/settings/memory/free', { method: 'POST' }, 30000);
+  if (!res.ok) {
+    throw await readTextError(res, `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function startLlmServer(): Promise<LlmActionResponse> {
+  const res = await apiRequest('/api/settings/llm/start', { method: 'POST' }, 70000);
+  if (!res.ok) {
+    throw await readTextError(res, `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function stopLlmServer(): Promise<LlmActionResponse> {
+  const res = await apiRequest('/api/settings/llm/stop', { method: 'POST' }, 20000);
+  if (!res.ok) {
+    throw await readTextError(res, `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function restartSystem(payload?: {
+  llm_profile?: LlmProfileId;
+  llm_slots?: LlmSlots;
+}): Promise<SystemRestartResponse> {
+  const res = await apiRequest(
+    '/api/settings/system/restart',
+    jsonInit('POST', payload || {}),
+    20000
+  );
   if (!res.ok) {
     throw await readTextError(res, `HTTP ${res.status}`);
   }

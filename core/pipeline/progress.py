@@ -31,6 +31,17 @@ jobs_persistence_status: Dict[str, Any] = {
 }
 
 
+def is_any_pipeline_job_active() -> bool:
+    """Return True if any OCR, translation, or series pipeline job is currently active."""
+    if ocr_lock.locked() or translate_lock.locked() or series_queue_lock.locked():
+        return True
+    with _jobs_lock:
+        for j in jobs.values():
+            if j.get("status") in ("running", "queued") and j.get("_alive", True):
+                return True
+    return False
+
+
 def get_jobs_persistence_status() -> Dict[str, Any]:
     """Return a copy of the latest jobs_state.json persistence health status."""
     with _jobs_status_lock:

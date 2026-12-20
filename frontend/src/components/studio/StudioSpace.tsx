@@ -320,7 +320,6 @@ export function StudioSpace({
         stream_pages: true,
         resume: Boolean(opts.resume),
         ctx_window: 1,
-        workers: 4,
         overwrite_manual_edits: overwriteManualEdits,
       };
 

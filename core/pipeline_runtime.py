@@ -11,8 +11,10 @@ from core.pipeline.ocr_stage import (
     _resolve_ocr_and_canonical_lang,
     auto_detect_chapter_lang,
     cleanup_redundant_raw_images,
+    get_loaded_ocr_count,
     get_ocr_engine,
     run_ocr_sync,
+    unload_ocr_engines,
 )
 from core.pipeline.progress import (
     _jobs_lock,
@@ -20,6 +22,7 @@ from core.pipeline.progress import (
     cancel_job_state,
     get_job_cancel_event,
     get_jobs_persistence_status,
+    is_any_pipeline_job_active,
     jobs,
     jobs_persistence_status,
     ocr_lock,
@@ -82,7 +85,9 @@ __all__ = [
     "get_captures_disk_usage_sync",
     "get_job_cancel_event",
     "get_jobs_persistence_status",
+    "get_loaded_ocr_count",
     "get_ocr_engine",
+    "is_any_pipeline_job_active",
     "jobs",
     "jobs_persistence_status",
     "load_jobs_state",
@@ -101,6 +106,7 @@ __all__ = [
     "snapshot_job",
     "sync_chapter_to_drive_sync",
     "translate_lock",
+    "unload_ocr_engines",
     "update_job_progress",
     "verify_translated_chapter_for_drive",
 ]

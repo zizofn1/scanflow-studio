@@ -3,12 +3,14 @@
 import json
 import threading
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from core.config import SETTINGS_PATH
 from core.storage import atomic_write_json
 
 _settings_lock = threading.Lock()
+
+VALID_LLM_SLOTS = (2, 4, 6)
 
 LLM_PROFILES: Dict[str, Dict[str, Any]] = {
     "turbo": {
@@ -17,9 +19,19 @@ LLM_PROFILES: Dict[str, Dict[str, Any]] = {
         "model_name": "Hy-MT3-1.8B-MangaAR-Q4_K_M.gguf",
         "model_path": "models/Hy-MT3-1.8B-MangaAR-Q4_K_M.gguf",
         "fallback_model_path": "models/Hy-MT3-1.8B-MangaAR-Q8_0.gguf",
-        "slots": 6,
+        "slots": 2,
         "ctx_size": 3072,
-        "description": "Rapide · 6 slots parallèles · 1.8B Q4_K_M",
+        "description": "Rapide · Léger en RAM · 1.8B Q4_K_M",
+    },
+    "q8": {
+        "id": "q8",
+        "label": "Équilibré (1.8B Q8_0)",
+        "model_name": "Hy-MT3-1.8B-MangaAR-Q8_0.gguf",
+        "model_path": "models/Hy-MT3-1.8B-MangaAR-Q8_0.gguf",
+        "fallback_model_path": "models/Hy-MT3-1.8B-MangaAR-Q4_K_M.gguf",
+        "slots": 2,
+        "ctx_size": 3072,
+        "description": "Précision améliorée · 1.8B Q8_0",
     },
     "quality": {
         "id": "quality",
@@ -27,14 +39,15 @@ LLM_PROFILES: Dict[str, Dict[str, Any]] = {
         "model_name": "Hy-MT3-7B-MangaAR-Q4_K_M.gguf",
         "model_path": "models/Hy-MT3-7B-MangaAR-Q4_K_M.gguf",
         "fallback_model_path": "",
-        "slots": 3,
+        "slots": 2,
         "ctx_size": 3072,
-        "description": "Qualité supérieure · 3 slots parallèles · 7B Q4_K_M",
+        "description": "Qualité supérieure · Plus lourd en RAM · 7B Q4_K_M",
     },
 }
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "llm_profile": "turbo",
+    "llm_slots": 2,
     "auto_purge_enabled": False,
     "purge_after_days": 3,
 }
@@ -44,6 +57,13 @@ def _sanitize_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
     profile = str(raw.get("llm_profile") or DEFAULT_SETTINGS["llm_profile"]).strip().lower()
     if profile not in LLM_PROFILES:
         profile = DEFAULT_SETTINGS["llm_profile"]
+
+    try:
+        llm_slots = int(raw.get("llm_slots", DEFAULT_SETTINGS["llm_slots"]))
+    except (TypeError, ValueError):
+        llm_slots = DEFAULT_SETTINGS["llm_slots"]
+    if llm_slots not in VALID_LLM_SLOTS:
+        llm_slots = DEFAULT_SETTINGS["llm_slots"]
 
     auto_purge_raw = raw.get("auto_purge_enabled", DEFAULT_SETTINGS["auto_purge_enabled"])
     auto_purge_enabled = bool(auto_purge_raw)
@@ -56,6 +76,7 @@ def _sanitize_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
 
     return {
         "llm_profile": profile,
+        "llm_slots": llm_slots,
         "auto_purge_enabled": auto_purge_enabled,
         "purge_after_days": purge_days,
     }
@@ -92,6 +113,68 @@ def save_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
         return sanitized
 
 
+def resolve_model_path(profile: str) -> Optional[str]:
+    """Return an existing GGUF path for the requested profile (primary or fallback), or None."""
+    pid = str(profile or "turbo").strip().lower()
+    if pid not in LLM_PROFILES:
+        pid = "turbo"
+    cfg = LLM_PROFILES[pid]
+    primary = Path(cfg["model_path"])
+    if primary.exists() and primary.is_file():
+        return cfg["model_path"]
+    fb_str = cfg.get("fallback_model_path") or ""
+    if fb_str:
+        fallback = Path(fb_str)
+        if fallback.exists() and fallback.is_file():
+            return fb_str
+    return None
+
+
+def build_llama_server_args(
+    profile: str,
+    slots: int,
+    model_path: Optional[str] = None,
+    port: int = 8080,
+) -> List[str]:
+    """Build hardware-safe Vulkan llama-server CLI arguments for 2C/4T + Intel iGPU."""
+    pid = str(profile or "turbo").strip().lower()
+    if pid not in LLM_PROFILES:
+        pid = "turbo"
+
+    try:
+        eff_slots = int(slots)
+    except (TypeError, ValueError):
+        eff_slots = 2
+    if eff_slots not in VALID_LLM_SLOTS:
+        eff_slots = 2
+
+    if model_path:
+        mpath = str(model_path)
+    else:
+        resolved = resolve_model_path(pid)
+        mpath = resolved if resolved else LLM_PROFILES[pid]["model_path"]
+
+    if pid == "quality":
+        ctx = 4096 if eff_slots >= 4 else 3072
+    else:
+        ctx = eff_slots * 1536
+
+    return [
+        "-m", mpath,
+        "-ngl", "99",
+        "-t", "2",
+        "-fa", "on",
+        "-ctk", "q8_0",
+        "-ctv", "q8_0",
+        "-np", str(eff_slots),
+        "-c", str(ctx),
+        "-b", "256",
+        "-ub", "256",
+        "-cb",
+        "--port", str(int(port)),
+    ]
+
+
 def get_profiles_info() -> Dict[str, Dict[str, Any]]:
     """Return LLM profile metadata enriched with on-disk GGUF availability and size."""
     info: Dict[str, Dict[str, Any]] = {}
@@ -119,12 +202,14 @@ def get_profiles_info() -> Dict[str, Dict[str, Any]]:
 
 
 def detect_profile_from_model_path(model_path: str) -> Optional[str]:
-    """Infer active LLM profile ('turbo' or 'quality') from a llama-server model path."""
+    """Infer active LLM profile ('turbo', 'q8', or 'quality') from a llama-server model path."""
     if not model_path:
         return None
     low = model_path.lower()
     if "7b" in low:
         return "quality"
+    if "1.8b" in low and "q8" in low:
+        return "q8"
     if "1.8b" in low:
         return "turbo"
     return None

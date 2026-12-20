@@ -4,10 +4,15 @@ import {
   Check,
   Cloud,
   Cpu,
+  Gauge,
   HardDrive,
   Loader2,
+  MemoryStick,
+  Play,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
   Zap,
@@ -18,15 +23,22 @@ import type {
   LlamaLiveInfo,
   LlmProfileId,
   LlmProfileInfo,
+  LlmSlots,
+  MemoryStats,
   PurgePreviewResponse,
 } from '../types/scanflow';
 import {
   authorizeGDrive,
+  checkHealth,
   executePurge,
   fetchGDriveStatus,
+  fetchMemoryStats,
   fetchPurgePreview,
   fetchSettings,
   fetchStorageStats,
+  freeMemory,
+  restartSystem,
+  startLlmServer,
   updateSettings,
 } from '../services/api';
 
@@ -38,7 +50,40 @@ interface SettingsSpaceProps {
   ) => void;
   onLog?: (source: string, message: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
   onRefreshCaptures?: () => void | Promise<void>;
+  onHealthChanged?: () => void | Promise<void>;
 }
+
+const MODEL_CARDS: Array<{
+  id: LlmProfileId;
+  title: string;
+  badge: string;
+  defaultDesc: string;
+}> = [
+  {
+    id: 'turbo',
+    title: 'Turbo',
+    badge: '1.8B Q4',
+    defaultDesc: 'Rapide · Léger en RAM · 1.8B Q4_K_M',
+  },
+  {
+    id: 'q8',
+    title: 'Équilibré',
+    badge: '1.8B Q8',
+    defaultDesc: 'Précision améliorée · 1.8B Q8_0',
+  },
+  {
+    id: 'quality',
+    title: 'Qualité',
+    badge: '7B Q4',
+    defaultDesc: 'Qualité supérieure · Plus lourd en RAM · 7B Q4_K_M',
+  },
+];
+
+const SPEED_OPTIONS: Array<{ slots: LlmSlots; label: string; sub: string }> = [
+  { slots: 2, label: 'x2', sub: 'Éco / Stable' },
+  { slots: 4, label: 'x4', sub: 'Rapide' },
+  { slots: 6, label: 'x6', sub: 'Max' },
+];
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 o';
@@ -52,6 +97,12 @@ function formatBytes(bytes: number): string {
   return `${val >= 10 || idx === 0 ? val.toFixed(0) : val.toFixed(2)} ${units[idx]}`;
 }
 
+function formatMb(mb: number): string {
+  if (!Number.isFinite(mb) || mb <= 0) return '0 Mo';
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} Go`;
+  return `${Math.round(mb)} Mo`;
+}
+
 function keepReasonLabel(reason: string, daysRemaining: number | null): string {
   if (reason === 'already_purged') return 'Déjà purgé (JSON conservé)';
   if (reason === 'not_confirmed_read') return 'Lecture non confirmée';
@@ -63,19 +114,39 @@ function keepReasonLabel(reason: string, daysRemaining: number | null): string {
   return 'Conservé';
 }
 
-export function SettingsSpace({ onNotify, onLog, onRefreshCaptures }: SettingsSpaceProps) {
+function profileDisplayName(id: LlmProfileId | null | undefined): string {
+  if (id === 'quality') return 'Qualité (7B Q4)';
+  if (id === 'q8') return 'Équilibré (1.8B Q8)';
+  return 'Turbo (1.8B Q4)';
+}
+
+export function SettingsSpace({
+  onNotify,
+  onLog,
+  onRefreshCaptures,
+  onHealthChanged,
+}: SettingsSpaceProps) {
   const [loading, setLoading] = useState(true);
-  const [savingProfile, setSavingProfile] = useState<LlmProfileId | null>(null);
   const [savingPurge, setSavingPurge] = useState(false);
   const [refreshingStorage, setRefreshingStorage] = useState(false);
+  const [refreshingMemory, setRefreshingMemory] = useState(false);
+  const [freeingRam, setFreeingRam] = useState(false);
+  const [startingLlm, setStartingLlm] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const [restartPhase, setRestartPhase] = useState<string>('');
 
   const [settings, setSettings] = useState<AppSettings>({
     llm_profile: 'turbo',
+    llm_slots: 2,
     auto_purge_enabled: false,
     purge_after_days: 3,
   });
+  const [draftProfile, setDraftProfile] = useState<LlmProfileId>('turbo');
+  const [draftSlots, setDraftSlots] = useState<LlmSlots>(2);
+
   const [profiles, setProfiles] = useState<Record<LlmProfileId, LlmProfileInfo> | null>(null);
   const [llamaLive, setLlamaLive] = useState<LlamaLiveInfo | null>(null);
+  const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null);
   const [diskUsage, setDiskUsage] = useState<CapturesDiskUsage | null>(null);
   const [restartRequired, setRestartRequired] = useState(false);
   const [purgeDaysInput, setPurgeDaysInput] = useState<number>(3);
@@ -99,26 +170,35 @@ export function SettingsSpace({ onNotify, onLog, onRefreshCaptures }: SettingsSp
   });
   const [driveAuthBusy, setDriveAuthBusy] = useState(false);
 
+  const applySettingsPayload = useCallback((res: Awaited<ReturnType<typeof fetchSettings>>) => {
+    setSettings(res.settings);
+    setDraftProfile(res.settings.llm_profile);
+    setDraftSlots(res.settings.llm_slots || 2);
+    setPurgeDaysInput(res.settings.purge_after_days);
+    setProfiles(res.profiles);
+    setLlamaLive(res.llama_live);
+    setDiskUsage(res.disk_usage);
+    const liveMismatch = Boolean(
+      res.llama_live.online &&
+        ((res.llama_live.detected_profile &&
+          res.llama_live.detected_profile !== res.settings.llm_profile) ||
+          (res.llama_live.total_slots > 0 &&
+            res.llama_live.total_slots !== (res.settings.llm_slots || 2)))
+    );
+    setRestartRequired(Boolean(res.restart_required ?? liveMismatch));
+  }, []);
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [res, gdrive] = await Promise.all([
+      const [res, gdrive, mem] = await Promise.all([
         fetchSettings(),
         fetchGDriveStatus(),
+        fetchMemoryStats().catch(() => null),
       ]);
-      setSettings(res.settings);
-      setPurgeDaysInput(res.settings.purge_after_days);
-      setProfiles(res.profiles);
-      setLlamaLive(res.llama_live);
-      setDiskUsage(res.disk_usage);
-      setRestartRequired(
-        Boolean(
-          res.llama_live.online &&
-            res.llama_live.detected_profile &&
-            res.llama_live.detected_profile !== res.settings.llm_profile
-        )
-      );
+      applySettingsPayload(res);
       setDriveStatus(gdrive);
+      if (mem) setMemoryStats(mem);
     } catch (err) {
       onNotify(
         'Erreur chargement paramètres',
@@ -128,38 +208,140 @@ export function SettingsSpace({ onNotify, onLog, onRefreshCaptures }: SettingsSp
     } finally {
       setLoading(false);
     }
-  }, [onNotify]);
+  }, [applySettingsPayload, onNotify]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
-  const handleSelectProfile = async (profileId: LlmProfileId) => {
-    if (savingProfile || settings.llm_profile === profileId) return;
-    setSavingProfile(profileId);
+  const handleRefreshMemory = async () => {
+    setRefreshingMemory(true);
     try {
-      const res = await updateSettings({ llm_profile: profileId });
-      setSettings(res.settings);
-      setProfiles(res.profiles);
-      setLlamaLive(res.llama_live);
-      setDiskUsage(res.disk_usage);
-      setRestartRequired(Boolean(res.restart_required));
-      onLog?.('Settings', `Profil LLM sélectionné : ${res.profiles[profileId]?.label || profileId}`, 'success');
+      const mem = await fetchMemoryStats();
+      setMemoryStats(mem);
+    } catch (err) {
+      onNotify('Erreur lecture RAM', err instanceof Error ? err.message : 'Échec lecture.', 'error');
+    } finally {
+      setRefreshingMemory(false);
+    }
+  };
+
+  const handleFreeRam = async () => {
+    if (freeingRam) return;
+    setFreeingRam(true);
+    try {
+      const res = await freeMemory();
+      setMemoryStats(res.memory);
+      const llmNote = res.llm_stopped ? 'LLM mis en veille (auto-réveil à la prochaine traduction).' : 'LLM déjà en veille.';
+      const ocrNote = res.ocr_unloaded > 0 ? ` ${res.ocr_unloaded} moteur(s) OCR déchargé(s).` : '';
+      onLog?.('Mémoire', `RAM libérée : ${formatMb(res.freed_mb)} (${llmNote}${ocrNote})`, 'success');
       onNotify(
-        `Profil ${profileId === 'turbo' ? 'Turbo' : 'Qualité'} enregistré`,
-        res.restart_required
-          ? 'Redémarrez llama-server avec le nouveau modèle pour appliquer immédiatement.'
-          : 'Enregistré dans data/settings.json.',
-        res.restart_required ? 'warning' : 'success'
+        `RAM libérée (${formatMb(res.freed_mb)})`,
+        `${llmNote}${ocrNote}`,
+        'success'
       );
+      await onHealthChanged?.();
+      const settingsRes = await fetchSettings().catch(() => null);
+      if (settingsRes) applySettingsPayload(settingsRes);
     } catch (err) {
       onNotify(
-        'Erreur sauvegarde profil',
-        err instanceof Error ? err.message : 'Échec de mise à jour.',
+        'Impossible de libérer la RAM',
+        err instanceof Error ? err.message : 'Une tâche est peut-être en cours.',
         'error'
       );
     } finally {
-      setSavingProfile(null);
+      setFreeingRam(false);
+    }
+  };
+
+  const handleStartLlm = async () => {
+    if (startingLlm) return;
+    setStartingLlm(true);
+    try {
+      const res = await startLlmServer();
+      if (res.memory) setMemoryStats(res.memory);
+      onLog?.('LLM', `llama-server prêt (${profileDisplayName(res.profile)} · x${res.total_slots || res.slots || settings.llm_slots}).`, 'success');
+      onNotify(
+        'LLM démarré',
+        `${profileDisplayName(res.profile)} actif (${res.total_slots || res.slots || settings.llm_slots} slots).`,
+        'success'
+      );
+      await onHealthChanged?.();
+      const settingsRes = await fetchSettings().catch(() => null);
+      if (settingsRes) applySettingsPayload(settingsRes);
+    } catch (err) {
+      onNotify(
+        'Erreur démarrage LLM',
+        err instanceof Error ? err.message : 'Impossible de démarrer llama-server.',
+        'error'
+      );
+    } finally {
+      setStartingLlm(false);
+    }
+  };
+
+  const handleSaveAndRestart = async () => {
+    if (restarting) return;
+    setRestarting(true);
+    setRestartPhase('Arrêt du serveur et du LLM…');
+    try {
+      await restartSystem({
+        llm_profile: draftProfile,
+        llm_slots: draftSlots,
+      });
+      onLog?.(
+        'Système',
+        `Redémarrage demandé (${profileDisplayName(draftProfile)} · x${draftSlots})…`,
+        'info'
+      );
+      setRestartPhase('Redémarrage…');
+      await new Promise((resolve) => setTimeout(resolve, 1400));
+
+      const deadline = Date.now() + 60000;
+      let backOnline = false;
+      while (Date.now() < deadline) {
+        const h = await checkHealth();
+        if (h.bridgeOnline) {
+          backOnline = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 800));
+      }
+
+      if (!backOnline) {
+        setRestartPhase('');
+        onNotify(
+          'Redémarrage lent',
+          'Le serveur met plus de 60 s à répondre. Vérifiez la fenêtre start_studio.bat.',
+          'warning'
+        );
+        return;
+      }
+
+      setRestartPhase('En ligne ✓');
+      const [settingsRes, memRes] = await Promise.all([
+        fetchSettings().catch(() => null),
+        fetchMemoryStats().catch(() => null),
+      ]);
+      if (settingsRes) applySettingsPayload(settingsRes);
+      if (memRes) setMemoryStats(memRes);
+      await onHealthChanged?.();
+      onLog?.('Système', `Serveur en ligne (${profileDisplayName(draftProfile)} · x${draftSlots}).`, 'success');
+      onNotify(
+        'Serveur + LLM redémarrés',
+        `Configuration appliquée : ${profileDisplayName(draftProfile)} · x${draftSlots}.`,
+        'success'
+      );
+      setTimeout(() => setRestartPhase(''), 2500);
+    } catch (err) {
+      setRestartPhase('');
+      onNotify(
+        'Redémarrage refusé',
+        err instanceof Error ? err.message : 'Échec du redémarrage.',
+        'error'
+      );
+    } finally {
+      setRestarting(false);
     }
   };
 
@@ -168,8 +350,7 @@ export function SettingsSpace({ onNotify, onLog, onRefreshCaptures }: SettingsSp
     setSavingPurge(true);
     try {
       const res = await updateSettings({ auto_purge_enabled: nextVal });
-      setSettings(res.settings);
-      setDiskUsage(res.disk_usage);
+      applySettingsPayload(res);
       onNotify(
         nextVal ? 'Purge automatique activée' : 'Purge automatique désactivée',
         nextVal
@@ -190,8 +371,7 @@ export function SettingsSpace({ onNotify, onLog, onRefreshCaptures }: SettingsSp
     setSavingPurge(true);
     try {
       const res = await updateSettings({ purge_after_days: clamped });
-      setSettings(res.settings);
-      setDiskUsage(res.disk_usage);
+      applySettingsPayload(res);
       onNotify(
         'Durée de rétention enregistrée',
         `Délai configuré à ${clamped} jour${clamped > 1 ? 's' : ''} après confirmation de lecture.`,
@@ -289,6 +469,10 @@ export function SettingsSpace({ onNotify, onLog, onRefreshCaptures }: SettingsSp
     );
   }
 
+  const hasUnsavedModelChanges =
+    draftProfile !== settings.llm_profile || draftSlots !== settings.llm_slots;
+  const llmIsRunning = Boolean(memoryStats?.llm_running || llamaLive?.online);
+
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       <div className="flex items-center justify-between gap-4">
@@ -297,7 +481,7 @@ export function SettingsSpace({ onNotify, onLog, onRefreshCaptures }: SettingsSp
             Paramètres
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Profil LLM local, politique de purge de <code className="font-mono-tabular">data/captures/</code> et connexion Google Drive.
+            Modèle &amp; vitesse LLM, contrôle RAM, purge de <code className="font-mono-tabular">data/captures/</code> et Google Drive.
           </p>
         </div>
         <button
@@ -310,13 +494,13 @@ export function SettingsSpace({ onNotify, onLog, onRefreshCaptures }: SettingsSp
         </button>
       </div>
 
-      {/* Section 1: LLM Profile Toggle */}
-      <section className="rounded-2xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-5 space-y-4">
+      {/* Section 1: LLM Model & Speed Selector */}
+      <section className="rounded-2xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Cpu className="h-4 w-4 text-indigo-500" />
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Profil LLM de traduction
+              Modèle &amp; Vitesse LLM
             </h2>
           </div>
           {llamaLive && (
@@ -333,53 +517,58 @@ export function SettingsSpace({ onNotify, onLog, onRefreshCaptures }: SettingsSp
                 }`}
               />
               {llamaLive.online
-                ? `llama-server en ligne · ${llamaLive.total_slots || '?'} slots`
-                : 'llama-server hors ligne'}
+                ? `Actif · ${profileDisplayName(llamaLive.detected_profile)} · x${llamaLive.total_slots || '?'}`
+                : 'En veille / hors ligne'}
             </span>
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {(['turbo', 'quality'] as LlmProfileId[]).map((pid) => {
-            const prof = profiles?.[pid];
-            const active = settings.llm_profile === pid;
-            const busy = savingProfile === pid;
+        {/* 3 Model Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {MODEL_CARDS.map((card) => {
+            const prof = profiles?.[card.id];
+            const selected = draftProfile === card.id;
+            const isSaved = settings.llm_profile === card.id;
             return (
               <button
-                key={pid}
+                key={card.id}
                 type="button"
-                disabled={Boolean(savingProfile)}
-                onClick={() => void handleSelectProfile(pid)}
-                className={`text-left rounded-xl border p-4 transition-all ${
-                  active
+                disabled={restarting}
+                onClick={() => setDraftProfile(card.id)}
+                className={`text-left rounded-xl border p-4 transition-all disabled:opacity-60 ${
+                  selected
                     ? 'border-indigo-500 bg-indigo-500/10 ring-1 ring-indigo-500/40'
                     : 'border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] hover:border-indigo-500/40'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 font-bold text-sm text-slate-900 dark:text-white">
-                    {pid === 'turbo' ? (
-                      <Zap className="h-4 w-4 text-amber-500" />
+                  <div className="flex items-center gap-1.5 font-bold text-sm text-slate-900 dark:text-white">
+                    {card.id === 'turbo' ? (
+                      <Zap className="h-4 w-4 text-amber-500 shrink-0" />
+                    ) : card.id === 'q8' ? (
+                      <Sparkles className="h-4 w-4 text-sky-400 shrink-0" />
                     ) : (
-                      <ShieldCheck className="h-4 w-4 text-indigo-400" />
+                      <ShieldCheck className="h-4 w-4 text-indigo-400 shrink-0" />
                     )}
-                    <span>{pid === 'turbo' ? 'Turbo' : 'Qualité'}</span>
-                    <span className="text-[11px] font-mono-tabular font-normal text-slate-500 dark:text-slate-400">
-                      {pid === 'turbo' ? '1.8B Q4_K_M' : '7B Q4_K_M'}
-                    </span>
+                    <span>{card.title}</span>
                   </div>
-                  {busy ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
-                  ) : active ? (
+                  {selected ? (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-bold">
-                      <Check className="h-3 w-3" /> Actif
+                      <Check className="h-3 w-3" /> {isSaved ? 'Actif' : 'Choisi'}
+                    </span>
+                  ) : isSaved ? (
+                    <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-semibold">
+                      Sauvé
                     </span>
                   ) : null}
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">
-                  {prof?.description || (pid === 'turbo' ? '6 slots parallèles' : '3 slots parallèles')}
+                <div className="text-[11px] font-mono-tabular text-indigo-500 dark:text-indigo-300 mt-1">
+                  {card.badge}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                  {prof?.description || card.defaultDesc}
                 </p>
-                <div className="mt-3 flex items-center justify-between text-[11px] font-mono-tabular">
+                <div className="mt-3 text-[11px] font-mono-tabular">
                   <span
                     className={
                       prof?.available
@@ -389,28 +578,223 @@ export function SettingsSpace({ onNotify, onLog, onRefreshCaptures }: SettingsSp
                   >
                     {prof?.available
                       ? `Disponible (${formatBytes(prof.size_bytes)})`
-                      : 'Modèle absent de models/'}
+                      : 'Absent de models/'}
                   </span>
-                  <span className="text-slate-400">{prof?.slots ?? (pid === 'turbo' ? 6 : 3)} slots</span>
                 </div>
               </button>
             );
           })}
         </div>
 
-        {restartRequired && (
+        {/* Speed Selector (x2 / x4 / x6) */}
+        <div className="pt-3 border-t border-slate-200 dark:border-[#23293a] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Gauge className="h-4 w-4 text-amber-500" />
+            <div>
+              <div className="text-xs font-bold text-slate-900 dark:text-white">
+                Vitesse (slots parallèles)
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                Nombre de bulles traduites simultanément par <code className="font-mono-tabular">llama-server</code>.
+              </div>
+            </div>
+          </div>
+
+          <div className="inline-flex items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-[#0b0d14] border border-slate-200 dark:border-[#23293a]">
+            {SPEED_OPTIONS.map((opt) => {
+              const active = draftSlots === opt.slots;
+              return (
+                <button
+                  key={opt.slots}
+                  type="button"
+                  disabled={restarting}
+                  onClick={() => setDraftSlots(opt.slots)}
+                  className={`px-3.5 py-2 rounded-lg text-xs transition-all text-center ${
+                    active
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-[#1a2030]'
+                  }`}
+                >
+                  <div className="font-bold font-mono-tabular leading-tight">{opt.label}</div>
+                  <div
+                    className={`text-[10px] leading-tight mt-0.5 ${
+                      active ? 'text-indigo-100' : 'text-slate-400'
+                    }`}
+                  >
+                    {opt.sub}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {draftProfile === 'quality' && draftSlots === 6 && (
           <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
             <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-500" />
             <div>
-              Le serveur <code className="font-mono-tabular">llama-server</code> actif utilise encore{' '}
-              <strong>{llamaLive?.detected_profile === 'quality' ? 'Qualité (7B)' : 'Turbo (1.8B)'}</strong>.
-              Relancez-le avec le profil <strong>{settings.llm_profile === 'quality' ? 'Qualité (7B)' : 'Turbo (1.8B)'}</strong> pour appliquer ce choix.
+              <strong>Attention RAM / iGPU :</strong> Le modèle <strong>Qualité (7B)</strong> en mode <strong>x6</strong> peut saturer la mémoire partagée Intel Graphics. Préférez <strong>x2</strong> ou <strong>x4</strong> pour plus de stabilité.
             </div>
           </div>
         )}
+
+        {(restartRequired || hasUnsavedModelChanges) && !restarting && (
+          <div className="flex items-start gap-2.5 rounded-xl border border-indigo-500/35 bg-indigo-500/10 p-3 text-xs text-indigo-800 dark:text-indigo-200">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-indigo-400" />
+            <div>
+              {hasUnsavedModelChanges
+                ? 'Modifications non appliquées. Cliquez ci-dessous pour enregistrer et redémarrer le serveur et le LLM.'
+                : 'Le serveur llama-server actif diffère des paramètres enregistrés. Redémarrez pour appliquer.'}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
+            {restartPhase ? (
+              <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-500 dark:text-indigo-300">
+                {restarting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {restartPhase}
+              </span>
+            ) : (
+              <span>
+                Sauvé : {profileDisplayName(settings.llm_profile)} · x{settings.llm_slots}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={restarting}
+            onClick={() => void handleSaveAndRestart()}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs disabled:opacity-60 transition-colors"
+          >
+            {restarting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <RotateCcw className="h-4 w-4" />
+            )}
+            <span>
+              {restarting
+                ? restartPhase || 'Redémarrage…'
+                : 'Enregistrer & Redémarrer (Serveur + LLM)'}
+            </span>
+          </button>
+        </div>
       </section>
 
-      {/* Section 2: Storage & Auto-Purge */}
+      {/* Section 2: RAM & Mémoire */}
+      <section className="rounded-2xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <MemoryStick className="h-4 w-4 text-emerald-500" />
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              RAM &amp; Mémoire
+            </h2>
+          </div>
+          <button
+            type="button"
+            disabled={refreshingMemory}
+            onClick={() => void handleRefreshMemory()}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-200 dark:border-[#23293a] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1a2030] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 ${refreshingMemory ? 'animate-spin' : ''}`} />
+            <span>Actualiser</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] p-3">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">Backend Python</div>
+            <div className="text-lg font-bold font-mono-tabular text-slate-900 dark:text-white mt-0.5">
+              {formatMb(memoryStats?.backend_ram_mb || 0)}
+            </div>
+            <div className="text-[10px] text-slate-400 font-mono-tabular">FastAPI / uvicorn</div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] p-3">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">LLM (llama-server)</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
+                  llmIsRunning
+                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                    : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {llmIsRunning ? 'Actif' : 'En veille'}
+              </span>
+            </div>
+            <div className="text-lg font-bold font-mono-tabular text-slate-900 dark:text-white mt-0.5">
+              {formatMb(memoryStats?.llm_ram_mb || 0)}
+            </div>
+            <div className="text-[10px] text-slate-400 font-mono-tabular">
+              {memoryStats?.llm_pid ? `PID ${memoryStats.llm_pid}` : 'Réveil auto à la demande'}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] p-3 col-span-2 sm:col-span-1">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">Moteurs OCR</div>
+            <div className="text-lg font-bold font-mono-tabular text-slate-900 dark:text-white mt-0.5">
+              {memoryStats?.ocr_loaded_count ?? 0}
+            </div>
+            <div className="text-[10px] text-slate-400 font-mono-tabular">Chargé(s) en RAM</div>
+          </div>
+        </div>
+
+        {/* System RAM Progress Bar */}
+        {memoryStats && memoryStats.system_total_mb > 0 && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
+              <span>RAM Système</span>
+              <span>
+                {formatMb(memoryStats.system_used_mb)} / {formatMb(memoryStats.system_total_mb)} ({memoryStats.system_percent}%)
+              </span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-[#0b0d14] overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  memoryStats.system_percent >= 85
+                    ? 'bg-rose-500'
+                    : memoryStats.system_percent >= 70
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                }`}
+                style={{ width: `${Math.min(100, Math.max(2, memoryStats.system_percent))}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-[#23293a]">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Décharge <code className="font-mono-tabular">llama-server</code> et les moteurs OCR. Le LLM redémarre automatiquement dès la prochaine traduction.
+          </p>
+          <div className="flex items-center gap-2">
+            {!llmIsRunning && (
+              <button
+                type="button"
+                disabled={startingLlm || restarting}
+                onClick={() => void handleStartLlm()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+              >
+                {startingLlm ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                <span>{startingLlm ? 'Démarrage…' : 'Démarrer LLM'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={freeingRam || restarting}
+              onClick={() => void handleFreeRam()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-50"
+            >
+              {freeingRam ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MemoryStick className="h-3.5 w-3.5" />}
+              <span>{freeingRam ? 'Libération…' : 'Libérer la RAM'}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Section 3: Storage & Auto-Purge */}
       <section className="rounded-2xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -530,7 +914,7 @@ export function SettingsSpace({ onNotify, onLog, onRefreshCaptures }: SettingsSp
         </div>
       </section>
 
-      {/* Section 3: Google Drive */}
+      {/* Section 4: Google Drive */}
       <section className="rounded-2xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">

@@ -281,6 +281,7 @@ def test_settings_get_put_and_validation(api_env, monkeypatch):
     assert put_resp.status_code == 200
     assert put_resp.json()["settings"] == {
         "llm_profile": "quality",
+        "llm_slots": 2,
         "auto_purge_enabled": True,
         "purge_after_days": 14,
     }

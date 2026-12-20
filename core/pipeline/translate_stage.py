@@ -7,9 +7,11 @@ from typing import Dict, List, Optional
 
 import vault
 from core.captures_cache import invalidate_captures_cache
-from core.config import VALID_IMG_EXTS
+from core.config import LLAMA_SERVER_URL, VALID_IMG_EXTS
+from core.llama_manager import ensure_llm_running
 from core.models import LangEnum, TranslateRequest, resolve_lang, to_translator_lang
 from core.pipeline.ocr_stage import _merge_manual_edits_into_pages
+from core.settings import load_settings
 from core.storage import atomic_write_json, read_capture_json
 from routers.glossaries import resolve_series_glossary
 
@@ -69,7 +71,14 @@ def run_translate_sync(
         if isinstance(existing_tr, list):
             _merge_manual_edits_into_pages(pages, existing_tr)
 
+    srv_url = (req.server or LLAMA_SERVER_URL).rstrip("/")
+    if srv_url in (LLAMA_SERVER_URL.rstrip("/"), "http://127.0.0.1:8080", "http://localhost:8080"):
+        ensure_llm_running()
+
     pool = tr.ThreadLocalHTTPPool(req.server)
+    srv_info = tr.fetch_server_info(pool)
+    total_slots = max(1, int(srv_info.get("total_slots") or load_settings().get("llm_slots", 2)))
+    eff_llm_workers = max(1, min(int(req.workers), total_slots)) if req.workers else total_slots
     tm_cache_path = "tm_cache.json"
     tm_cache = tr.load_json_dict(tm_cache_path)
     tm_lock = threading.Lock()
@@ -101,7 +110,7 @@ def run_translate_sync(
             else:
                 unique_groups[key].append(task_idx)
 
-        with ThreadPoolExecutor(max_workers=min(req.workers, max(1, len(unique_reps)))) as ex:
+        with ThreadPoolExecutor(max_workers=min(eff_llm_workers, max(1, len(unique_reps)))) as ex:
             fut_map = {
                 ex.submit(
                     tr.translate_one_instrumented,
@@ -135,7 +144,7 @@ def run_translate_sync(
                         bleed_indices.append(i)
                         break
             if bleed_indices:
-                with ThreadPoolExecutor(max_workers=min(req.workers, len(bleed_indices))) as ex:
+                with ThreadPoolExecutor(max_workers=min(eff_llm_workers, len(bleed_indices))) as ex:
                     fix_map = {
                         ex.submit(
                             tr.translate_one_instrumented,

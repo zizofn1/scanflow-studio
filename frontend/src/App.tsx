@@ -785,6 +785,7 @@ export default function App() {
               onNotify={notify}
               onLog={addLog}
               onRefreshCaptures={refreshCaptures}
+              onHealthChanged={() => void refreshHealth()}
             />
           )}
           </SpaceErrorBoundary>

@@ -314,7 +314,8 @@ export interface ActivityLogEntry {
   message: string;
 }
 
-export type LlmProfileId = 'turbo' | 'quality';
+export type LlmProfileId = 'turbo' | 'q8' | 'quality';
+export type LlmSlots = 2 | 4 | 6;
 
 export interface LlmProfileInfo {
   id: LlmProfileId;
@@ -338,6 +339,47 @@ export interface LlamaLiveInfo {
   detected_profile: LlmProfileId | null;
 }
 
+export interface MemoryStats {
+  backend_ram_mb: number;
+  llm_ram_mb: number;
+  llm_running: boolean;
+  llm_pid: number | null;
+  ocr_loaded_count: number;
+  system_used_mb: number;
+  system_total_mb: number;
+  system_percent: number;
+}
+
+export interface FreeMemoryResponse {
+  ok: boolean;
+  status: string;
+  before_mb: number;
+  after_mb: number;
+  freed_mb: number;
+  llm_stopped: boolean;
+  ocr_unloaded: number;
+  memory: MemoryStats;
+}
+
+export interface LlmActionResponse {
+  ok: boolean;
+  already_running?: boolean;
+  stopped?: boolean;
+  pid?: number | null;
+  profile?: LlmProfileId;
+  slots?: number;
+  model_path?: string;
+  total_slots?: number;
+  memory?: MemoryStats;
+}
+
+export interface SystemRestartResponse {
+  ok: boolean;
+  status: string;
+  settings: AppSettings;
+  exit_code: number;
+}
+
 export interface CapturesDiskUsage {
   captures_dir: string;
   purge_after_days: number;
@@ -355,6 +397,7 @@ export interface CapturesDiskUsage {
 
 export interface AppSettings {
   llm_profile: LlmProfileId;
+  llm_slots: LlmSlots;
   auto_purge_enabled: boolean;
   purge_after_days: number;
 }

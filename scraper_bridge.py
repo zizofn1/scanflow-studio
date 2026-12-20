@@ -1,4 +1,6 @@
 import asyncio
+import os
+import threading
 from contextlib import asynccontextmanager
 
 import httpx
@@ -9,6 +11,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 import dataset_manager as dm
+from core import llama_manager
 from core.config import (
     ARCHIVED_JSON_DIR,
     AUTO_DATASET_DIR,
@@ -42,6 +45,32 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"[LibrarySeriesSeed] Startup error: {e}")
 
+    if os.environ.get("SCANFLOW_AUTO_START_LLM", "1").strip() != "0":
+        cli_profile = os.environ.get("SCANFLOW_CLI_PROFILE", "").strip() or None
+        cli_slots_raw = os.environ.get("SCANFLOW_CLI_SLOTS", "").strip()
+        cli_slots = int(cli_slots_raw) if cli_slots_raw.isdigit() else None
+
+        def _boot_llm():
+            try:
+                res = llama_manager.start_llm(
+                    profile=cli_profile,
+                    slots=cli_slots,
+                    wait_ready=True,
+                    timeout=60.0,
+                )
+                if res.get("ok"):
+                    print(
+                        f"[LLM] Ready: profile={res.get('profile')} "
+                        f"slots={res.get('total_slots') or res.get('slots')} "
+                        f"model={res.get('model_path')}"
+                    )
+                else:
+                    print(f"[LLM] Auto-start warning: {res.get('error')}")
+            except Exception as exc:
+                print(f"[LLM] Auto-start error: {exc}")
+
+        threading.Thread(target=_boot_llm, name="llm-autostart", daemon=True).start()
+
     async def _purge_loop():
         while True:
             try:
@@ -58,6 +87,10 @@ async def lifespan(app: FastAPI):
     finally:
         purge_task.cancel()
         await close_browser()
+        try:
+            await asyncio.to_thread(llama_manager.stop_llm)
+        except Exception as e:
+            print(f"[LLM] Shutdown stop error: {e}")
 
 
 app = FastAPI(title="ScanFlow Studio API", version="3.1-turbo", lifespan=lifespan)
@@ -84,6 +117,7 @@ def _count_captures_sync() -> int:
 
 
 @app.get("/health")
+@app.get("/api/health")
 async def health_check():
     llama_online = False
     llama_model = ""
@@ -162,18 +196,76 @@ def serve_frontend(folder: str = "", series_id: str = ""):
 
 
 if __name__ == "__main__":
-    import os
+    import argparse
+    import signal
+    import subprocess
     import sys
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description="ScanFlow Studio API server")
+    parser.add_argument("--profile", choices=["turbo", "q8", "quality"], default=None)
+    parser.add_argument("--slots", type=int, choices=[2, 4, 6], default=None)
+    parser.add_argument("--dev", action="store_true")
+    args, _unknown = parser.parse_known_args()
+
+    if args.profile:
+        os.environ["SCANFLOW_CLI_PROFILE"] = args.profile
+    else:
+        os.environ.pop("SCANFLOW_CLI_PROFILE", None)
+    if args.slots is not None:
+        os.environ["SCANFLOW_CLI_SLOTS"] = str(args.slots)
+    else:
+        os.environ.pop("SCANFLOW_CLI_SLOTS", None)
 
     reload_enabled = (
-        "--dev" in sys.argv
+        bool(args.dev)
         or os.getenv("SCANFLOW_RELOAD", "0").strip().lower() in ("1", "true", "yes")
     )
-    uvicorn.run(
-        "scraper_bridge:app",
-        host=os.environ.get("SCANFLOW_HOST", "0.0.0.0"),
-        port=8000,
-        reload=reload_enabled,
-        reload_includes=["*.py"] if reload_enabled else None,
-        reload_excludes=["data/*", "frontend/*", "models/*", "ocr-env/*"] if reload_enabled else None,
-    )
+    host = os.environ.get("SCANFLOW_HOST", "0.0.0.0")
+    llama_manager.reset_restart_state()
+
+    if reload_enabled:
+        def _dev_restart_hook():
+            try:
+                os.kill(os.getpid(), signal.SIGINT)
+            except Exception:
+                pass
+
+        llama_manager.register_restart_hook(_dev_restart_hook)
+        uvicorn.run(
+            "scraper_bridge:app",
+            host=host,
+            port=8000,
+            reload=True,
+            reload_includes=["*.py"],
+            reload_excludes=["data/*", "frontend/*", "models/*", "ocr-env/*"],
+        )
+    else:
+        config = uvicorn.Config("scraper_bridge:app", host=host, port=8000)
+        server = uvicorn.Server(config)
+
+        def _prod_restart_hook():
+            server.should_exit = True
+
+        llama_manager.register_restart_hook(_prod_restart_hook)
+        server.run()
+
+    if llama_manager.is_restart_requested():
+        try:
+            llama_manager.stop_llm()
+        except Exception:
+            pass
+        if os.environ.get("SCANFLOW_SUPERVISED") == "1":
+            sys.exit(llama_manager.RESTART_EXIT_CODE)
+        reexec_cmd = [sys.executable, str(Path(__file__).resolve())]
+        if args.dev:
+            reexec_cmd.append("--dev")
+        reexec_env = dict(os.environ)
+        reexec_env.pop("SCANFLOW_CLI_PROFILE", None)
+        reexec_env.pop("SCANFLOW_CLI_SLOTS", None)
+        flags = 0x00000008 if sys.platform == "win32" else 0  # DETACHED_PROCESS
+        try:
+            subprocess.Popen(reexec_cmd, env=reexec_env, creationflags=flags, close_fds=True)
+        except Exception as exc:
+            print(f"[RESTART] Standalone re-exec failed: {exc}")
+        sys.exit(0)

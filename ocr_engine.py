@@ -1,3 +1,4 @@
+import gc
 import os
 import json
 import re
@@ -45,6 +46,16 @@ class OCRConfig:
     v_group_ratio: float = 0.85      # Masafa 3amoudiya max bin 2 stor f nafs bubble
     max_height_ratio: float = 2.2    # Ma t-jem3ch ktaba kbira (SFX) m3a dialogue sghir
     num_threads: int = 0             # 0 = auto (~60% logical cores); set e.g. 4 for 2x parallel slots
+
+
+def clear_openvino_caches() -> int:
+    """Clear compiled OpenVINO models and reset shared Core to free RAM."""
+    global _OV_CORE
+    cleared = len(_COMPILED_CACHE)
+    _COMPILED_CACHE.clear()
+    _OV_CORE = None
+    gc.collect()
+    return cleared
 
 
 def _get_ov_core(cache_dir: str) -> ov.Core:

@@ -152,7 +152,7 @@ class TranslateRequest(BaseModel):
     lang: LangEnum = LangEnum.AUTO
     series: Optional[str] = None
     server: str = LLAMA_SERVER_URL
-    workers: int = 6
+    workers: Optional[int] = None
     ctx_window: int = 1
     glossary_path: Optional[str] = None
     overwrite_manual_edits: bool = False
@@ -218,7 +218,7 @@ class PipelineJobRequest(BaseModel):
     stream_pages: bool = True
     resume: bool = False
     ctx_window: int = 1
-    workers: int = 6
+    workers: Optional[int] = None
     overwrite_manual_edits: bool = False
 
     @field_validator("lang", mode="before")
@@ -234,7 +234,7 @@ class SeriesPipelineRequest(BaseModel):
     auto_stitch: bool = True
     resume: bool = True
     ctx_window: int = 1
-    workers: int = 6
+    workers: Optional[int] = None
     overwrite_manual_edits: bool = False
 
     @field_validator("lang", mode="before")

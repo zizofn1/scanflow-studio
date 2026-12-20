@@ -148,7 +148,6 @@ export function RemoteChapters({
                           run_typeset: true,
                           stream_pages: true,
                           ctx_window: 1,
-                          workers: 4,
                         });
                       }
                     }

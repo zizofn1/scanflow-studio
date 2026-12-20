@@ -14,6 +14,7 @@ import gdrive_sync
 import vault
 from core.captures_cache import invalidate_captures_cache
 from core.config import LLAMA_SERVER_URL, VALID_IMG_EXTS
+from core.llama_manager import ensure_llm_running
 from core.models import PipelineJobRequest, to_translator_lang
 from core.pipeline.ocr_stage import (
     _merge_manual_edits_into_page,
@@ -23,6 +24,7 @@ from core.pipeline.ocr_stage import (
 )
 from core.pipeline.progress import _jobs_lock, get_job_cancel_event, update_job_progress
 from core.pipeline.typeset_stage import sync_chapter_to_drive_sync
+from core.settings import load_settings
 from core.storage import atomic_write_json, folder_lock, natural_sort_key, read_capture_json
 from routers.glossaries import resolve_series_glossary
 
@@ -110,10 +112,11 @@ def run_streaming_pipeline_sync(
 
     tr_lang = to_translator_lang(resolved_lang)
     glossary = resolve_series_glossary(req.series, None)
+    ensure_llm_running()
     pool = tr.ThreadLocalHTTPPool(LLAMA_SERVER_URL)
     srv_info = tr.fetch_server_info(pool)
-    total_slots = max(1, int(srv_info.get("total_slots") or 6))
-    eff_llm_workers = max(1, min(int(req.workers or total_slots), total_slots))
+    total_slots = max(1, int(srv_info.get("total_slots") or load_settings().get("llm_slots", 2)))
+    eff_llm_workers = max(1, min(int(req.workers), total_slots)) if req.workers else total_slots
     tm_cache_path = "tm_cache.json"
     tm_cache = tr.load_json_dict(tm_cache_path)
     tm_lock = threading.Lock()

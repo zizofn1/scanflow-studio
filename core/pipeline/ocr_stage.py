@@ -1,10 +1,12 @@
 """OCR engine pool, language detection, raw-image cleanup, and manual-edit merging."""
 
+import gc
 import logging
 import os
 import queue
 import re
 import shutil
+import sys
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -26,6 +28,27 @@ logger = logging.getLogger(__name__)
 
 _ocr_engines: Dict[Tuple[str, str, str, int], Any] = {}
 _ocr_engine_init_lock = threading.Lock()
+
+
+def get_loaded_ocr_count() -> int:
+    """Return the number of currently loaded OCR engine instances."""
+    with _ocr_engine_init_lock:
+        return len(_ocr_engines)
+
+
+def unload_ocr_engines() -> int:
+    """Release cached RapidOCR/OpenVINO engine instances to reclaim RAM."""
+    with _ocr_engine_init_lock:
+        count = len(_ocr_engines)
+        _ocr_engines.clear()
+    ov_mod = sys.modules.get("ocr_engine")
+    if ov_mod is not None and hasattr(ov_mod, "clear_openvino_caches"):
+        try:
+            ov_mod.clear_openvino_caches()
+        except Exception as exc:
+            logger.warning("clear_openvino_caches failed: %s", exc)
+    gc.collect()
+    return count
 
 
 def get_ocr_engine(
