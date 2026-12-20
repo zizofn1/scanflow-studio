@@ -89,19 +89,41 @@ SFX_MAP: Dict[str, str] = {
 class ThreadLocalHTTPPool:
     def __init__(self, base_url: str):
         parsed = urlparse(base_url)
+        self.scheme = (parsed.scheme or "http").lower()
         self.host = parsed.hostname or "127.0.0.1"
-        self.port = parsed.port or 8080
+        self.port = parsed.port or (443 if self.scheme == "https" else 8080)
         self._local = threading.local()
+        self._conns: set = set()
+        self._conns_lock = threading.Lock()
+
+    def _make_conn(self, timeout: int) -> http.client.HTTPConnection:
+        if self.scheme == "https":
+            return http.client.HTTPSConnection(self.host, self.port, timeout=timeout)
+        return http.client.HTTPConnection(self.host, self.port, timeout=timeout)
 
     def _get_conn(self) -> http.client.HTTPConnection:
         conn = getattr(self._local, "conn", None)
         if conn is None:
-            conn = http.client.HTTPConnection(self.host, self.port, timeout=180)
+            conn = self._make_conn(timeout=180)
             self._local.conn = conn
+            with self._conns_lock:
+                self._conns.add(conn)
         return conn
 
+    def close(self) -> None:
+        """Close all tracked thread-local HTTP/HTTPS connections."""
+        with self._conns_lock:
+            conns = list(self._conns)
+            self._conns.clear()
+        for conn in conns:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        self._local.conn = None
+
     def get_json(self, path: str) -> Optional[dict]:
-        conn = http.client.HTTPConnection(self.host, self.port, timeout=10)
+        conn = self._make_conn(timeout=10)
         try:
             conn.request("GET", path)
             resp = conn.getresponse()
@@ -130,6 +152,8 @@ class ThreadLocalHTTPPool:
                     conn.close()
                 except Exception:
                     pass
+                with self._conns_lock:
+                    self._conns.discard(conn)
                 self._local.conn = None
                 if attempt == 1:
                     raise

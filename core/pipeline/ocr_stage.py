@@ -51,6 +51,13 @@ def unload_ocr_engines() -> int:
     return count
 
 
+def prune_dead_ov_gpu_cache(models_dir: str = "models_ov") -> Dict[str, Any]:
+    """Remove unused Intel GPU OpenCL kernel cache files (*.cl_cache) from ov_cache."""
+    from ocr_engine import prune_dead_ov_gpu_cache as _prune
+
+    return _prune(models_dir=models_dir)
+
+
 def get_ocr_engine(
     ocr_lang: str,
     slice_height: int = 2500,
@@ -75,10 +82,6 @@ def get_ocr_engine(
                 num_threads=num_threads,
             ))
             _ocr_engines[key] = eng
-        else:
-            eng.cfg.slice_height = slice_height
-            eng.cfg.overlap = overlap
-            eng.cfg.min_score = min_score
     return eng
 
 
@@ -293,6 +296,7 @@ def run_ocr_sync(
     progress_cb=None,
     slot_id: int = 0,
     cancel_event: Optional[threading.Event] = None,
+    max_internal_workers: Optional[int] = None,
 ) -> dict:
     import smart_stitcher as ss
 
@@ -341,12 +345,16 @@ def run_ocr_sync(
          if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS and p.stem.lower() != "cover"),
         key=natural_sort_key,
     )
-    ocr_workers = 2 if len(files) >= 3 else 1
-    per_slot_threads = max(2, (os.cpu_count() or 8) // 3) if ocr_workers > 1 else 0
-    engines = [
-        get_ocr_engine(ocr_lang, req.slice_height, req.overlap, req.min_score, slot_id=s, num_threads=per_slot_threads)
-        for s in range(ocr_workers)
-    ]
+    if slot_id != 0 or max_internal_workers == 1 or len(files) < 3:
+        ocr_workers = 1
+        engines = [eng]
+    else:
+        ocr_workers = 2
+        per_slot_threads = max(2, (os.cpu_count() or 8) // 3)
+        engines = [
+            get_ocr_engine(ocr_lang, req.slice_height, req.overlap, req.min_score, slot_id=s, num_threads=per_slot_threads)
+            for s in range(ocr_workers)
+        ]
     pages: List[Optional[dict]] = [None] * len(files)
     if ocr_workers > 1:
         eng_q: queue.Queue = queue.Queue()
@@ -360,7 +368,13 @@ def run_ocr_sync(
             try:
                 if _cancelled():
                     raise RuntimeError("Job cancelled by user")
-                return eng_item.process_image(path_str, None)
+                return eng_item.process_image(
+                    path_str,
+                    None,
+                    slice_height=req.slice_height,
+                    overlap=req.overlap,
+                    min_score=req.min_score,
+                )
             finally:
                 eng_q.put(eng_item)
 
@@ -394,7 +408,13 @@ def run_ocr_sync(
                 raise RuntimeError("Job cancelled by user")
             if progress_cb:
                 progress_cb(idx + 1, len(files), "ocr")
-            pages[idx] = engines[0].process_image(str(f), debug_out_path=None)
+            pages[idx] = engines[0].process_image(
+                str(f),
+                debug_out_path=None,
+                slice_height=req.slice_height,
+                overlap=req.overlap,
+                min_score=req.min_score,
+            )
 
     if _cancelled():
         raise RuntimeError("Job cancelled by user")

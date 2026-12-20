@@ -124,6 +124,8 @@ def save_jobs_state(
             snapshot = {}
             for jid, j in list(jobs.items())[-80:]:
                 clean = copy.deepcopy({k: v for k, v in j.items() if not k.startswith("_")})
+                if clean.get("status") in ("done", "error", "cancelled"):
+                    clean.pop("completed_pages", None)
                 clean.setdefault("category", "translation")
                 clean.setdefault("updated_at", time.strftime("%Y-%m-%d %H:%M:%S"))
                 snapshot[jid] = clean
@@ -180,9 +182,6 @@ def load_jobs_state(*, jobs_state_path: Optional[Path] = None) -> bool:
     if changed:
         save_jobs_state(force=True, jobs_state_path=path)
     return True
-
-
-load_jobs_state()
 
 
 def update_job_progress(

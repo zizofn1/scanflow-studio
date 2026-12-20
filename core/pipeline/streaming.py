@@ -243,7 +243,7 @@ def run_streaming_pipeline_sync(
 
         def _drain_ready_ocr(block_until_idx: int = -1) -> None:
             nonlocal next_enq_idx
-            while next_enq_idx < total_pages and not job["cancelled"]:
+            while next_enq_idx < total_pages and not _cancelled():
                 if has_resumed_ocr:
                     _enqueue_page_for_llm(next_enq_idx, existing_ocr[next_enq_idx])
                     next_enq_idx += 1
@@ -267,12 +267,15 @@ def run_streaming_pipeline_sync(
         _drain_ready_ocr(block_until_idx=0)
 
         for idx in range(total_pages):
-            while job.get("paused") and not job["cancelled"]:
+            while job.get("paused") and not _cancelled():
                 with _jobs_lock:
                     job["status"] = "paused"
                 time.sleep(0.4)
-            if job["cancelled"]:
+            if _cancelled():
                 break
+            with _jobs_lock:
+                if job.get("status") == "paused":
+                    job["status"] = "running"
             _drain_ready_ocr(block_until_idx=idx)
             if idx not in enqueued_pages:
                 break
@@ -306,7 +309,7 @@ def run_streaming_pipeline_sync(
             bubbles = page_ocr.get("bubbles", [])
             n_b = len(bubbles)
 
-            while bubble_futs and not job["cancelled"]:
+            while bubble_futs and not _cancelled():
                 _drain_ready_ocr(block_until_idx=-1)
                 pending = [bf for bf in bubble_futs if not bf.done()]
                 done_b = n_b - len(pending)
@@ -320,10 +323,24 @@ def run_streaming_pipeline_sync(
                     break
                 wait_futures(pending, timeout=0.08)
 
-            if job["cancelled"]:
+            if _cancelled():
                 break
 
-            for (g_idx, b_idx, txt, _p_ctx, b_lang, use_ctx), bf in zip(page_tasks, bubble_futs):
+            task_by_bidx = {
+                b_idx: ((g_idx, b_idx, txt, p_ctx, b_lang, use_ctx), bf)
+                for (g_idx, b_idx, txt, p_ctx, b_lang, use_ctx), bf in zip(page_tasks, bubble_futs)
+            }
+            for b_idx, bubble in enumerate(bubbles):
+                if _cancelled():
+                    break
+                entry = task_by_bidx.get(b_idx)
+                if entry is None:
+                    flat_results.append({
+                        "src": (bubble.get("text") or "").strip(),
+                        "ar": (bubble.get("translation") or "").strip(),
+                    })
+                    continue
+                (g_idx, _b_idx, txt, _p_ctx, b_lang, use_ctx), bf = entry
                 base_res = bf.result()
                 res = dict(base_res) if base_res else None
                 if use_ctx and res and not res.get("bypassed") and not res.get("cache_hit") and res.get("error") is None:
@@ -336,13 +353,15 @@ def run_streaming_pipeline_sync(
                                 with tm_lock:
                                     tm_cache[tr.tm_key(b_lang, txt, model=model_id)] = res["ar"]
                             break
-                bubble = bubbles[b_idx]
                 bubble["translation"] = res["ar"] if res else ""
                 bubble["needs_review"] = bool(res.get("needs_review")) if res else True
                 bubble["is_sfx"] = bool(res.get("is_sfx")) if res else False
                 if req.overwrite_manual_edits:
                     bubble.pop("edited_by", None)
                 flat_results.append(res or {"src": txt, "ar": ""})
+
+            if _cancelled():
+                break
 
             _drain_ready_ocr(block_until_idx=-1)
             render_translated_image(page_ocr, str(out_file), font_path)
@@ -363,11 +382,11 @@ def run_streaming_pipeline_sync(
                 stream_t0, pct_offset, pct_span,
             )
 
-        if not ocr_saved_to_disk:
+        if not ocr_saved_to_disk and not _cancelled():
             ready_ocr = [p for p in ocr_pages_snapshot if p is not None]
-            if ready_ocr:
+            if len(ready_ocr) == total_pages:
                 atomic_write_json(target_dir / "ocr_bubbles.json", ready_ocr)
-                if not _cancelled() and ocr_input_dir != target_dir:
+                if ocr_input_dir != target_dir:
                     cleanup_redundant_raw_images(target_dir)
     finally:
         for f_ocr in ocr_futs:
@@ -378,12 +397,13 @@ def run_streaming_pipeline_sync(
         if ocr_ex is not None:
             ocr_ex.shutdown(wait=False, cancel_futures=True)
         llm_ex.shutdown(wait=False, cancel_futures=True)
+        pool.close()
         gc.collect()
 
     tr.save_json_dict(tm_cache_path, tm_cache)
     vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
     invalidate_captures_cache(target_dir.name)
-    if not job["cancelled"] and len(translated_pages) == total_pages and gdrive_sync.is_authorized():
+    if not _cancelled() and len(translated_pages) == total_pages and gdrive_sync.is_authorized():
         try:
             with _jobs_lock:
                 job["message"] = "Vérification OCR (AR) & envoi Google Drive..."

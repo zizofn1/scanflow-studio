@@ -77,101 +77,129 @@ def run_translate_sync(
         ensure_llm_running()
 
     pool = tr.ThreadLocalHTTPPool(req.server)
-    srv_info = tr.fetch_server_info(pool)
-    model_id = str(srv_info.get("model") or "")
-    total_slots = max(1, int(srv_info.get("total_slots") or load_settings().get("llm_slots", 2)))
-    eff_llm_workers = max(1, min(int(req.workers), total_slots)) if req.workers else total_slots
-    tm_cache_path = tr.ensure_tm_cache_path(tr.DEFAULT_TM_CACHE_PATH)
-    tm_cache = tr.load_json_dict(tm_cache_path)
-    tm_lock = threading.Lock()
+    try:
+        srv_info = tr.fetch_server_info(pool)
+        model_id = str(srv_info.get("model") or "")
+        total_slots = max(1, int(srv_info.get("total_slots") or load_settings().get("llm_slots", 2)))
+        eff_llm_workers = max(1, min(int(req.workers), total_slots)) if req.workers else total_slots
+        tm_cache_path = tr.ensure_tm_cache_path(tr.DEFAULT_TM_CACHE_PATH)
+        tm_cache = tr.load_json_dict(tm_cache_path)
+        tm_lock = threading.Lock()
 
-    tasks = []
-    flat_texts: List[str] = []
-    for p_idx, page in enumerate(pages):
-        for b_idx, bubble in enumerate(page.get("bubbles", [])):
-            txt = (bubble.get("text") or "").strip()
-            raw_script = (bubble.get("script") or "").strip()
-            b_lang = to_translator_lang(raw_script) if raw_script else tr_lang
-            prev_ctx = flat_texts[max(0, len(flat_texts) - req.ctx_window):] if req.ctx_window > 0 else []
-            if not req.overwrite_manual_edits and bubble.get("edited_by") == "user":
-                flat_texts.append(txt)
-                continue
-            tasks.append((len(flat_texts), p_idx, b_idx, txt, prev_ctx, b_lang))
-            flat_texts.append(txt)
-
-    if tasks:
-        results: List[Optional[dict]] = [None] * len(tasks)
-        unique_groups: Dict[tuple, List[int]] = {}
-        unique_reps: Dict[tuple, tuple] = {}
-        for task_idx, (_g_idx, _p, _b, txt, prev_ctx, b_lang) in enumerate(tasks):
-            eff_ctx = tuple(prev_ctx) if (req.ctx_window > 0 and len(txt.strip()) > 10) else ()
-            key = (b_lang, txt.strip(), eff_ctx)
-            if key not in unique_groups:
-                unique_groups[key] = [task_idx]
-                unique_reps[key] = (task_idx, txt, list(eff_ctx), b_lang)
-            else:
-                unique_groups[key].append(task_idx)
-
-        with ThreadPoolExecutor(max_workers=min(eff_llm_workers, max(1, len(unique_reps)))) as ex:
-            fut_map = {
-                ex.submit(
-                    tr.translate_one_instrumented,
-                    pool, rep[0], rep[1], rep[2], rep[3], bool(rep[2]), 120, glossary, tm_cache, tm_lock, model=model_id,
-                ): key
-                for key, rep in unique_reps.items()
-            }
-            done = 0
-            for fut in as_completed(fut_map):
-                if cancel_check and cancel_check():
-                    raise RuntimeError("Job cancelled by user")
-                key = fut_map[fut]
-                base_res = fut.result()
-                for idx_copy in unique_groups[key]:
-                    r_copy = dict(base_res)
-                    r_copy["id"] = idx_copy
-                    results[idx_copy] = r_copy
-                    done += 1
-                if progress_cb:
-                    progress_cb(done, len(tasks))
-
-        if req.ctx_window > 0 and len(results) > 1:
-            bleed_indices = []
-            for i in range(1, len(results)):
-                cur = results[i]
-                if not cur or cur["bypassed"] or cur["cache_hit"] or cur["error"] is not None:
+        tasks = []
+        flat_texts: List[str] = []
+        for p_idx, page in enumerate(pages):
+            for b_idx, bubble in enumerate(page.get("bubbles", [])):
+                txt = (bubble.get("text") or "").strip()
+                raw_script = (bubble.get("script") or "").strip()
+                b_lang = to_translator_lang(raw_script) if raw_script else tr_lang
+                prev_ctx = flat_texts[max(0, len(flat_texts) - req.ctx_window):] if req.ctx_window > 0 else []
+                if not req.overwrite_manual_edits and bubble.get("edited_by") == "user":
+                    flat_texts.append(txt)
                     continue
-                for j in range(max(0, i - req.ctx_window), i):
-                    prev = results[j]
-                    if prev and tr.has_context_bleed(prev["ar"], cur["ar"], prev["src"], cur["src"]):
-                        bleed_indices.append(i)
-                        break
-            if bleed_indices:
-                with ThreadPoolExecutor(max_workers=min(eff_llm_workers, len(bleed_indices))) as ex:
-                    fix_map = {
-                        ex.submit(
-                            tr.translate_one_instrumented,
-                            pool, i, results[i]["src"], [], tasks[i][5], False, 120, glossary, None, None, model=model_id,
-                        ): i
-                        for i in bleed_indices
-                    }
-                    for fut in as_completed(fix_map):
-                        i = fix_map[fut]
-                        fixed = fut.result()
-                        results[i] = fixed
-                        if fixed["ar"].strip() and not fixed["needs_review"]:
-                            with tm_lock:
-                                tm_cache[tr.tm_key(tasks[i][5], fixed["src"], model=model_id)] = fixed["ar"]
+                tasks.append((len(flat_texts), p_idx, b_idx, txt, prev_ctx, b_lang))
+                flat_texts.append(txt)
 
-        for task_idx, (_g_idx, p_idx, b_idx, _, _, _) in enumerate(tasks):
-            res = results[task_idx]
-            bubble = pages[p_idx]["bubbles"][b_idx]
-            bubble["translation"] = res["ar"] if res else ""
-            bubble["needs_review"] = bool(res.get("needs_review")) if res else True
-            if req.overwrite_manual_edits:
-                bubble.pop("edited_by", None)
+        if tasks:
+            results: List[Optional[dict]] = [None] * len(tasks)
+            unique_groups: Dict[tuple, List[int]] = {}
+            unique_reps: Dict[tuple, tuple] = {}
+            for task_idx, (_g_idx, _p, _b, txt, prev_ctx, b_lang) in enumerate(tasks):
+                eff_ctx = tuple(prev_ctx) if (req.ctx_window > 0 and len(txt.strip()) > 10) else ()
+                key = (b_lang, txt.strip(), eff_ctx)
+                if key not in unique_groups:
+                    unique_groups[key] = [task_idx]
+                    unique_reps[key] = (task_idx, txt, list(eff_ctx), b_lang)
+                else:
+                    unique_groups[key].append(task_idx)
 
-    atomic_write_json(out_json, pages)
-    tr.save_json_dict(tm_cache_path, tm_cache)
+            def _run_one(rep: tuple):
+                if _cancelled():
+                    raise RuntimeError("Job cancelled by user")
+                return tr.translate_one_instrumented(
+                    pool, rep[0], rep[1], rep[2], rep[3], bool(rep[2]), 120, glossary, tm_cache, tm_lock, model=model_id,
+                )
+
+            ex = ThreadPoolExecutor(max_workers=min(eff_llm_workers, max(1, len(unique_reps))))
+            fut_map = {}
+            try:
+                for key, rep in unique_reps.items():
+                    if _cancelled():
+                        raise RuntimeError("Job cancelled by user")
+                    fut_map[ex.submit(_run_one, rep)] = key
+                done = 0
+                for fut in as_completed(fut_map):
+                    if _cancelled():
+                        raise RuntimeError("Job cancelled by user")
+                    key = fut_map[fut]
+                    base_res = fut.result()
+                    for idx_copy in unique_groups[key]:
+                        r_copy = dict(base_res)
+                        r_copy["id"] = idx_copy
+                        results[idx_copy] = r_copy
+                        done += 1
+                    if progress_cb:
+                        progress_cb(done, len(tasks))
+            finally:
+                for pending in fut_map:
+                    pending.cancel()
+                ex.shutdown(wait=False, cancel_futures=True)
+
+            if req.ctx_window > 0 and len(results) > 1:
+                if _cancelled():
+                    raise RuntimeError("Job cancelled by user")
+                bleed_indices = []
+                for i in range(1, len(results)):
+                    cur = results[i]
+                    if not cur or cur["bypassed"] or cur["cache_hit"] or cur["error"] is not None:
+                        continue
+                    for j in range(max(0, i - req.ctx_window), i):
+                        prev = results[j]
+                        if prev and tr.has_context_bleed(prev["ar"], cur["ar"], prev["src"], cur["src"]):
+                            bleed_indices.append(i)
+                            break
+                if bleed_indices:
+                    def _fix_one(idx_i: int):
+                        if _cancelled():
+                            raise RuntimeError("Job cancelled by user")
+                        return tr.translate_one_instrumented(
+                            pool, idx_i, results[idx_i]["src"], [], tasks[idx_i][5], False, 120, glossary, None, None, model=model_id,
+                        )
+
+                    ex_fix = ThreadPoolExecutor(max_workers=min(eff_llm_workers, len(bleed_indices)))
+                    fix_map = {}
+                    try:
+                        for i in bleed_indices:
+                            if _cancelled():
+                                raise RuntimeError("Job cancelled by user")
+                            fix_map[ex_fix.submit(_fix_one, i)] = i
+                        for fut in as_completed(fix_map):
+                            if _cancelled():
+                                raise RuntimeError("Job cancelled by user")
+                            i = fix_map[fut]
+                            fixed = fut.result()
+                            results[i] = fixed
+                            if fixed["ar"].strip() and not fixed["needs_review"]:
+                                with tm_lock:
+                                    tm_cache[tr.tm_key(tasks[i][5], fixed["src"], model=model_id)] = fixed["ar"]
+                    finally:
+                        for pending in fix_map:
+                            pending.cancel()
+                        ex_fix.shutdown(wait=False, cancel_futures=True)
+
+            for task_idx, (_g_idx, p_idx, b_idx, _, _, _) in enumerate(tasks):
+                res = results[task_idx]
+                bubble = pages[p_idx]["bubbles"][b_idx]
+                bubble["translation"] = res["ar"] if res else ""
+                bubble["needs_review"] = bool(res.get("needs_review")) if res else True
+                bubble["is_sfx"] = bool(res.get("is_sfx")) if res else False
+                if req.overwrite_manual_edits:
+                    bubble.pop("edited_by", None)
+
+        atomic_write_json(out_json, pages)
+        tr.save_json_dict(tm_cache_path, tm_cache)
+    finally:
+        pool.close()
     vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
     invalidate_captures_cache(target_dir.name)
     return {

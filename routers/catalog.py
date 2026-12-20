@@ -3,8 +3,9 @@
 import asyncio
 import json
 import re
+import threading
 import time
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -15,7 +16,7 @@ import vault
 from core.captures_cache import invalidate_captures_cache
 from core.config import CAPTURES_DIR, CATALOG_TAGS_PATH, DEFAULT_UA, VALID_IMG_EXTS
 from core.ext_cache import get_cached_chapters, invalidate_cached_chapters, set_cached_chapters
-from core.http_images import fetch_image_bytes_smart, get_proxy_client, infer_referer
+from core.http_images import fetch_image_bytes_smart, get_proxy_client, infer_referer, validate_proxy_url
 from core.library_series import cache_series_cover_bytes, upsert_library_series
 from core.models import ChapterCacheWriteRequest
 from core.storage import (
@@ -39,6 +40,7 @@ from sites.utils import derive_series_url_from_chapter, enrich_latest_items, ext
 from sites.discovery import analyze_site_url
 
 router = APIRouter()
+_catalog_tags_lock = threading.Lock()
 
 
 @router.get("/api/discover/sources")
@@ -318,13 +320,14 @@ async def get_series_remote_chapters(
 
 @router.get("/api/catalog/tags")
 def get_catalog_tags():
-    if not CATALOG_TAGS_PATH.exists():
-        return {"ok": True, "tags": {}}
-    try:
-        data = json.loads(CATALOG_TAGS_PATH.read_text(encoding="utf-8"))
-        return {"ok": True, "tags": data if isinstance(data, dict) else {}}
-    except Exception:
-        return {"ok": True, "tags": {}}
+    with _catalog_tags_lock:
+        if not CATALOG_TAGS_PATH.exists():
+            return {"ok": True, "tags": {}}
+        try:
+            data = json.loads(CATALOG_TAGS_PATH.read_text(encoding="utf-8"))
+            return {"ok": True, "tags": data if isinstance(data, dict) else {}}
+        except Exception:
+            return {"ok": True, "tags": {}}
 
 
 @router.put("/api/catalog/tags")
@@ -333,42 +336,67 @@ def set_catalog_tag(payload: dict):
     tag = (payload.get("tag") or "").strip().lower()
     if not key:
         raise HTTPException(status_code=400, detail="Missing 'key'")
-    tags = {}
-    if CATALOG_TAGS_PATH.exists():
-        try:
-            tags = json.loads(CATALOG_TAGS_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            tags = {}
-    if not isinstance(tags, dict):
+    with _catalog_tags_lock:
         tags = {}
-    if not tag or tag == "none":
-        tags.pop(key, None)
-    else:
-        prev = tags.get(key) if isinstance(tags.get(key), dict) else {}
-        tags[key] = {
-            "tag": tag,
-            "title": (payload.get("title") or prev.get("title") or "").strip(),
-            "url": (payload.get("url") or prev.get("url") or "").strip(),
-            "cover": (payload.get("cover") or prev.get("cover") or "").strip(),
-            "source": (payload.get("source") or prev.get("source") or "").strip(),
-            "author": (payload.get("author") or prev.get("author") or "").strip(),
-            "lang": (payload.get("lang") or prev.get("lang") or "").strip(),
-            "chapters_count": payload.get("chapters_count") if payload.get("chapters_count") is not None else prev.get("chapters_count"),
-            "latest_chapter": (payload.get("latest_chapter") or prev.get("latest_chapter") or "").strip(),
-            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-        }
-    atomic_write_json(CATALOG_TAGS_PATH, tags)
+        if CATALOG_TAGS_PATH.exists():
+            try:
+                tags = json.loads(CATALOG_TAGS_PATH.read_text(encoding="utf-8"))
+            except Exception:
+                tags = {}
+        if not isinstance(tags, dict):
+            tags = {}
+        if not tag or tag == "none":
+            tags.pop(key, None)
+        else:
+            prev = tags.get(key) if isinstance(tags.get(key), dict) else {}
+            tags[key] = {
+                "tag": tag,
+                "title": (payload.get("title") or prev.get("title") or "").strip(),
+                "url": (payload.get("url") or prev.get("url") or "").strip(),
+                "cover": (payload.get("cover") or prev.get("cover") or "").strip(),
+                "source": (payload.get("source") or prev.get("source") or "").strip(),
+                "author": (payload.get("author") or prev.get("author") or "").strip(),
+                "lang": (payload.get("lang") or prev.get("lang") or "").strip(),
+                "chapters_count": payload.get("chapters_count") if payload.get("chapters_count") is not None else prev.get("chapters_count"),
+                "latest_chapter": (payload.get("latest_chapter") or prev.get("latest_chapter") or "").strip(),
+                "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+        atomic_write_json(CATALOG_TAGS_PATH, tags)
     return {"ok": True, "key": key, "tag": tag, "tags": tags}
 
 
 def _read_catalog_tags_sync() -> dict:
-    if not CATALOG_TAGS_PATH.exists():
-        return {}
-    try:
-        data = json.loads(CATALOG_TAGS_PATH.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    with _catalog_tags_lock:
+        if not CATALOG_TAGS_PATH.exists():
+            return {}
+        try:
+            data = json.loads(CATALOG_TAGS_PATH.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+
+def _merge_catalog_tag_updates_sync(pending_updates: Dict[str, Dict[str, Any]]) -> dict:
+    with _catalog_tags_lock:
+        tags = {}
+        if CATALOG_TAGS_PATH.exists():
+            try:
+                data = json.loads(CATALOG_TAGS_PATH.read_text(encoding="utf-8"))
+                tags = data if isinstance(data, dict) else {}
+            except Exception:
+                tags = {}
+        changed = False
+        for k, fields in pending_updates.items():
+            entry = tags.get(k)
+            if not isinstance(entry, dict) or entry.get("tag") == "hidden":
+                continue
+            for fk, fv in fields.items():
+                if entry.get(fk) != fv:
+                    entry[fk] = fv
+                    changed = True
+        if changed:
+            atomic_write_json(CATALOG_TAGS_PATH, tags)
+        return tags
 
 
 @router.post("/api/catalog/tags/refresh")
@@ -380,6 +408,7 @@ async def refresh_catalog_tags_metadata():
 
     headers = {"User-Agent": DEFAULT_UA}
     updated_count = 0
+    pending_updates: Dict[str, Dict[str, Any]] = {}
     sem = asyncio.Semaphore(8)
 
     async def _refresh_one(client: httpx.AsyncClient, k: str, entry: dict):
@@ -389,7 +418,7 @@ async def refresh_catalog_tags_metadata():
         u = (entry.get("url") or k).strip()
         if not u.startswith("http"):
             return
-        changed = False
+        updates: Dict[str, Any] = {}
         async with sem:
             try:
                 r = await client.get(u, headers=headers)
@@ -406,26 +435,23 @@ async def refresh_catalog_tags_metadata():
                             re.I,
                         )
                         if m_og and m_og.group(1).strip().startswith("http"):
-                            entry["cover"] = m_og.group(1).strip()
-                            changed = True
+                            updates["cover"] = m_og.group(1).strip()
                     if "webtoons.com" in u:
                         eps = [int(x) for x in re.findall(r"episode_no=(\d+)", html_txt)]
                         if eps:
                             m_ep = max(eps)
-                            entry["chapters_count"] = m_ep
-                            entry["latest_chapter"] = f"Ep. {m_ep}"
-                            changed = True
+                            updates["chapters_count"] = m_ep
+                            updates["latest_chapter"] = f"Ep. {m_ep}"
                     else:
                         parsed_c = extract_chapters_from_html(html_txt, str(r.url))
                         ch_list = parsed_c.get("chapters") or []
                         if ch_list:
-                            entry["chapters_count"] = len(ch_list)
+                            updates["chapters_count"] = len(ch_list)
                             first_ch = ch_list[0].get("chapter") or ""
-                            entry["latest_chapter"] = f"Ch. {first_ch}" if first_ch else (ch_list[0].get("title") or "")[:18]
-                            changed = True
+                            updates["latest_chapter"] = f"Ch. {first_ch}" if first_ch else (ch_list[0].get("title") or "")[:18]
             except Exception:
                 pass
-        if not entry.get("cover") and entry.get("title"):
+        if not entry.get("cover") and not updates.get("cover") and entry.get("title"):
             try:
                 sr = await search_manga(q=entry["title"], source="all")
                 hit = next((x for x in (sr.get("results") or []) if x.get("cover")), None)
@@ -434,18 +460,18 @@ async def refresh_catalog_tags_metadata():
                     if cov.startswith("/proxy-img?"):
                         qs = parse_qs(urlparse(cov).query)
                         cov = (qs.get("url") or [cov])[0]
-                    entry["cover"] = cov
-                    changed = True
+                    updates["cover"] = cov
             except Exception:
                 pass
-        if changed:
+        if updates:
+            pending_updates[k] = updates
             updated_count += 1
 
     async with httpx.AsyncClient(follow_redirects=True, timeout=8.0) as client:
         await asyncio.gather(*(_refresh_one(client, k, v) for k, v in tags.items() if isinstance(v, dict)))
 
-    if updated_count > 0:
-        await asyncio.to_thread(atomic_write_json, CATALOG_TAGS_PATH, tags)
+    if pending_updates:
+        tags = await asyncio.to_thread(_merge_catalog_tag_updates_sync, pending_updates)
     return {"ok": True, "tags": tags, "updated": updated_count}
 
 
@@ -595,6 +621,10 @@ async def extract_chapter(url: str = Query(..., description="URL du chapitre")):
 @router.get("/proxy-img")
 async def proxy_image(url: str = Query(...), referer: str = Query("")):
     """Downloads hotlink-protected images with smart Referer fallback & browser caching."""
+    try:
+        await asyncio.to_thread(validate_proxy_url, url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     eff_referer = infer_referer(url, referer)
     try:
         client = get_proxy_client()

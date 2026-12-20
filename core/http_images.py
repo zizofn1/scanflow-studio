@@ -1,6 +1,8 @@
 """Smart HTTP image fetching, Referer/Origin fallback, and proxy client pooling."""
 
+import ipaddress
 import re
+import socket
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
@@ -28,6 +30,60 @@ def get_proxy_client() -> httpx.AsyncClient:
             limits=httpx.Limits(max_connections=40, max_keepalive_connections=20),
         )
     return _proxy_client
+
+
+async def close_proxy_client() -> None:
+    """Close the shared /proxy-img httpx.AsyncClient on application shutdown."""
+    global _proxy_client
+    client = _proxy_client
+    _proxy_client = None
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
+
+def is_blocked_ip(ip_str: str) -> bool:
+    """Return True if an IP address belongs to loopback, private, link-local, or reserved ranges."""
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return True
+    return bool(
+        ip.is_loopback
+        or ip.is_private
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def validate_proxy_url(url: str) -> None:
+    """Validate that a /proxy-img target URL uses HTTP(S) and does not target local/private IPs."""
+    parsed = urlparse((url or "").strip())
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("Only http and https URLs are allowed")
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        raise ValueError("Missing hostname in proxy URL")
+    if host in ("localhost", "localhost.localdomain", "0.0.0.0") or host.endswith(".localhost"):
+        raise ValueError("Blocked proxy target host")
+    try:
+        ipaddress.ip_address(host)
+        is_literal_ip = True
+    except ValueError:
+        is_literal_ip = False
+    if is_literal_ip:
+        if is_blocked_ip(host):
+            raise ValueError("Blocked proxy target IP")
+        return
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror:
+        return
+    for info in infos:
+        sockaddr = info[4]
+        if sockaddr and is_blocked_ip(str(sockaddr[0])):
+            raise ValueError("Blocked proxy target IP")
 
 
 def infer_referer(img_url: str, referer: str) -> str:

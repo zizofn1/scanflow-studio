@@ -7,7 +7,7 @@ import time
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -20,6 +20,7 @@ logging.getLogger("RapidOCR").setLevel(logging.WARNING)
 # Shared OpenVINO Core & compiled model cache (bach ma n3awdouch compilation)
 _OV_CORE: Optional[ov.Core] = None
 _COMPILED_CACHE: Dict[Tuple[str, str, str, int], ov.CompiledModel] = {}
+_OV_LOCK = threading.RLock()
 
 VALID_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 _NAT_SORT_RE = re.compile(r"(\d+)")
@@ -51,20 +52,52 @@ class OCRConfig:
 def clear_openvino_caches() -> int:
     """Clear compiled OpenVINO models and reset shared Core to free RAM."""
     global _OV_CORE
-    cleared = len(_COMPILED_CACHE)
-    _COMPILED_CACHE.clear()
-    _OV_CORE = None
+    with _OV_LOCK:
+        cleared = len(_COMPILED_CACHE)
+        _COMPILED_CACHE.clear()
+        _OV_CORE = None
     gc.collect()
     return cleared
 
 
+def prune_dead_ov_gpu_cache(models_dir: str = "models_ov") -> Dict[str, Any]:
+    """Remove unused Intel GPU OpenCL kernel cache files (*.cl_cache) from ov_cache."""
+    cache_dir = Path(models_dir) / "ov_cache"
+    if not cache_dir.exists():
+        return {
+            "ok": True,
+            "removed_files": 0,
+            "freed_bytes": 0,
+            "cache_dir": str(cache_dir),
+        }
+    removed = 0
+    freed_bytes = 0
+    for p in cache_dir.glob("*.cl_cache"):
+        if not p.is_file():
+            continue
+        try:
+            sz = p.stat().st_size
+            p.unlink()
+            removed += 1
+            freed_bytes += sz
+        except OSError:
+            continue
+    return {
+        "ok": True,
+        "removed_files": removed,
+        "freed_bytes": freed_bytes,
+        "cache_dir": str(cache_dir),
+    }
+
+
 def _get_ov_core(cache_dir: str) -> ov.Core:
     global _OV_CORE
-    if _OV_CORE is None:
-        os.makedirs(cache_dir, exist_ok=True)
-        _OV_CORE = ov.Core()
-        _OV_CORE.set_property({"CACHE_DIR": cache_dir})
-    return _OV_CORE
+    with _OV_LOCK:
+        if _OV_CORE is None:
+            os.makedirs(cache_dir, exist_ok=True)
+            _OV_CORE = ov.Core()
+            _OV_CORE.set_property({"CACHE_DIR": cache_dir})
+        return _OV_CORE
 
 
 def load_image_safe(image_path: str) -> np.ndarray:
@@ -110,27 +143,37 @@ def _ensure_ov_ir(onnx_filename: str, ov_models_dir: str) -> Optional[str]:
     return xml_path
 
 
+def _get_or_compile_ov_model(
+    xml_path: str, cache_dir: str, device: str, precision: str, num_threads: int = 0
+) -> Tuple[ov.Model, ov.CompiledModel]:
+    threads = num_threads if num_threads > 0 else max(2, int((os.cpu_count() or 8) * 0.6))
+    abs_xml = os.path.abspath(xml_path)
+    cache_key = (abs_xml, device, precision, threads if device.upper() == "CPU" else 0)
+    with _OV_LOCK:
+        core = _get_ov_core(cache_dir)
+        model = core.read_model(abs_xml)
+        if cache_key not in _COMPILED_CACHE:
+            ov_cfg = {"INFERENCE_PRECISION_HINT": precision}
+            if device.upper() == "CPU":
+                # Cap CPU threads so Windows UI/mouse never freezes even during parallel OCR
+                ov_cfg["INFERENCE_NUM_THREADS"] = threads
+            _COMPILED_CACHE[cache_key] = core.compile_model(model, device, ov_cfg)
+        return model, _COMPILED_CACHE[cache_key]
+
+
 def patch_session_openvino(
     orig_session, xml_path: str, cache_dir: str, device: str, precision: str, num_threads: int = 0
 ):
     """Kay-beddel model OpenVINO dakhel RapidOCR session m3a cache m-partaji."""
-    threads = num_threads if num_threads > 0 else max(2, int((os.cpu_count() or 8) * 0.6))
-    cache_key = (os.path.abspath(xml_path), device, precision, threads if device.upper() == "CPU" else 0)
-    if cache_key not in _COMPILED_CACHE:
-        core = _get_ov_core(cache_dir)
-        model = core.read_model(xml_path)
-        ov_cfg = {"INFERENCE_PRECISION_HINT": precision}
-        if device.upper() == "CPU":
-            # Cap CPU threads so Windows UI/mouse never freezes even during parallel OCR
-            ov_cfg["INFERENCE_NUM_THREADS"] = threads
-        _COMPILED_CACHE[cache_key] = core.compile_model(model, device, ov_cfg)
-
-    compiled = _COMPILED_CACHE[cache_key]
-    for attr_name, val in list(vars(orig_session).items()):
-        if isinstance(val, ov.CompiledModel):
-            setattr(orig_session, attr_name, compiled)
-        elif isinstance(val, ov.InferRequest):
-            setattr(orig_session, attr_name, compiled.create_infer_request())
+    with _OV_LOCK:
+        model, compiled = _get_or_compile_ov_model(xml_path, cache_dir, device, precision, num_threads)
+        if hasattr(orig_session, "model"):
+            setattr(orig_session, "model", model)
+        for attr_name, val in list(vars(orig_session).items()):
+            if isinstance(val, ov.CompiledModel):
+                setattr(orig_session, attr_name, compiled)
+            elif isinstance(val, ov.InferRequest):
+                setattr(orig_session, attr_name, compiled.create_infer_request())
 
 
 class WebtoonOCREngine:
@@ -139,40 +182,69 @@ class WebtoonOCREngine:
         self.cache_dir = os.path.join(self.cfg.models_dir, "ov_cache")
         self._infer_lock = threading.Lock()
 
+        det_onnx = "PP-OCRv6_det_small.onnx"
         if self.cfg.lang == "korean":
-            self.ocr = RapidOCR(params={
+            rec_onnx = "korean_PP-OCRv5_rec_mobile.onnx"
+            params = {
                 "Det.engine_type": EngineType.OPENVINO,
                 "Rec.engine_type": EngineType.OPENVINO,
                 "Rec.lang_type": LangRec.KOREAN,
                 "Rec.ocr_version": OCRVersion.PPOCRV5,
                 "Rec.model_type": ModelType.MOBILE,
                 "Global.use_cls": False,
-            })
-            rec_onnx = "korean_PP-OCRv5_rec_mobile.onnx"
+            }
         else:
-            self.ocr = RapidOCR(params={
+            rec_onnx = "PP-OCRv6_rec_small.onnx"
+            params = {
                 "Det.engine_type": EngineType.OPENVINO,
                 "Rec.engine_type": EngineType.OPENVINO,
                 "Global.use_cls": False,
-            })
-            rec_onnx = "PP-OCRv6_rec_small.onnx"
-
-        det_onnx = "PP-OCRv6_det_small.onnx"
-
-        # Force lazy init dial det/rec 9bel patching
-        if getattr(self.ocr, "text_det", None) is None:
-            self.ocr.text_det = self.ocr._load_det_model()
-        if getattr(self.ocr, "text_rec", None) is None:
-            self.ocr.text_rec = self.ocr._load_rec_model()
+            }
 
         det_xml = _ensure_ov_ir(det_onnx, self.cfg.models_dir)
         rec_xml = _ensure_ov_ir(rec_onnx, self.cfg.models_dir)
-
         if det_xml:
+            params["Det.model_path"] = det_xml
+        if rec_xml:
+            params["Rec.model_path"] = rec_xml
+
+        from rapidocr.inference_engine.openvino import OpenVINOInferSession
+
+        orig_init = OpenVINOInferSession.__init__
+        cache_dir = self.cache_dir
+        device = self.cfg.device
+        precision = self.cfg.precision
+        num_threads = self.cfg.num_threads
+
+        def _cached_ov_init(session_self, cfg):
+            model_path = cfg.get("model_path", None) if cfg is not None else None
+            if model_path and str(model_path).lower().endswith(".xml") and os.path.exists(str(model_path)):
+                model, compiled = _get_or_compile_ov_model(
+                    str(model_path), cache_dir, device, precision, num_threads
+                )
+                session_self.model = model
+                session_self.session = compiled.create_infer_request()
+                session_self._scanflow_patched = True
+                return
+            orig_init(session_self, cfg)
+
+        with _OV_LOCK:
+            OpenVINOInferSession.__init__ = _cached_ov_init
+            try:
+                self.ocr = RapidOCR(params=params)
+                # Force lazy init dial det/rec 9bel patching
+                if getattr(self.ocr, "text_det", None) is None:
+                    self.ocr.text_det = self.ocr._load_det_model()
+                if getattr(self.ocr, "text_rec", None) is None:
+                    self.ocr.text_rec = self.ocr._load_rec_model()
+            finally:
+                OpenVINOInferSession.__init__ = orig_init
+
+        if det_xml and not getattr(self.ocr.text_det.session, "_scanflow_patched", False):
             patch_session_openvino(
                 self.ocr.text_det.session, det_xml, self.cache_dir, self.cfg.device, self.cfg.precision, self.cfg.num_threads
             )
-        if rec_xml:
+        if rec_xml and not getattr(self.ocr.text_rec.session, "_scanflow_patched", False):
             patch_session_openvino(
                 self.ocr.text_rec.session, rec_xml, self.cache_dir, self.cfg.device, self.cfg.precision, self.cfg.num_threads
             )
@@ -186,16 +258,23 @@ class WebtoonOCREngine:
         lo, hi = np.percentile(sub, (1.5, 98.5))
         return float(hi - lo) < 12.0
 
-    def _slice_image(self, img: np.ndarray) -> List[Tuple[int, np.ndarray]]:
+    def _slice_image(
+        self,
+        img: np.ndarray,
+        slice_height: Optional[int] = None,
+        overlap: Optional[int] = None,
+    ) -> List[Tuple[int, np.ndarray]]:
+        sh = self.cfg.slice_height if slice_height is None else int(slice_height)
+        ov_px = self.cfg.overlap if overlap is None else int(overlap)
         h = img.shape[0]
-        if h <= self.cfg.slice_height:
+        if h <= sh:
             return [(0, img)]
 
         slices = []
         y = 0
-        step = max(100, self.cfg.slice_height - self.cfg.overlap)
+        step = max(100, sh - ov_px)
         while y < h:
-            y_end = min(y + self.cfg.slice_height, h)
+            y_end = min(y + sh, h)
             slices.append((y, img[y:y_end, :]))
             if y_end == h:
                 break
@@ -390,10 +469,19 @@ class WebtoonOCREngine:
             b["id"] = idx
         return bubbles
 
-    def process_image(self, image_path: str, debug_out_path: Optional[str] = None) -> dict:
+    def process_image(
+        self,
+        image_path: str,
+        debug_out_path: Optional[str] = None,
+        *,
+        slice_height: Optional[int] = None,
+        overlap: Optional[int] = None,
+        min_score: Optional[float] = None,
+    ) -> dict:
         img = load_image_safe(image_path)
         h, w = img.shape[:2]
-        slices = self._slice_image(img)
+        eff_min_score = self.cfg.min_score if min_score is None else float(min_score)
+        slices = self._slice_image(img, slice_height=slice_height, overlap=overlap)
         items: List[dict] = []
 
         t0 = time.perf_counter()
@@ -411,7 +499,7 @@ class WebtoonOCREngine:
             for poly, txt, sc in zip(res.boxes, res.txts, res.scores):
                 txt = txt.strip()
                 sc = float(sc)
-                if sc < self.cfg.min_score or not self._is_valid_text(txt):
+                if sc < eff_min_score or not self._is_valid_text(txt):
                     continue
 
                 global_poly = [[int(p[0]), int(p[1]) + y_offset] for p in poly]

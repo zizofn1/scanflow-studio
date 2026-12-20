@@ -288,7 +288,27 @@ def _compress_to_webp(raw: bytes, rel_path: str, quality: int = 85) -> tuple[byt
     return raw, rel_path
 
 
-def pack_chapter_vault(chapter_dir: Path, valid_exts: tuple = (".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp")) -> Dict[str, Any]:
+def _has_verified_ocr_bubbles(chapter_dir: Path) -> bool:
+    """Return True if ocr_bubbles.json exists, decrypts/parses cleanly, and has valid page entries."""
+    ocr_path = chapter_dir / "ocr_bubbles.json"
+    if not ocr_path.exists():
+        return False
+    try:
+        data = read_json_locked(ocr_path, None)
+    except Exception:
+        return False
+    return bool(
+        isinstance(data, list)
+        and len(data) > 0
+        and all(isinstance(p, dict) and "image" in p and "bubbles" in p for p in data)
+    )
+
+
+def pack_chapter_vault(
+    chapter_dir: Path,
+    valid_exts: tuple = (".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp"),
+    drop_root_raw_if_prepared: bool = True,
+) -> Dict[str, Any]:
     """Pack & WebP-compress all chapter images into encrypted `chapter_vault.sflow` and remove loose images."""
     from core.storage import folder_lock
 
@@ -327,8 +347,24 @@ def pack_chapter_vault(chapter_dir: Path, valid_exts: tuple = (".jpg", ".jpeg", 
             entries[new_rel] = encrypt_bytes(comp)
             to_delete.append(p)
 
+        dropped_raw = 0
+        if drop_root_raw_if_prepared:
+            has_prepared = any(
+                rel.startswith("prepared/") and Path(rel).suffix.lower() in valid_exts
+                for rel in entries
+            )
+            if has_prepared and _has_verified_ocr_bubbles(chapter_dir):
+                for rel in list(entries.keys()):
+                    if (
+                        "/" not in rel
+                        and Path(rel).suffix.lower() in valid_exts
+                        and Path(rel).stem.lower() != "cover"
+                    ):
+                        entries.pop(rel, None)
+                        dropped_raw += 1
+
         if not entries:
-            return {"ok": True, "packed": 0}
+            return {"ok": True, "packed": 0, "dropped_raw": dropped_raw}
 
         tmp = vault_path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.sflow.tmp")
         try:
@@ -385,7 +421,12 @@ def pack_chapter_vault(chapter_dir: Path, valid_exts: tuple = (".jpg", ".jpeg", 
                 except Exception:
                     pass
 
-        return {"ok": True, "packed": len(entries), "vault_kb": round(vault_path.stat().st_size / 1024, 1)}
+        return {
+            "ok": True,
+            "packed": len(entries),
+            "dropped_raw": dropped_raw,
+            "vault_kb": round(vault_path.stat().st_size / 1024, 1),
+        }
 
 
 def list_vault_files(chapter_dir: Path, prefix: str = "") -> List[str]:

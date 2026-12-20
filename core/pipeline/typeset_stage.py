@@ -14,11 +14,11 @@ from fastapi import HTTPException
 import gdrive_sync
 import vault
 from core.captures_cache import invalidate_captures_cache
-from core.config import ARCHIVED_JSON_DIR, CAPTURES_DIR, PURGE_AFTER_SECONDS, VALID_IMG_EXTS
+from core.config import ARCHIVED_JSON_DIR, CAPTURES_DIR, VALID_IMG_EXTS
 from core.models import LangEnum, to_ocr_lang
 from core.pipeline.ocr_stage import get_ocr_engine
 from core.settings import load_settings
-from core.storage import atomic_write_json, folder_lock, read_capture_json
+from core.storage import atomic_write_json, folder_lock, natural_sort_key, read_capture_json
 
 
 def parse_ch_num_simple(chapter_str: str, title_str: str, folder_name: str) -> float:
@@ -103,7 +103,10 @@ def verify_translated_chapter_for_drive(target_dir: Path) -> Tuple[bool, str]:
         return False, "translated_bubbles.json manquant ou vide"
 
     all_files = set(vault.list_vault_files(target_dir))
-    tr_files = sorted(f for f in all_files if f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS)
+    tr_files = sorted(
+        (f for f in all_files if f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS),
+        key=natural_sort_key,
+    )
     if len(tr_files) < len(tr_pages):
         return False, f"Pages traduites incomplètes ({len(tr_files)}/{len(tr_pages)})"
 
@@ -148,7 +151,13 @@ def verify_translated_chapter_for_drive(target_dir: Path) -> Tuple[bool, str]:
                 tf.write(raw_bytes)
                 tmp_img = tf.name
             try:
-                res = eng.process_image(tmp_img, debug_out_path=None)
+                res = eng.process_image(
+                    tmp_img,
+                    debug_out_path=None,
+                    slice_height=2500,
+                    overlap=200,
+                    min_score=0.72,
+                )
             finally:
                 try:
                     os.unlink(tmp_img)

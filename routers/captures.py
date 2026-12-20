@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import time
+import uuid
 import zipfile
 from pathlib import Path
 from typing import List
@@ -43,7 +44,6 @@ from core.storage import (
     StorageReadError,
     atomic_write_json,
     folder_lock,
-    get_folder_lock,
     natural_sort_key,
     read_capture_json,
     record_chapter_link,
@@ -54,6 +54,24 @@ from core.storage import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+_bg_tasks: set[asyncio.Task] = set()
+
+
+def _spawn_bg_task(coro, label: str) -> asyncio.Task:
+    task = asyncio.create_task(coro)
+    _bg_tasks.add(task)
+
+    def _on_done(t: asyncio.Task) -> None:
+        _bg_tasks.discard(t)
+        try:
+            exc = t.exception()
+            if exc is not None:
+                logger.error("Background task %s failed: %s", label, exc)
+        except asyncio.CancelledError:
+            pass
+
+    task.add_done_callback(_on_done)
+    return task
 
 
 @router.post("/api/capture")
@@ -149,7 +167,7 @@ async def import_chapter(req: ImportChapterRequest):
         raise HTTPException(status_code=400, detail="No images provided")
 
     ts = time.strftime("%Y-%m-%d_%H-%M")
-    folder = f"{safe_segment(req.title, 'chapter')}_{ts}"
+    folder = f"{safe_segment(req.title, 'chapter')}_{ts}_{uuid.uuid4().hex[:6]}"
     target_dir = await asyncio.to_thread(_prepare_import_sync, req, folder)
 
     def _unwrap_proxy_url(raw_u: str) -> tuple[str, str]:
@@ -216,7 +234,10 @@ async def import_chapter(req: ImportChapterRequest):
     )
 
     if gdrive_ok:
-        asyncio.create_task(asyncio.to_thread(sync_chapter_to_drive_sync, target_dir, False, False))
+        _spawn_bg_task(
+            asyncio.to_thread(sync_chapter_to_drive_sync, target_dir, False, False),
+            f"drive_sync:{folder}",
+        )
 
     capture_summary = {
         "folder": folder,
@@ -305,15 +326,18 @@ def lock_all_captures():
     for d in CAPTURES_DIR.iterdir():
         if not d.is_dir():
             continue
-        for jf in ("chapter_info.json", "ocr_bubbles.json", "translated_bubbles.json"):
-            jp = d / jf
-            if jp.exists():
-                data = read_capture_json(jp, None)
-                if data is not None:
-                    vault.write_json_locked(jp, data)
-        res = vault.pack_chapter_vault(d, VALID_IMG_EXTS)
-        if res.get("packed", 0) > 0:
-            count += 1
+        try:
+            for jf in ("chapter_info.json", "ocr_bubbles.json", "translated_bubbles.json"):
+                jp = d / jf
+                if jp.exists():
+                    data = read_capture_json(jp, None, raise_on_error=False)
+                    if data is not None:
+                        vault.write_json_locked(jp, data)
+            res = vault.pack_chapter_vault(d, VALID_IMG_EXTS)
+            if res.get("packed", 0) > 0:
+                count += 1
+        except Exception as exc:
+            logger.warning("lock_all_captures skipped %s: %s", d.name, exc)
     invalidate_captures_cache(None, CAPTURES_DIR)
     return {"ok": True, "locked_chapters": count}
 

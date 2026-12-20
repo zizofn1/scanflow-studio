@@ -216,7 +216,12 @@ def find_text_safe_cut(
 def make_rapidocr_text_det_fn(ocr_engine) -> Callable[[np.ndarray], List[List[int]]]:
     """Builds a fast `text_det_fn(band_bgr) -> [[x1, y1, x2, y2], ...]` from WebtoonOCREngine."""
     def _detect(band_bgr: np.ndarray) -> List[List[int]]:
-        det_res = ocr_engine.ocr.text_det(band_bgr)
+        lock = getattr(ocr_engine, "_infer_lock", None)
+        if lock is not None:
+            with lock:
+                det_res = ocr_engine.ocr.text_det(band_bgr)
+        else:
+            det_res = ocr_engine.ocr.text_det(band_bgr)
         boxes_out: List[List[int]] = []
         polys = getattr(det_res, "boxes", None)
         if polys is None and isinstance(det_res, tuple) and len(det_res) > 0:

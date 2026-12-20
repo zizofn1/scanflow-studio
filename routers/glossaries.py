@@ -23,8 +23,14 @@ def is_private_site(url: str = "", title: str = "") -> bool:
 
 
 def resolve_series_glossary(series: Optional[str], glossary_path: Optional[str] = None) -> Dict[str, Any]:
-    if glossary_path and os.path.exists(glossary_path):
-        return vault.read_json_locked(Path(glossary_path), {}) or {}
+    if glossary_path:
+        cand = Path(glossary_path).resolve()
+        allowed_dir = GLOSSARIES_DIR.resolve()
+        default_glossary = Path("glossary.json").resolve()
+        if cand != default_glossary and not cand.is_relative_to(allowed_dir):
+            raise ValueError(f"Invalid glossary_path outside glossaries/: {glossary_path}")
+        if cand.exists():
+            return vault.read_json_locked(cand, {}) or {}
     merged: Dict[str, Any] = {}
     if Path("glossary.json").exists():
         merged.update(vault.read_json_locked(Path("glossary.json"), {}) or {})
@@ -76,7 +82,10 @@ def get_glossary(series: str):
 
 @router.put("/api/glossaries/{series}")
 def save_glossary(series: str, payload: dict):
-    entries = payload.get("entries", payload)
+    if "entries" in payload:
+        entries = payload["entries"]
+    else:
+        entries = {k: v for k, v in payload.items() if k not in ("private", "series", "entries")}
     if not isinstance(entries, dict):
         raise HTTPException(status_code=400, detail="Glossary must be a JSON object")
     p, is_priv = _glossary_file_for(series, force_private=bool(payload.get("private")))

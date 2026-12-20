@@ -12,3 +12,5 @@ tm_cache.json
 __pycache__/
 *.pyc
 _trash/
+.pytest_cache/
+glossaries/private/

@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 import dataset_manager as dm
 from core.captures_cache import invalidate_captures_cache
 from core.config import CAPTURES_DIR
-from core.http_images import infer_referer
+from core.http_images import detect_image_ext, infer_referer
 from core.models import (
     OCRBatchRequest,
     OCRRequest,
@@ -111,6 +111,7 @@ async def start_ocr_batch_job(req: OCRBatchRequest):
         "current": 0,
         "total": len(req.folders),
         "cancelled": False,
+        "_alive": True,
         "_cancel_event": threading.Event(),
         "error": None,
     }
@@ -151,6 +152,7 @@ async def start_ocr_batch_job(req: OCRBatchRequest):
                         None,
                         slot_id,
                         get_job_cancel_event(job),
+                        1 if workers > 1 else None,
                     )
                     done_count += 1
                     with _jobs_lock:
@@ -169,6 +171,10 @@ async def start_ocr_batch_job(req: OCRBatchRequest):
                 job["status"] = "error"
                 job["error"] = str(e)
                 job["message"] = f"Error: {e}"
+        finally:
+            with _jobs_lock:
+                job["_alive"] = False
+            await asyncio.to_thread(save_jobs_state, True)
 
     asyncio.create_task(_runner())
     return {"ok": True, "job_id": job_id}
@@ -347,17 +353,22 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
             await asyncio.to_thread(save_jobs_state, True)
 
     async def _runner():
-        async with series_queue_lock:
-            if job["cancelled"]:
+        try:
+            async with series_queue_lock:
+                if job["cancelled"]:
+                    with _jobs_lock:
+                        job["status"] = "cancelled"
+                        job["message"] = "Annulé"
+                    await asyncio.to_thread(save_jobs_state, True)
+                    return
                 with _jobs_lock:
-                    job["status"] = "cancelled"
-                    job["message"] = "Annulé"
-                await asyncio.to_thread(save_jobs_state, True)
-                return
+                    job["status"] = "running"
+                    job["stage"] = "starting"
+                await _run_series_inner()
+        finally:
             with _jobs_lock:
-                job["status"] = "running"
-                job["stage"] = "starting"
-            await _run_series_inner()
+                job["_alive"] = False
+            await asyncio.to_thread(save_jobs_state, True)
 
     asyncio.create_task(_runner())
     return {"ok": True, "job_id": job_id, "total_chapters": total_ch}
@@ -490,16 +501,22 @@ async def start_pipeline_job(req: PipelineJobRequest):
             await asyncio.to_thread(save_jobs_state, True)
 
     async def _runner():
-        async with series_queue_lock:
-            if job["cancelled"]:
+        try:
+            async with series_queue_lock:
+                if job["cancelled"]:
+                    with _jobs_lock:
+                        job["status"] = "cancelled"
+                        job["message"] = "Annulé"
+                    await asyncio.to_thread(save_jobs_state, True)
+                    return
                 with _jobs_lock:
-                    job["status"] = "cancelled"
-                    job["message"] = "Annulé"
-                return
+                    job["status"] = "running"
+                    job["stage"] = "starting"
+                await _run_inner()
+        finally:
             with _jobs_lock:
-                job["status"] = "running"
-                job["stage"] = "starting"
-            await _run_inner()
+                job["_alive"] = False
+            await asyncio.to_thread(save_jobs_state, True)
 
     asyncio.create_task(_runner())
     return {"ok": True, "job_id": job_id}
@@ -697,6 +714,7 @@ async def start_overnight_job(req: OvernightQueueRequest):
     if not urls:
         raise HTTPException(status_code=400, detail="No series URLs provided")
 
+    now_str = time.strftime("%Y-%m-%d %H:%M:%S")
     job_id = uuid.uuid4().hex[:12]
     job = {
         "job_id": job_id,
@@ -707,10 +725,16 @@ async def start_overnight_job(req: OvernightQueueRequest):
         "current": 0,
         "total": len(urls),
         "cancelled": False,
+        "paused": False,
+        "_alive": True,
+        "_cancel_event": threading.Event(),
+        "created_at": now_str,
+        "updated_at": now_str,
         "error": None,
     }
     with _jobs_lock:
         jobs[job_id] = job
+    await asyncio.to_thread(save_jobs_state, True)
 
     async def _runner():
         try:
@@ -720,7 +744,8 @@ async def start_overnight_job(req: OvernightQueueRequest):
             for s_idx, s_url in enumerate(urls):
                 if job["cancelled"]:
                     break
-                job["message"] = f"Discovering {s_idx + 1}/{len(urls)}: {s_url[:45]}"
+                with _jobs_lock:
+                    job["message"] = f"Discovering {s_idx + 1}/{len(urls)}: {s_url[:45]}"
                 try:
                     res = await list_series_chapters(s_url)
                     chs = res.get("chapters") or []
@@ -732,13 +757,15 @@ async def start_overnight_job(req: OvernightQueueRequest):
                     chapter_tasks.append({"url": s_url, "title": "Chapter"})
 
             if not chapter_tasks:
-                job["status"] = "error"
-                job["message"] = "No chapters found from provided URLs."
+                with _jobs_lock:
+                    job["status"] = "error"
+                    job["message"] = "No chapters found from provided URLs."
                 return
 
-            job["total"] = len(chapter_tasks)
-            job["current"] = 0
-            job["stage"] = "download_ocr"
+            with _jobs_lock:
+                job["total"] = len(chapter_tasks)
+                job["current"] = 0
+                job["stage"] = "download_ocr"
 
             workers = min(3, max(1, req.ocr_workers), len(chapter_tasks))
             slot_queue: asyncio.Queue = asyncio.Queue()
@@ -776,8 +803,8 @@ async def start_overnight_job(req: OvernightQueueRequest):
                     async with dl_sem:
                         if job["cancelled"]:
                             return
-                        ext = await extract_chapter(ch_url)
-                        img_urls = ext.get("images") or []
+                        ext_res = await extract_chapter(ch_url)
+                        img_urls = ext_res.get("images") or []
                         if not img_urls:
                             done_count += 1
                             with _jobs_lock:
@@ -796,7 +823,8 @@ async def start_overnight_job(req: OvernightQueueRequest):
                                 try:
                                     r = await client.get(im_u, headers=hdrs)
                                     if r.status_code == 200 and r.content:
-                                        await asyncio.to_thread((target_dir / f"{idx + 1:03d}.jpg").write_bytes, r.content)
+                                        img_ext = detect_image_ext(r.content, r.headers.get("content-type", ""), im_u)
+                                        await asyncio.to_thread((target_dir / f"{idx + 1:03d}{img_ext}").write_bytes, r.content)
                                 except Exception:
                                     pass
                         await asyncio.to_thread(
@@ -823,6 +851,8 @@ async def start_overnight_job(req: OvernightQueueRequest):
                         OCRRequest(folder=target_dir.name, lang=req.lang, auto_stitch=req.auto_stitch),
                         None,
                         slot_id,
+                        get_job_cancel_event(job),
+                        1 if workers > 1 else None,
                     )
                     if req.collect_dataset and (target_dir / "ocr_bubbles.json").exists():
                         pages = await asyncio.to_thread(
@@ -838,12 +868,18 @@ async def start_overnight_job(req: OvernightQueueRequest):
                     slot_queue.put_nowait(slot_id)
 
             await asyncio.gather(*(_process_chapter(c) for c in chapter_tasks))
-            job["status"] = "cancelled" if job["cancelled"] else "done"
-            job["message"] = "Cancelled" if job["cancelled"] else f"Overnight queue complete ({done_count}/{len(chapter_tasks)} chapters)!"
+            with _jobs_lock:
+                job["status"] = "cancelled" if job["cancelled"] else "done"
+                job["message"] = "Cancelled" if job["cancelled"] else f"Overnight queue complete ({done_count}/{len(chapter_tasks)} chapters)!"
         except Exception as e:
-            job["status"] = "error"
-            job["error"] = str(e)
-            job["message"] = f"Error: {e}"
+            with _jobs_lock:
+                job["status"] = "cancelled" if job["cancelled"] else "error"
+                job["error"] = str(e)
+                job["message"] = f"Error: {e}"
+        finally:
+            with _jobs_lock:
+                job["_alive"] = False
+            await asyncio.to_thread(save_jobs_state, True)
 
     asyncio.create_task(_runner())
     return {"ok": True, "job_id": job_id}

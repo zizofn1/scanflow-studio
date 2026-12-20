@@ -13,6 +13,7 @@ from core.pipeline.ocr_stage import (
     cleanup_redundant_raw_images,
     get_loaded_ocr_count,
     get_ocr_engine,
+    prune_dead_ov_gpu_cache,
     run_ocr_sync,
     unload_ocr_engines,
 )
@@ -94,6 +95,7 @@ __all__ = [
     "ocr_lock",
     "parse_ch_num_simple",
     "preview_purge_local_images_sync",
+    "prune_dead_ov_gpu_cache",
     "purge_expired_local_images_sync",
     "run_ocr_sync",
     "run_streaming_pipeline_sync",

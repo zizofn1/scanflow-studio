@@ -22,8 +22,10 @@ from core.config import (
     GLOSSARIES_DIR,
     LLAMA_SERVER_URL,
 )
+from core.ext_cache import purge_expired_chapter_cache
+from core.http_images import close_proxy_client
 from core.library_series import seed_library_series_from_captures
-from core.pipeline_runtime import purge_expired_local_images_sync
+from core.pipeline_runtime import load_jobs_state, purge_expired_local_images_sync
 from core.reading_state import reconcile_reading_state_with_captures
 from routers import captures, catalog, dataset, gdrive, glossaries, library, pipeline_jobs, reading, settings
 from sites.utils import close_browser, is_browser_warm
@@ -36,6 +38,10 @@ async def lifespan(app: FastAPI):
     GLOSSARIES_DIR.mkdir(parents=True, exist_ok=True)
     ARCHIVED_JSON_DIR.mkdir(parents=True, exist_ok=True)
     dm.ensure_dataset_dirs()
+    try:
+        await asyncio.to_thread(load_jobs_state)
+    except Exception as e:
+        print(f"[JobsState] Startup load error: {e}")
     try:
         await asyncio.to_thread(reconcile_reading_state_with_captures)
     except Exception as e:
@@ -76,6 +82,7 @@ async def lifespan(app: FastAPI):
             try:
                 await asyncio.sleep(6 * 3600)
                 await asyncio.to_thread(purge_expired_local_images_sync)
+                await asyncio.to_thread(purge_expired_chapter_cache)
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -86,6 +93,11 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         purge_task.cancel()
+        try:
+            await purge_task
+        except asyncio.CancelledError:
+            pass
+        await close_proxy_client()
         await close_browser()
         try:
             await asyncio.to_thread(llama_manager.stop_llm)
@@ -238,7 +250,7 @@ if __name__ == "__main__":
             port=8000,
             reload=True,
             reload_includes=["*.py"],
-            reload_excludes=["data/*", "frontend/*", "models/*", "ocr-env/*"],
+            reload_excludes=["data/*", "frontend/*", "models/*", "models_ov/*", "ocr-env/*"],
         )
     else:
         config = uvicorn.Config("scraper_bridge:app", host=host, port=8000)
