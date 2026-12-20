@@ -99,7 +99,7 @@ def run_streaming_pipeline_sync(
 
     files = sorted(
         (p for p in ocr_input_dir.iterdir()
-         if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS),
+         if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS and p.stem.lower() != "cover"),
         key=natural_sort_key,
     )
     total_pages = len(files)
@@ -111,13 +111,15 @@ def run_streaming_pipeline_sync(
     font_path = find_arabic_font()
 
     tr_lang = to_translator_lang(resolved_lang)
-    glossary = resolve_series_glossary(req.series, None)
+    series_name = req.series or meta.get("series")
+    glossary = resolve_series_glossary(series_name, None)
     ensure_llm_running()
     pool = tr.ThreadLocalHTTPPool(LLAMA_SERVER_URL)
     srv_info = tr.fetch_server_info(pool)
+    model_id = str(srv_info.get("model") or "")
     total_slots = max(1, int(srv_info.get("total_slots") or load_settings().get("llm_slots", 2)))
     eff_llm_workers = max(1, min(int(req.workers), total_slots)) if req.workers else total_slots
-    tm_cache_path = "tm_cache.json"
+    tm_cache_path = tr.ensure_tm_cache_path(tr.DEFAULT_TM_CACHE_PATH)
     tm_cache = tr.load_json_dict(tm_cache_path)
     tm_lock = threading.Lock()
 
@@ -177,7 +179,7 @@ def run_streaming_pipeline_sync(
             if _cancelled():
                 raise RuntimeError("Job cancelled by user")
             return tr.translate_one_instrumented(
-                pool, g_idx, txt, eff_ctx, b_lang, use_ctx, 120, glossary, tm_cache, tm_lock,
+                pool, g_idx, txt, eff_ctx, b_lang, use_ctx, 120, glossary, tm_cache, tm_lock, model=model_id,
             )
 
         def _enqueue_page_for_llm(p_idx: int, page_ocr_raw: dict) -> None:
@@ -328,11 +330,11 @@ def run_streaming_pipeline_sync(
                     for prev_r in flat_results[max(0, len(flat_results) - req.ctx_window):]:
                         if prev_r and tr.has_context_bleed(prev_r["ar"], res["ar"], prev_r["src"], res["src"]):
                             res = tr.translate_one_instrumented(
-                                pool, g_idx, txt, [], b_lang, False, 120, glossary, None, None
+                                pool, g_idx, txt, [], b_lang, False, 120, glossary, None, None, model=model_id,
                             )
                             if res["ar"].strip() and not res.get("needs_review"):
                                 with tm_lock:
-                                    tm_cache[tr.tm_key(b_lang, txt)] = res["ar"]
+                                    tm_cache[tr.tm_key(b_lang, txt, model=model_id)] = res["ar"]
                             break
                 bubble = bubbles[b_idx]
                 bubble["translation"] = res["ar"] if res else ""

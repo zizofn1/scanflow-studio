@@ -141,22 +141,25 @@ async def search_manga(
     }
 
 
-def _apply_cover_to_folders_sync(folders: list, img_bytes: bytes) -> tuple[int, str]:
+def _apply_cover_to_folders_sync(folders: list, img_bytes: bytes, ext: str = ".jpg") -> tuple[int, str]:
+    norm_ext = (ext or ".jpg").lower()
+    if not norm_ext.startswith("."):
+        norm_ext = f".{norm_ext}"
     updated = 0
     first_url = ""
     for f in folders:
         try:
             d = resolve_capture_dir(str(f))
             vault.unpack_chapter_vault(d)
-            for old_c in ("cover.jpg", "cover.png", "cover.webp"):
+            for old_c in ("cover.jpg", "cover.jpeg", "cover.png", "cover.webp", "cover.avif"):
                 p = d / old_c
                 if p.exists():
                     p.unlink()
-            (d / "cover.jpg").write_bytes(img_bytes)
+            (d / f"cover{norm_ext}").write_bytes(img_bytes)
             vault.pack_chapter_vault(d, VALID_IMG_EXTS)
             invalidate_captures_cache(d.name, CAPTURES_DIR)
             if not first_url:
-                first_url = f"/captures/{d.name}/cover.jpg"
+                first_url = f"/captures/{d.name}/cover{norm_ext}"
             updated += 1
         except Exception:
             continue
@@ -190,15 +193,15 @@ async def fetch_series_cover(payload: dict):
         fetched = await fetch_image_bytes_smart(client, cover_url, referer=ref, min_bytes=500)
         if not fetched:
             raise HTTPException(status_code=502, detail="Failed to download cover image")
-        img_bytes, _ct, _ext = fetched
+        img_bytes, _ct, ext = fetched
 
     updated = 0
     first_url = ""
     if folders:
-        updated, first_url = await asyncio.to_thread(_apply_cover_to_folders_sync, folders, img_bytes)
+        updated, first_url = await asyncio.to_thread(_apply_cover_to_folders_sync, folders, img_bytes, ext)
 
     cached_fname = await asyncio.to_thread(
-        cache_series_cover_bytes, series_name, img_bytes, ".jpg", True
+        cache_series_cover_bytes, series_name, img_bytes, ext, True
     )
     cached_url = f"/api/library/series-cover/{cached_fname}" if cached_fname else ""
     await asyncio.to_thread(

@@ -17,6 +17,7 @@ if hasattr(sys.stdout, "reconfigure"):
 DEFAULT_SERVER = "http://127.0.0.1:8080"
 DEFAULT_TM_CACHE_PATH = os.path.join("data", "cache", "tm_cache.json")
 LEGACY_TM_CACHE_PATH = "tm_cache.json"
+_TM_CACHE_LOCK = threading.Lock()
 NON_TRANSLATABLE_RE = re.compile(r"^[\s\d\.\,\!\?\-\—\–\…\~\*\(\)\[\]\"\'\/\\:;+=#@%©]+$")
 # Ghir l-7orof l-3arabiya (bla tachkil/tar9im) bach AR% ma t-foutch 100%
 ARABIC_CHAR_RE = re.compile(r"[\u0621-\u064A]")
@@ -476,9 +477,21 @@ def load_json_dict(path: Optional[str]) -> Dict[str, str]:
 def save_json_dict(path: str, data: Dict[str, str]) -> None:
     from core.storage import atomic_write_json
 
+    if Path(path).name == "tm_cache.json":
+        path = ensure_tm_cache_path(path)
     target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(target, data)
+    with _TM_CACHE_LOCK:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        existing: Dict[str, str] = {}
+        if target.exists():
+            try:
+                loaded = json.loads(target.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except (OSError, ValueError):
+                existing = {}
+        merged = {**existing, **(data or {})}
+        atomic_write_json(target, merged)
 
 
 _ARABIC_SANITIZE_RULES = (

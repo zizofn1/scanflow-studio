@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -13,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 # Module-level font cache: (font_path, size) -> ImageFont.FreeTypeFont
 _FONT_CACHE: Dict[Tuple[str, int], ImageFont.FreeTypeFont] = {}
+_CACHE_LOCK = threading.Lock()
 
 # Modern Google Fonts (Cairo, Tajawal, Almarai) map isolated Arabic letters in the standard
 # U+0600 block instead of Presentation Forms-B (U+FE80+), so use_unshaped_instead_of_isolated=True
@@ -49,11 +51,12 @@ def find_arabic_font() -> str:
 
 def get_cached_font(font_path: str, size: int) -> ImageFont.FreeTypeFont:
     key = (font_path, size)
-    font = _FONT_CACHE.get(key)
-    if font is None:
-        font = ImageFont.truetype(font_path, size)
-        _FONT_CACHE[key] = font
-    return font
+    with _CACHE_LOCK:
+        font = _FONT_CACHE.get(key)
+        if font is None:
+            font = ImageFont.truetype(font_path, size)
+            _FONT_CACHE[key] = font
+        return font
 
 
 def load_image_safe(image_path: str) -> np.ndarray:
@@ -76,8 +79,9 @@ def save_image_safe(img: np.ndarray, out_path: str, webp_quality: int = 86):
     ext = (Path(out_path).suffix or ".webp").lower()
     params = [cv2.IMWRITE_WEBP_QUALITY, webp_quality] if ext == ".webp" else []
     ok, buf = cv2.imencode(ext, img, params)
-    if ok:
-        buf.tofile(out_path)
+    if not ok:
+        raise RuntimeError(f"Failed to encode image '{out_path}' with extension '{ext}'")
+    buf.tofile(out_path)
 
 
 _SHAPED_CACHE: Dict[str, str] = {}
@@ -85,14 +89,16 @@ _SHAPED_CACHE: Dict[str, str] = {}
 
 def shape_arabic(text: str) -> str:
     """Kay-lase9 l-7orof l-3arabiya w kay-rattebha RTL m3a punctuation (memoized, zero missing glyphs)."""
-    cached = _SHAPED_CACHE.get(text)
+    with _CACHE_LOCK:
+        cached = _SHAPED_CACHE.get(text)
     if cached is not None:
         return cached
     reshaped = _ARABIC_RESHAPER.reshape(text)
     out = get_display(reshaped, base_dir="R")
-    if len(_SHAPED_CACHE) > 4096:
-        _SHAPED_CACHE.clear()
-    _SHAPED_CACHE[text] = out
+    with _CACHE_LOCK:
+        if len(_SHAPED_CACHE) > 4096:
+            _SHAPED_CACHE.clear()
+        _SHAPED_CACHE[text] = out
     return out
 
 
@@ -331,7 +337,7 @@ def draw_arabic_in_bubble(
 def render_translated_image(page_data: dict, out_path: str, font_path: str) -> float:
     t0 = time.perf_counter()
     bubbles = page_data.get("bubbles", [])
-    has_any_text = any((b.get("translation") or "").strip() for b in bubbles)
+    has_any_text = any((not b.get("skip")) and (b.get("translation") or "").strip() for b in bubbles)
     src_path = page_data["image"]
     if not has_any_text and Path(src_path).suffix.lower() == (Path(out_path).suffix or ".webp").lower():
         import shutil
@@ -345,7 +351,7 @@ def render_translated_image(page_data: dict, out_path: str, font_path: str) -> f
     # 1. Clean kol bubble w 7fed wach dark + uniform + skipped (SFX over artwork)
     bubble_styles = []
     for b in page_data.get("bubbles", []):
-        if not b.get("translation", "").strip():
+        if b.get("skip") or not (b.get("translation") or "").strip():
             bubble_styles.append((False, True, True))
             continue
         _, is_dark, is_uniform, skipped = clean_bubble_region(img_bgr, b)
@@ -356,9 +362,9 @@ def render_translated_image(page_data: dict, out_path: str, font_path: str) -> f
     draw = ImageDraw.Draw(pil_img)
 
     for b, (is_dark, is_uniform, skipped) in zip(page_data.get("bubbles", []), bubble_styles):
-        if skipped:
+        if skipped or b.get("skip"):
             continue
-        ar_text = b.get("translation", "").strip()
+        ar_text = (b.get("translation") or "").strip()
         if not ar_text:
             continue
         draw_arabic_in_bubble(

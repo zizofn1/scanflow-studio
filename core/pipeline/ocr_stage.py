@@ -104,7 +104,7 @@ def auto_detect_chapter_lang(target_dir: Path, meta: dict, slot_id: int = 0) -> 
 
     all_imgs = sorted(
         (p for p in target_dir.iterdir()
-         if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS),
+         if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS and p.stem.lower() != "cover"),
         key=natural_sort_key,
     )
     if not all_imgs:
@@ -175,7 +175,7 @@ def cleanup_redundant_raw_images(target_dir: Path, require_ocr_verified: bool = 
                     ocr_verified = False
         if ocr_verified:
             for p in target_dir.iterdir():
-                if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS:
+                if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS and p.stem.lower() != "cover":
                     try:
                         p.unlink()
                         removed += 1
@@ -338,7 +338,7 @@ def run_ocr_sync(
 
     files = sorted(
         (p for p in ocr_input_dir.iterdir()
-         if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS),
+         if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS and p.stem.lower() != "cover"),
         key=natural_sort_key,
     )
     ocr_workers = 2 if len(files) >= 3 else 1

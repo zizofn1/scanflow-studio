@@ -550,7 +550,11 @@ def export_series_zip(
             all_files = vault.list_vault_files(d)
             tr_files = sorted((f for f in all_files if f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
             prep_files = sorted((f for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
-            raw_files = sorted((f for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
+            raw_files = sorted(
+                (f for f in all_files
+                 if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS and Path(f).stem.lower() != "cover"),
+                key=natural_sort_key,
+            )
             chosen = tr_files if (mode == "translated" and tr_files) else (prep_files or raw_files)
             ch_label = f"Ch_{int(num)}" if num == int(num) and num > 0 else f"Ch_{num}" if num > 0 else d.name[:30]
             prefix = f"{ch_idx:03d}_{safe_segment(ch_label, 'ch')}"

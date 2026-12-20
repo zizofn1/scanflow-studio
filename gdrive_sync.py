@@ -12,8 +12,44 @@ import io
 import os
 import re
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+
+def _replace_with_retry(tmp_path: Path, dest_path: Path, attempts: int = 8, delay: float = 0.05) -> None:
+    """Atomically replace dest_path with tmp_path, retrying transient Windows PermissionError locks."""
+    try:
+        for attempt in range(attempts):
+            try:
+                os.replace(tmp_path, dest_path)
+                return
+            except PermissionError:
+                if attempt == attempts - 1:
+                    raise
+                time.sleep(delay)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + f".{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
+    _replace_with_retry(tmp, path)
 
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 TOKEN_PATH = Path("data") / "gdrive_token.json"
@@ -65,8 +101,7 @@ def _load_credentials():
         try:
             with _AUTH_LOCK:
                 creds.refresh(Request())
-                TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
-                TOKEN_PATH.write_text(creds.to_json(), encoding="utf-8")
+                _atomic_write_text(TOKEN_PATH, creds.to_json())
             return creds
         except Exception:
             return None
@@ -107,8 +142,7 @@ def authorize_interactive() -> Dict[str, Any]:
             return {"ok": True, "authorized": True, "already_authorized": True}
         flow = InstalledAppFlow.from_client_secrets_file(str(creds_path), SCOPES)
         creds = flow.run_local_server(port=0, prompt="consent", access_type="offline")
-        TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True)
-        TOKEN_PATH.write_text(creds.to_json(), encoding="utf-8")
+        _atomic_write_text(TOKEN_PATH, creds.to_json())
     return {"ok": True, "authorized": True, "already_authorized": False}
 
 
@@ -222,8 +256,11 @@ def upload_or_replace_vault(
                 "modified_time": updated.get("modifiedTime", ""),
                 "replaced": True,
             }
-        except Exception:
-            # If the old file_id was deleted manually on Drive, fall back to creating a fresh file
+        except Exception as exc:
+            # Only fall back to creating a fresh file if the old file_id was deleted on Drive (HTTP 404).
+            status = getattr(getattr(exc, "resp", None), "status", None)
+            if status != 404:
+                raise
             media = MediaFileUpload(str(vault_path), mimetype="application/octet-stream", resumable=True)
 
     created = service.files().create(
@@ -247,13 +284,21 @@ def download_vault(file_id: str, dest_vault_path: Path) -> int:
     service = _build_service()
     request = service.files().get_media(fileId=file_id)
     dest_vault_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = dest_vault_path.with_suffix(".sflow.tmp")
-    with open(tmp_path, "wb") as fh:
-        downloader = MediaIoBaseDownload(fh, request, chunksize=8 * 1024 * 1024)
-        done = False
-        while not done:
-            _, done = downloader.next_chunk()
-    os.replace(tmp_path, dest_vault_path)
+    tmp_path = dest_vault_path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.sflow.tmp")
+    try:
+        with open(tmp_path, "wb") as fh:
+            downloader = MediaIoBaseDownload(fh, request, chunksize=8 * 1024 * 1024)
+            done = False
+            while not done:
+                _, done = downloader.next_chunk()
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+    _replace_with_retry(tmp_path, dest_vault_path)
     return dest_vault_path.stat().st_size
 
 

@@ -18,7 +18,7 @@ from core.config import ARCHIVED_JSON_DIR, CAPTURES_DIR, PURGE_AFTER_SECONDS, VA
 from core.models import LangEnum, to_ocr_lang
 from core.pipeline.ocr_stage import get_ocr_engine
 from core.settings import load_settings
-from core.storage import atomic_write_json, read_capture_json
+from core.storage import atomic_write_json, folder_lock, read_capture_json
 
 
 def parse_ch_num_simple(chapter_str: str, title_str: str, folder_name: str) -> float:
@@ -190,9 +190,11 @@ def sync_chapter_to_drive_sync(
     if expect_translated and not force:
         ok_ver, reason = verify_translated_chapter_for_drive(target_dir)
         if not ok_ver:
-            meta["drive_status"] = "verify_failed"
-            meta["drive_verify_reason"] = reason
-            atomic_write_json(meta_path, meta)
+            with folder_lock(target_dir):
+                fresh_meta = read_capture_json(meta_path, {}) or {}
+                fresh_meta["drive_status"] = "verify_failed"
+                fresh_meta["drive_verify_reason"] = reason
+                atomic_write_json(meta_path, fresh_meta)
             return {"ok": False, "verified": False, "reason": reason, "drive_status": "verify_failed"}
         verify_msg = reason
     else:
@@ -208,11 +210,13 @@ def sync_chapter_to_drive_sync(
     all_files = vault.list_vault_files(target_dir)
     has_ar = any(f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS for f in all_files)
     new_status = "synced_ar" if (expect_translated or has_ar) else "synced_raw"
-    meta["drive_file_id"] = res["file_id"]
-    meta["drive_status"] = new_status
-    meta["drive_verify_reason"] = verify_msg
-    meta["drive_synced_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    atomic_write_json(meta_path, meta)
+    with folder_lock(target_dir):
+        fresh_meta = read_capture_json(meta_path, {}) or {}
+        fresh_meta["drive_file_id"] = res["file_id"]
+        fresh_meta["drive_status"] = new_status
+        fresh_meta["drive_verify_reason"] = verify_msg
+        fresh_meta["drive_synced_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        atomic_write_json(meta_path, fresh_meta)
     invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
     return {
         "ok": True,

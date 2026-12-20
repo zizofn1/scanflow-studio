@@ -37,6 +37,9 @@ except Exception:
 
 VAULT_KEY_PATH = Path("data") / ".vault_key"
 CAPTURES_DIR = Path("data") / "captures"
+CHAPTERS_INDEX_PATH = Path("data") / "chapters_index.json"
+ARCHIVED_CHAPTERS_DIR = Path("data") / "training_data" / "archived_chapters"
+PRIVATE_GLOSSARIES_DIR = Path("glossaries") / "private"
 VAULT_FILENAME = "chapter_vault.sflow"
 MAGIC_VAULT = b"SFLW_V1\x00"
 
@@ -44,22 +47,43 @@ _KEY_LOCK = threading.Lock()
 _CACHED_KEY: Optional[bytes] = None
 
 
-def _has_locked_vault_data(captures_dir: Path = CAPTURES_DIR) -> bool:
-    """Return True if any `.sflow` archive or `_sflow_locked` JSON exists in `data/captures/`."""
-    if not captures_dir.exists():
-        return False
-    for path in captures_dir.rglob("*"):
-        if not path.is_file():
+def _file_has_locked_marker(path: Path) -> bool:
+    if path.suffix == ".sflow":
+        return True
+    if path.suffix == ".json":
+        try:
+            head = path.read_bytes()[:256]
+            return b'"_sflow_locked"' in head or b"_sflow_locked" in head
+        except OSError:
+            return False
+    return False
+
+
+def _has_locked_vault_data(
+    captures_dir: Optional[Path] = None,
+    extra_paths: Optional[List[Path]] = None,
+) -> bool:
+    """Return True if any `.sflow` archive or `_sflow_locked` JSON exists in locked storage locations."""
+    if captures_dir is None:
+        targets: List[Path] = [CAPTURES_DIR, CHAPTERS_INDEX_PATH, ARCHIVED_CHAPTERS_DIR, PRIVATE_GLOSSARIES_DIR]
+        if extra_paths:
+            targets.extend(Path(p) for p in extra_paths)
+    else:
+        targets = [Path(captures_dir)]
+        if extra_paths:
+            targets.extend(Path(p) for p in extra_paths)
+
+    for target in targets:
+        if not target.exists():
             continue
-        if path.suffix == ".sflow":
-            return True
-        if path.suffix == ".json":
-            try:
-                head = path.read_bytes()[:256]
-                if b'"_sflow_locked"' in head or b"_sflow_locked" in head:
+        if target.is_file():
+            if _file_has_locked_marker(target):
+                return True
+            continue
+        if target.is_dir():
+            for path in target.rglob("*"):
+                if path.is_file() and _file_has_locked_marker(path):
                     return True
-            except OSError:
-                continue
     return False
 
 
@@ -234,10 +258,20 @@ def _is_zip_vault(vault_path: Path) -> bool:
         return False
 
 
+def _is_webp_bytes(raw: bytes) -> bool:
+    return len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+
+
 def _compress_to_webp(raw: bytes, rel_path: str, quality: int = 85) -> tuple[bytes, str]:
     """Compress PNG/JPG/BMP to compact WebP (quality=85) if smaller; keep WebP/covers intact."""
     ext = Path(rel_path).suffix.lower()
-    if ext == ".webp" or Path(rel_path).stem == "cover" or cv2 is None or np is None:
+    if Path(rel_path).stem.lower() == "cover":
+        return raw, rel_path
+    if _is_webp_bytes(raw):
+        if ext != ".webp":
+            return raw, Path(rel_path).with_suffix(".webp").as_posix()
+        return raw, rel_path
+    if ext == ".webp" or cv2 is None or np is None:
         return raw, rel_path
     try:
         arr = np.frombuffer(raw, dtype=np.uint8)
@@ -256,92 +290,102 @@ def _compress_to_webp(raw: bytes, rel_path: str, quality: int = 85) -> tuple[byt
 
 def pack_chapter_vault(chapter_dir: Path, valid_exts: tuple = (".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp")) -> Dict[str, Any]:
     """Pack & WebP-compress all chapter images into encrypted `chapter_vault.sflow` and remove loose images."""
-    vault_path = chapter_dir / VAULT_FILENAME
-    entries: Dict[str, bytes] = {}  # rel_path -> encrypted bytes
+    from core.storage import folder_lock
 
-    # Preserve existing vault entries (compressing any uncompressed PNG/JPG entries to WebP)
-    if vault_path.exists():
-        try:
-            if _is_zip_vault(vault_path):
-                with zipfile.ZipFile(vault_path, "r") as zf:
-                    for name in zf.namelist():
-                        raw = zf.read(name)
-                        plain = decrypt_bytes(raw) if raw.startswith(MAGIC_VAULT) else raw
-                        comp, new_name = _compress_to_webp(plain, name)
-                        entries[new_name] = encrypt_bytes(comp)
-            else:
-                raw_zip = _decrypt_legacy_blob(vault_path.read_bytes())
-                with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
-                    for name in zf.namelist():
-                        comp, new_name = _compress_to_webp(zf.read(name), name)
-                        entries[new_name] = encrypt_bytes(comp)
-        except Exception as exc:
-            logger.exception("Cannot read existing vault %s; aborting pack to protect data", vault_path)
-            raise RuntimeError(f"Cannot read existing vault {vault_path}: {exc}") from exc
+    with folder_lock(chapter_dir):
+        vault_path = chapter_dir / VAULT_FILENAME
+        entries: Dict[str, bytes] = {}  # rel_path -> encrypted bytes
 
-    to_delete: List[Path] = []
-    for p in chapter_dir.rglob("*"):
-        if not p.is_file():
-            continue
-        if p.suffix.lower() not in valid_exts:
-            continue
-        rel = p.relative_to(chapter_dir).as_posix()
-        comp, new_rel = _compress_to_webp(p.read_bytes(), rel)
-        entries[new_rel] = encrypt_bytes(comp)
-        to_delete.append(p)
-
-    if not entries:
-        return {"ok": True, "packed": 0}
-
-    tmp = vault_path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.sflow.tmp")
-    try:
-        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED) as zf:
-            for rel, enc_data in sorted(entries.items()):
-                zf.writestr(rel, enc_data)
-
-        # Verify every archive entry before replacing the vault or deleting any loose image
-        with zipfile.ZipFile(tmp, "r") as zf:
-            bad_member = zf.testzip()
-            if bad_member is not None:
-                raise IOError(f"Corrupted ZIP member in vault: {bad_member}")
-            archived_names = set(zf.namelist())
-            expected_names = set(entries.keys())
-            if archived_names != expected_names:
-                raise IOError(
-                    f"Vault entry mismatch: expected {len(expected_names)} entries, got {len(archived_names)}"
-                )
-            for rel, enc_data in entries.items():
-                raw = zf.read(rel)
-                plain = decrypt_bytes(raw)
-                if len(enc_data) > len(MAGIC_VAULT) + 48 and len(plain) == 0:
-                    raise IOError(f"Vault entry decrypted to empty payload: {rel}")
-
-        os.replace(tmp, vault_path)
-    except Exception:
-        logger.exception("Vault verification or commit failed for %s; keeping standalone images", vault_path)
-        try:
-            if tmp.exists():
-                tmp.unlink()
-        except OSError:
-            pass
-        raise
-
-    for p in to_delete:
-        try:
-            p.unlink()
-        except Exception:
-            pass
-
-    for sub_name in ("prepared", "translated"):
-        sub = chapter_dir / sub_name
-        if sub.exists() and sub.is_dir():
+        # Preserve existing vault entries (compressing any uncompressed PNG/JPG entries to WebP)
+        if vault_path.exists():
             try:
-                if not any(sub.iterdir()):
-                    sub.rmdir()
+                if _is_zip_vault(vault_path):
+                    with zipfile.ZipFile(vault_path, "r") as zf:
+                        for name in zf.namelist():
+                            raw = zf.read(name)
+                            plain = decrypt_bytes(raw) if raw.startswith(MAGIC_VAULT) else raw
+                            comp, new_name = _compress_to_webp(plain, name)
+                            entries[new_name] = encrypt_bytes(comp)
+                else:
+                    raw_zip = _decrypt_legacy_blob(vault_path.read_bytes())
+                    with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
+                        for name in zf.namelist():
+                            comp, new_name = _compress_to_webp(zf.read(name), name)
+                            entries[new_name] = encrypt_bytes(comp)
+            except Exception as exc:
+                logger.exception("Cannot read existing vault %s; aborting pack to protect data", vault_path)
+                raise RuntimeError(f"Cannot read existing vault {vault_path}: {exc}") from exc
+
+        to_delete: List[Path] = []
+        for p in chapter_dir.rglob("*"):
+            if not p.is_file():
+                continue
+            if p.suffix.lower() not in valid_exts:
+                continue
+            rel = p.relative_to(chapter_dir).as_posix()
+            comp, new_rel = _compress_to_webp(p.read_bytes(), rel)
+            entries[new_rel] = encrypt_bytes(comp)
+            to_delete.append(p)
+
+        if not entries:
+            return {"ok": True, "packed": 0}
+
+        tmp = vault_path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.sflow.tmp")
+        try:
+            with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED) as zf:
+                for rel, enc_data in sorted(entries.items()):
+                    zf.writestr(rel, enc_data)
+
+            # Verify every archive entry before replacing the vault or deleting any loose image
+            with zipfile.ZipFile(tmp, "r") as zf:
+                bad_member = zf.testzip()
+                if bad_member is not None:
+                    raise IOError(f"Corrupted ZIP member in vault: {bad_member}")
+                archived_names = set(zf.namelist())
+                expected_names = set(entries.keys())
+                if archived_names != expected_names:
+                    raise IOError(
+                        f"Vault entry mismatch: expected {len(expected_names)} entries, got {len(archived_names)}"
+                    )
+                for rel, enc_data in entries.items():
+                    raw = zf.read(rel)
+                    plain = decrypt_bytes(raw)
+                    if len(enc_data) > len(MAGIC_VAULT) + 48 and len(plain) == 0:
+                        raise IOError(f"Vault entry decrypted to empty payload: {rel}")
+
+            for attempt in range(8):
+                try:
+                    os.replace(tmp, vault_path)
+                    break
+                except PermissionError:
+                    if attempt == 7:
+                        raise
+                    time.sleep(0.05)
+        except Exception:
+            logger.exception("Vault verification or commit failed for %s; keeping standalone images", vault_path)
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+            raise
+
+        for p in to_delete:
+            try:
+                p.unlink()
             except Exception:
                 pass
 
-    return {"ok": True, "packed": len(entries), "vault_kb": round(vault_path.stat().st_size / 1024, 1)}
+        for sub_name in ("prepared", "translated"):
+            sub = chapter_dir / sub_name
+            if sub.exists() and sub.is_dir():
+                try:
+                    if not any(sub.iterdir()):
+                        sub.rmdir()
+                except Exception:
+                    pass
+
+        return {"ok": True, "packed": len(entries), "vault_kb": round(vault_path.stat().st_size / 1024, 1)}
 
 
 def list_vault_files(chapter_dir: Path, prefix: str = "") -> List[str]:
@@ -385,13 +429,17 @@ def read_vault_file(chapter_dir: Path, rel_path: str) -> Optional[bytes]:
 
     vault_path = chapter_dir / VAULT_FILENAME
     if vault_path.exists() and _is_zip_vault(vault_path):
-        with zipfile.ZipFile(vault_path, "r") as zf:
-            names = set(zf.namelist())
-            if rel_clean in names:
-                return decrypt_bytes(zf.read(rel_clean))
-            webp_alt = Path(rel_clean).with_suffix(".webp").as_posix()
-            if webp_alt in names:
-                return decrypt_bytes(zf.read(webp_alt))
+        try:
+            with zipfile.ZipFile(vault_path, "r") as zf:
+                names = set(zf.namelist())
+                if rel_clean in names:
+                    return decrypt_bytes(zf.read(rel_clean))
+                webp_alt = Path(rel_clean).with_suffix(".webp").as_posix()
+                if webp_alt in names:
+                    return decrypt_bytes(zf.read(webp_alt))
+        except (zipfile.BadZipFile, ValueError, OSError) as exc:
+            logger.warning("Failed to read '%s' from vault %s: %s", rel_clean, vault_path, exc)
+            return None
     return None
 
 

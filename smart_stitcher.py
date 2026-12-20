@@ -260,7 +260,7 @@ def stitch_and_slice_chapter(
 
     files = sorted(
         (p for p in in_path.iterdir()
-         if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS),
+         if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS and p.stem.lower() != "cover"),
         key=_natural_sort_key,
     )
     if not files:

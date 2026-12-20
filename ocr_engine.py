@@ -452,7 +452,7 @@ class WebtoonOCREngine:
         folder = Path(folder_path)
         files = sorted(
             (p for p in folder.iterdir()
-             if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS),
+             if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS and p.stem.lower() != "cover"),
             key=_natural_sort_key,
         )
         if debug_dir:

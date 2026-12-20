@@ -39,9 +39,9 @@ def run_translate_sync(
         raise FileNotFoundError("ocr_bubbles.json missing — run OCR first.")
 
     pages = read_capture_json(ocr_path, [])
+    meta = read_capture_json(target_dir / "chapter_info.json", {}) or {}
     resolved = resolve_lang(req.lang, allow_auto=True)
     if resolved is LangEnum.AUTO:
-        meta = read_capture_json(target_dir / "chapter_info.json", {}) or {}
         meta_lang = (meta.get("lang") or "").strip()
         if meta_lang:
             resolved = resolve_lang(meta_lang, allow_auto=True)
@@ -64,7 +64,8 @@ def run_translate_sync(
                     "no valid language in chapter_info.json or OCR bubble scripts"
                 )
     tr_lang = to_translator_lang(resolved)
-    glossary = resolve_series_glossary(req.series, req.glossary_path)
+    series_name = req.series or meta.get("series")
+    glossary = resolve_series_glossary(series_name, req.glossary_path)
     out_json = target_dir / "translated_bubbles.json"
     if not req.overwrite_manual_edits:
         existing_tr = read_capture_json(out_json, None)
@@ -77,9 +78,10 @@ def run_translate_sync(
 
     pool = tr.ThreadLocalHTTPPool(req.server)
     srv_info = tr.fetch_server_info(pool)
+    model_id = str(srv_info.get("model") or "")
     total_slots = max(1, int(srv_info.get("total_slots") or load_settings().get("llm_slots", 2)))
     eff_llm_workers = max(1, min(int(req.workers), total_slots)) if req.workers else total_slots
-    tm_cache_path = "tm_cache.json"
+    tm_cache_path = tr.ensure_tm_cache_path(tr.DEFAULT_TM_CACHE_PATH)
     tm_cache = tr.load_json_dict(tm_cache_path)
     tm_lock = threading.Lock()
 
@@ -114,7 +116,7 @@ def run_translate_sync(
             fut_map = {
                 ex.submit(
                     tr.translate_one_instrumented,
-                    pool, rep[0], rep[1], rep[2], rep[3], bool(rep[2]), 120, glossary, tm_cache, tm_lock,
+                    pool, rep[0], rep[1], rep[2], rep[3], bool(rep[2]), 120, glossary, tm_cache, tm_lock, model=model_id,
                 ): key
                 for key, rep in unique_reps.items()
             }
@@ -148,7 +150,7 @@ def run_translate_sync(
                     fix_map = {
                         ex.submit(
                             tr.translate_one_instrumented,
-                            pool, i, results[i]["src"], [], tasks[i][5], False, 120, glossary, None, None,
+                            pool, i, results[i]["src"], [], tasks[i][5], False, 120, glossary, None, None, model=model_id,
                         ): i
                         for i in bleed_indices
                     }
@@ -158,7 +160,7 @@ def run_translate_sync(
                         results[i] = fixed
                         if fixed["ar"].strip() and not fixed["needs_review"]:
                             with tm_lock:
-                                tm_cache[tr.tm_key(tasks[i][5], fixed["src"])] = fixed["ar"]
+                                tm_cache[tr.tm_key(tasks[i][5], fixed["src"], model=model_id)] = fixed["ar"]
 
         for task_idx, (_g_idx, p_idx, b_idx, _, _, _) in enumerate(tasks):
             res = results[task_idx]
