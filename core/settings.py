@@ -5,10 +5,11 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from core.config import SETTINGS_PATH
+import core.config as core_config
 from core.storage import atomic_write_json
 
 _settings_lock = threading.Lock()
+SETTINGS_PATH = core_config.SETTINGS_PATH
 
 VALID_LLM_SLOTS = (2, 4, 6)
 
@@ -84,11 +85,12 @@ def _sanitize_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 def load_settings() -> Dict[str, Any]:
     """Load persisted settings from data/settings.json, falling back to defaults."""
+    settings_path = core_config.SETTINGS_PATH
     with _settings_lock:
-        if not SETTINGS_PATH.exists():
+        if not settings_path.exists():
             return dict(DEFAULT_SETTINGS)
         try:
-            data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+            data = json.loads(settings_path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 return dict(DEFAULT_SETTINGS)
             return _sanitize_settings(data)
@@ -98,18 +100,19 @@ def load_settings() -> Dict[str, Any]:
 
 def save_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
     """Merge and atomically persist settings to data/settings.json."""
+    settings_path = core_config.SETTINGS_PATH
     with _settings_lock:
         current = dict(DEFAULT_SETTINGS)
-        if SETTINGS_PATH.exists():
+        if settings_path.exists():
             try:
-                existing = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+                existing = json.loads(settings_path.read_text(encoding="utf-8"))
                 if isinstance(existing, dict):
                     current = _sanitize_settings(existing)
             except Exception:
                 pass
         merged = {**current, **{k: v for k, v in updates.items() if v is not None}}
         sanitized = _sanitize_settings(merged)
-        atomic_write_json(SETTINGS_PATH, sanitized)
+        atomic_write_json(settings_path, sanitized)
         return sanitized
 
 

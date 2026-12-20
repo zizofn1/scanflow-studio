@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 MAX_RECENT_READS = 30
 READ_PCT_THRESHOLD = 95.0
 READING_STATE_PATH = core_config.READING_STATE_PATH
+def _reading_state_path() -> Path:
+    return core_config.READING_STATE_PATH
 
 _reading_state_lock = threading.Lock()
 
@@ -78,7 +80,7 @@ def _empty_state() -> Dict[str, Any]:
 
 
 def _read_state_unlocked() -> Dict[str, Any]:
-    path = READING_STATE_PATH
+    path = _reading_state_path()
     if not path.exists():
         return _empty_state()
     try:
@@ -99,7 +101,7 @@ def _read_state_unlocked() -> Dict[str, Any]:
 
 
 def _write_state_unlocked(state: Dict[str, Any]) -> None:
-    atomic_write_json(READING_STATE_PATH, state)
+    atomic_write_json(_reading_state_path(), state)
 
 
 def _copy_state(state: Dict[str, Any]) -> Dict[str, Any]:
