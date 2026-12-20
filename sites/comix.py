@@ -77,6 +77,177 @@ def _is_comix_cf_blocked(
     return False
 
 
+_COMIX_SPA_PAGINATE_JS = """async ({ maxPages, deadlineMs }) => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const hasChallengeDom = () => Boolean(
+        document.querySelector(
+            '#challenge-form, #cf-challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"]'
+        )
+    );
+    const extractCurrentPage = () => {
+        const links = Array.from(document.querySelectorAll('a[href*="chapter-"]'));
+        const items = [];
+        for (const a of links) {
+            const href = (a.href || '').split('#')[0];
+            if (!href || !/^https?:/i.test(href)) continue;
+            const row = a.closest('.mchap-row, li, tr, [class*="row"]');
+            const chEl = a.querySelector('.mchap-row__ch');
+            const titleEl = a.querySelector('.mchap-row__title');
+            const grpEl = row ? row.querySelector('[class*="group"], [class*="scan"], [class*="team"]') : null;
+            const dateEl = row ? row.querySelector('time, [class*="date"], [class*="time"], [class*="ago"]') : null;
+            const rawCh = chEl ? (chEl.textContent || '').trim() : '';
+            const rawSub = titleEl ? (titleEl.textContent || '').trim() : '';
+            const rawText = (a.textContent || '').replace(/\\s+/g, ' ').trim();
+            const group = grpEl ? (grpEl.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60) : '';
+            const date = dateEl ? (dateEl.getAttribute('datetime') || dateEl.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60) : '';
+            items.push({
+                url: href,
+                chapter: rawCh.replace(/^ch\\.?\\s*/i, '').trim(),
+                subtitle: rawSub,
+                title: rawText,
+                group,
+                is_official: group.toLowerCase() === 'official',
+                date,
+            });
+        }
+        return items;
+    };
+    const isBtnDisabled = (btn) => {
+        if (!btn) return true;
+        return Boolean(
+            btn.disabled ||
+            btn.getAttribute('aria-disabled') === 'true' ||
+            btn.classList.contains('is-disabled')
+        );
+    };
+    const findNextBtn = () => {
+        const direct = document.querySelector(
+            '.npager button[aria-label="Next page"], nav[aria-label*="pagination" i] button[aria-label*="next" i], .npager__nav[aria-label*="next" i]'
+        );
+        if (direct) return isBtnDisabled(direct) ? null : direct;
+        const active = document.querySelector('.npager__num.is-active, .npager [aria-current="page"]');
+        const activeNum = active ? parseInt((active.textContent || '').trim(), 10) : NaN;
+        if (Number.isFinite(activeNum)) {
+            const target = String(activeNum + 1);
+            const nums = Array.from(document.querySelectorAll('.npager__num'));
+            for (const b of nums) {
+                if ((b.textContent || '').trim() === target && !isBtnDisabled(b)) {
+                    return b;
+                }
+            }
+        }
+        return null;
+    };
+
+    const allItems = [];
+    const seen = new Set();
+    let pagesScanned = 0;
+    let blocked = false;
+    const limitPages = Math.max(1, Number(maxPages) || 60);
+
+    for (let step = 1; step <= limitPages; step++) {
+        if (hasChallengeDom()) {
+            blocked = true;
+            break;
+        }
+        const curItems = extractCurrentPage();
+        let added = 0;
+        for (const it of curItems) {
+            const key = (it.url || '').split('#')[0].replace(/\\/+$/, '');
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            allItems.push(it);
+            added += 1;
+        }
+        if (step > 1 && added === 0) break;
+        pagesScanned = step;
+        if (step >= limitPages || Date.now() >= deadlineMs) break;
+        const nextBtn = findNextBtn();
+        if (!nextBtn) break;
+        const prevFirst = curItems[0] ? curItems[0].url : '';
+        nextBtn.click();
+
+        const pollEnd = Math.min(deadlineMs, Date.now() + 6000);
+        let changed = false;
+        while (Date.now() < pollEnd) {
+            await sleep(70);
+            if (hasChallengeDom()) {
+                blocked = true;
+                break;
+            }
+            const firstA = document.querySelector('a[href*="chapter-"]');
+            const curFirst = firstA && firstA.href ? firstA.href.split('#')[0] : '';
+            if (curFirst && curFirst !== prevFirst) {
+                changed = true;
+                break;
+            }
+        }
+        if (blocked || !changed) break;
+        await sleep(120);
+    }
+    return { items: allItems, pagesScanned: Math.max(pagesScanned, allItems.length ? 1 : 0), blocked };
+}"""
+
+
+def normalize_comix_dom_chapters(dom_items: List[dict], base_series: str) -> List[dict]:
+    """Normalize and URL-deduplicate chapter dicts scraped from comix.li SPA DOM rows."""
+    out: List[dict] = []
+    seen = set()
+    clean_base = (base_series or "").split("?")[0].split("#")[0].rstrip("/")
+
+    for it in dom_items or []:
+        if not isinstance(it, dict):
+            continue
+        raw_url = str(it.get("url") or it.get("href") or "").strip().split("#")[0]
+        if not raw_url:
+            continue
+        if clean_base and raw_url.startswith("/"):
+            raw_url = urljoin(f"{clean_base}/", raw_url)
+        norm_key = raw_url.rstrip("/")
+        if norm_key in seen:
+            continue
+        seen.add(norm_key)
+
+        raw_ch = str(it.get("chapter") or "").strip()
+        raw_sub = str(it.get("subtitle") or "").strip()
+        raw_title = re.sub(r"\s+", " ", str(it.get("title") or "")).strip()
+
+        num_str = re.sub(r"^(?:ch(?:apter)?|chapitre|ep(?:isode)?)\s*\.?\s*", "", raw_ch, flags=re.I).strip()
+        if not re.match(r"^\d+(?:\.\d+)?$", num_str):
+            m_num = (
+                re.search(r"(?:ch(?:apter)?|chapitre|ep(?:isode)?)\s*\.?\s*(\d+(?:\.\d+)?)", raw_title, re.I)
+                or re.search(r"chapter[-_/]?(\d+(?:\.\d+)?)", raw_url, re.I)
+            )
+            num_str = m_num.group(1) if m_num else ""
+
+        if num_str:
+            ch_title = f"Ch.{num_str} — {raw_sub}" if raw_sub else f"Ch.{num_str}"
+        else:
+            ch_title = raw_title or raw_url
+
+        group = re.sub(r"\s+", " ", str(it.get("group") or "")).strip()
+        is_official = bool(
+            it.get("is_official") or it.get("isOfficial") or group.lower() == "official"
+        )
+        try:
+            votes = int(it.get("votes") or it.get("upvotes") or 0)
+        except (TypeError, ValueError):
+            votes = 0
+        date_val = str(it.get("date") or "").strip()
+
+        out.append({
+            "url": raw_url,
+            "title": ch_title,
+            "chapter": num_str,
+            "subtitle": raw_sub,
+            "group": group,
+            "is_official": is_official,
+            "votes": votes,
+            "date": date_val,
+        })
+    return out
+
+
 def _format_comix_cover(raw_cover: str, origin: str) -> str:
     """Normalize a comix.li cover URL (absolute or relative) and wrap it in /proxy-img."""
     c = (raw_cover or "").strip()
@@ -406,7 +577,7 @@ async def browse_comix(src: dict, sort: str, page_num: int, cf_timeout: float = 
     cf_deadline = time.monotonic() + cf_timeout
 
     pre = await _httpx_cf_precheck(target_u, timeout=min(2.5, cf_timeout))
-    if pre is not None and detect_cloudflare(response=pre):
+    if pre is not None and _is_comix_cf_blocked(response=pre):
         return []
 
     context = None
@@ -423,7 +594,7 @@ async def browse_comix(src: dict, sort: str, page_num: int, cf_timeout: float = 
             try:
                 req = getattr(resp, "request", None)
                 if req is None or getattr(req, "resource_type", "") == "document":
-                    if detect_cloudflare(status_code=resp.status, headers=resp.headers):
+                    if _is_comix_cf_blocked(status_code=resp.status, headers=resp.headers):
                         cf_event.set()
             except Exception:
                 pass
@@ -431,7 +602,7 @@ async def browse_comix(src: dict, sort: str, page_num: int, cf_timeout: float = 
         page.on("response", _on_resp)
         rem_ms = int(max(500.0, (cf_deadline - time.monotonic()) * 1000))
         resp = await page.goto(target_u, wait_until="domcontentloaded", timeout=rem_ms)
-        if cf_event.is_set() or detect_cloudflare(
+        if cf_event.is_set() or _is_comix_cf_blocked(
             status_code=resp.status if resp else None,
             body=(await page.content())[:8000],
             headers=resp.headers if resp else None,
@@ -440,7 +611,7 @@ async def browse_comix(src: dict, sort: str, page_num: int, cf_timeout: float = 
             return []
         wait_ms = int(max(300.0, min(5000.0, (cf_deadline - time.monotonic()) * 1000)))
         found = await _wait_selector_or_cf(page, 'a[href*="/title/"] img', cf_event, wait_ms)
-        if not found and (cf_event.is_set() or detect_cloudflare(body=(await page.content())[:8000], title=await page.title())):
+        if not found and (cf_event.is_set() or _is_comix_cf_blocked(body=(await page.content())[:8000], title=await page.title())):
             return []
         return await page.evaluate("""() => {
             const byHref = {};
@@ -475,7 +646,7 @@ async def browse_comix(src: dict, sort: str, page_num: int, cf_timeout: float = 
                     pg = ctx.new_page()
                     rem_ms = int(max(500.0, (cf_deadline - time.monotonic()) * 1000))
                     resp = pg.goto(target_u, wait_until="domcontentloaded", timeout=rem_ms)
-                    if detect_cloudflare(
+                    if _is_comix_cf_blocked(
                         status_code=resp.status if resp else None,
                         body=(pg.content() or "")[:8000],
                         headers=resp.headers if resp else None,
@@ -485,7 +656,7 @@ async def browse_comix(src: dict, sort: str, page_num: int, cf_timeout: float = 
                     try:
                         pg.wait_for_selector('a[href*="/title/"] img', timeout=min(4000, max(500, rem_ms)))
                     except Exception:
-                        if detect_cloudflare(body=(pg.content() or "")[:8000], title=pg.title()):
+                        if _is_comix_cf_blocked(body=(pg.content() or "")[:8000], title=pg.title()):
                             return []
                     return pg.evaluate("""() => {
                         const byHref = {};
@@ -539,16 +710,18 @@ async def browse_comix(src: dict, sort: str, page_num: int, cf_timeout: float = 
 async def list_chapters(
     url: str,
     max_pages: int = 30,
-    overall_timeout: float = PLAYWRIGHT_CHAPTERS_TIMEOUT,
+    overall_timeout: float = max(PLAYWRIGHT_CHAPTERS_TIMEOUT, 45.0),
     cf_timeout: float = CF_FAST_FAIL_TIMEOUT,
 ) -> dict:
     base_u = url.split("?")[0].rstrip("/")
-    eff_max_pages = max(1, min(int(max_pages or 30), 60))
+    raw_max = int(max_pages or 30)
+    eff_max_pages = min(max(raw_max, 60), 80) if raw_max >= 30 else max(1, raw_max)
     cf_deadline = time.monotonic() + cf_timeout
+    overall_deadline = time.monotonic() + overall_timeout
 
     # Fast HTTPX pre-check: fails fast in <= 2.5s without launching Playwright on CF blocks
     pre = await _httpx_cf_precheck(base_u, timeout=min(2.5, cf_timeout))
-    if pre is not None and detect_cloudflare(response=pre):
+    if pre is not None and _is_comix_cf_blocked(response=pre):
         return {
             "ok": False,
             "title": "",
@@ -597,7 +770,7 @@ async def list_chapters(
             try:
                 req = getattr(resp, "request", None)
                 if req is None or getattr(req, "resource_type", "") == "document":
-                    if detect_cloudflare(status_code=resp.status, headers=resp.headers):
+                    if _is_comix_cf_blocked(status_code=resp.status, headers=resp.headers):
                         cf_event.set()
                         return
                 if "/api/v1/manga/" in resp.url and "/chapters" in resp.url:
@@ -616,22 +789,22 @@ async def list_chapters(
             resp = await page.goto(base_u, wait_until="domcontentloaded", timeout=rem_ms)
             t = await page.title()
             html_snip = (await page.content())[:8000]
-            if cf_event.is_set() or detect_cloudflare(
+            if cf_event.is_set() or _is_comix_cf_blocked(
                 status_code=resp.status if resp else None,
                 body=html_snip,
                 headers=resp.headers if resp else None,
                 title=t,
             ):
-                return t, "", [html_snip], page.url, [], True
+                return t, "", [html_snip], page.url, [], 0, True
 
             wait_ms = int(max(300.0, min(5000.0, (cf_deadline - time.monotonic()) * 1000)))
             await _wait_selector_or_cf(page, 'a[href*="chapter-"]', cf_event, wait_ms)
             if cf_event.is_set():
-                return t, "", [], page.url, [], True
+                return t, "", [], page.url, [], 0, True
 
             html_first = await page.content()
-            if detect_cloudflare(body=html_first[:8000], title=t):
-                return t, "", [html_first], page.url, [], True
+            if _is_comix_cf_blocked(body=html_first[:8000], title=t):
+                return t, "", [html_first], page.url, [], 0, True
 
             syn = ""
             try:
@@ -651,7 +824,7 @@ async def list_chapters(
                     pass
 
             api_pages_scanned = 1
-            if api_url_holder[0] and last_page_holder[0] > 1:
+            if api_items and api_url_holder[0] and last_page_holder[0] > 1:
                 try:
                     batch_res = await page.evaluate(
                         """async ({ apiUrl, lastPage, maxPages }) => {
@@ -704,6 +877,24 @@ async def list_chapters(
                             api_items.extend(extra_items)
                         api_pages_scanned = max(1, int(batch_res.get("pagesScanned") or 1))
                         if batch_res.get("blocked"):
+                            cf_event.set()
+                except Exception:
+                    pass
+
+            if not api_items or (last_page_holder[0] > 1 and api_pages_scanned <= 1):
+                try:
+                    rem_ms_dom = max(2000, int((overall_deadline - time.monotonic() - 3.0) * 1000))
+                    deadline_ms = int(time.time() * 1000) + rem_ms_dom
+                    spa_res = await page.evaluate(
+                        _COMIX_SPA_PAGINATE_JS,
+                        {"maxPages": eff_max_pages, "deadlineMs": deadline_ms},
+                    )
+                    if isinstance(spa_res, dict):
+                        dom_items = spa_res.get("items") or []
+                        if dom_items:
+                            api_items = normalize_comix_dom_chapters(dom_items, final_u)
+                            api_pages_scanned = max(1, int(spa_res.get("pagesScanned") or 1))
+                        if spa_res.get("blocked"):
                             cf_event.set()
                 except Exception:
                     pass
@@ -771,20 +962,20 @@ async def list_chapters(
                     resp = pg.goto(base_u, wait_until="domcontentloaded", timeout=rem_ms)
                     t = pg.title()
                     html_snip = (pg.content() or "")[:8000]
-                    if cf_blocked[0] or detect_cloudflare(
+                    if cf_blocked[0] or _is_comix_cf_blocked(
                         status_code=resp.status if resp else None,
                         body=html_snip,
                         headers=resp.headers if resp else None,
                         title=t,
                     ):
-                        return t, "", [html_snip], pg.url, [], True
+                        return t, "", [html_snip], pg.url, [], 0, True
 
                     try:
                         pg.wait_for_selector('a[href*="chapter-"]', timeout=min(4000, max(500, rem_ms)))
                     except Exception:
                         pass
-                    if cf_blocked[0] or detect_cloudflare(body=(pg.content() or "")[:8000], title=pg.title()):
-                        return t, "", [], pg.url, [], True
+                    if cf_blocked[0] or _is_comix_cf_blocked(body=(pg.content() or "")[:8000], title=pg.title()):
+                        return t, "", [], pg.url, [], 0, True
                     syn = ""
                     try:
                         syn = pg.evaluate("""() => {
@@ -797,7 +988,7 @@ async def list_chapters(
                     final_u = pg.url
 
                     api_pages_scanned = 1
-                    if api_url_holder[0] and last_page_holder[0] > 1:
+                    if api_items and api_url_holder[0] and last_page_holder[0] > 1:
                         try:
                             batch_res = pg.evaluate(
                                 """async ({ apiUrl, lastPage, maxPages }) => {
@@ -854,6 +1045,24 @@ async def list_chapters(
                         except Exception:
                             pass
 
+                    if not api_items or (last_page_holder[0] > 1 and api_pages_scanned <= 1):
+                        try:
+                            rem_ms_dom = max(2000, int((overall_deadline - time.monotonic() - 3.0) * 1000))
+                            deadline_ms = int(time.time() * 1000) + rem_ms_dom
+                            spa_res = pg.evaluate(
+                                _COMIX_SPA_PAGINATE_JS,
+                                {"maxPages": eff_max_pages, "deadlineMs": deadline_ms},
+                            )
+                            if isinstance(spa_res, dict):
+                                dom_items = spa_res.get("items") or []
+                                if dom_items:
+                                    api_items = normalize_comix_dom_chapters(dom_items, final_u)
+                                    api_pages_scanned = max(1, int(spa_res.get("pagesScanned") or 1))
+                                if spa_res.get("blocked"):
+                                    cf_blocked[0] = True
+                        except Exception:
+                            pass
+
                     return t, syn, html_pages, final_u, api_items, api_pages_scanned, cf_blocked[0]
                 finally:
                     for obj in (pg, ctx, b):
@@ -890,37 +1099,41 @@ async def list_chapters(
         for it in api_items_cx:
             cid = it.get("chapter_id")
             num = it.get("number")
-            if not cid or num is None:
-                continue
-            num_str = str(int(num)) if isinstance(num, float) and num.is_integer() else str(num)
-            cu = f"{base_series}/{cid}-chapter-{num_str}"
-            if cu not in seen_cx:
-                seen_cx.add(cu)
-                name = (it.get("name") or "").strip()
-                ch_title = f"Ch.{num_str} — {name}" if name else f"Ch.{num_str}"
-                sg = it.get("scanlation_group")
-                group = (sg.get("name") if isinstance(sg, dict) else None) or it.get("group") or ""
-                group = str(group).strip()
-                is_official = bool(
-                    it.get("is_official") or it.get("isOfficial") or group.lower() == "official"
-                )
-                try:
-                    votes = int(it.get("votes") or it.get("upvotes") or 0)
-                except (TypeError, ValueError):
-                    votes = 0
-                date_val = str(
-                    it.get("created_at") or it.get("updated_at") or it.get("date") or ""
-                ).strip()
-                all_cx.append({
-                    "url": cu,
-                    "title": ch_title,
-                    "chapter": num_str,
-                    "subtitle": name,
-                    "group": group,
-                    "is_official": is_official,
-                    "votes": votes,
-                    "date": date_val,
-                })
+            if cid and num is not None:
+                num_str = str(int(num)) if isinstance(num, float) and num.is_integer() else str(num)
+                cu = f"{base_series}/{cid}-chapter-{num_str}"
+                if cu not in seen_cx:
+                    seen_cx.add(cu)
+                    name = (it.get("name") or "").strip()
+                    ch_title = f"Ch.{num_str} — {name}" if name else f"Ch.{num_str}"
+                    sg = it.get("scanlation_group")
+                    group = (sg.get("name") if isinstance(sg, dict) else None) or it.get("group") or ""
+                    group = str(group).strip()
+                    is_official = bool(
+                        it.get("is_official") or it.get("isOfficial") or group.lower() == "official"
+                    )
+                    try:
+                        votes = int(it.get("votes") or it.get("upvotes") or 0)
+                    except (TypeError, ValueError):
+                        votes = 0
+                    date_val = str(
+                        it.get("created_at") or it.get("updated_at") or it.get("date") or ""
+                    ).strip()
+                    all_cx.append({
+                        "url": cu,
+                        "title": ch_title,
+                        "chapter": num_str,
+                        "subtitle": name,
+                        "group": group,
+                        "is_official": is_official,
+                        "votes": votes,
+                        "date": date_val,
+                    })
+            elif it.get("url"):
+                cu = str(it.get("url")).strip()
+                if cu and cu not in seen_cx:
+                    seen_cx.add(cu)
+                    all_cx.append(it)
         pages_scanned_out = api_pages_scanned_cx
     else:
         for h_pg in html_pages_cx:

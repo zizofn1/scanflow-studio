@@ -278,3 +278,131 @@ def test_comix_parse_search_items_api_and_dom():
     assert len(parsed_dom) == 1
     assert parsed_dom[0]["url"] == "https://comix.li/title/6wqz-king-of-the-octagon"
     assert parsed_dom[0]["cover"].startswith("/proxy-img?url=")
+
+
+def test_normalize_comix_dom_chapters_and_dedupe_multipage():
+    base_series = "https://comix.li/title/6wqz-king-of-the-octagon"
+    dom_items = [
+        {
+            "url": f"{base_series}/11576109-chapter-193",
+            "chapter": "193",
+            "subtitle": "",
+            "title": "Ch.193",
+            "group": "Team Alpha",
+            "is_official": False,
+            "date": "2026-01-10T00:00:00Z",
+        },
+        {
+            "url": f"{base_series}/9303113-chapter-193",
+            "chapter": "Ch.193",
+            "subtitle": "",
+            "title": "Ch.193",
+            "group": "Team Beta",
+            "is_official": False,
+            "date": "2026-01-09T00:00:00Z",
+        },
+        # Duplicate URL across page boundary should be dropped
+        {
+            "url": f"{base_series}/11576109-chapter-193#top",
+            "chapter": "193",
+            "subtitle": "",
+            "title": "Ch.193",
+            "group": "Team Alpha",
+        },
+        {
+            "url": f"{base_series}/11531291-chapter-192.5",
+            "chapter": "192.5",
+            "subtitle": "",
+            "title": "Ch.192.5",
+            "group": "Team Alpha",
+        },
+        {
+            "url": f"{base_series}/11639176-chapter-192.1",
+            "chapter": "192.1",
+            "subtitle": "Afterword",
+            "title": "Ch.192.1 Afterword",
+            "group": "Team Alpha",
+        },
+        {
+            "url": f"{base_series}/500-chapter-10",
+            "chapter": "",
+            "subtitle": "Showdown",
+            "title": "Ch.10 Showdown",
+            "group": "Official",
+            "is_official": False,
+        },
+        {
+            "url": f"{base_series}/501-chapter-10",
+            "chapter": "10",
+            "subtitle": "",
+            "title": "Ch.10",
+            "group": "Team Alpha",
+        },
+        {
+            "url": f"{base_series}/1-chapter-1",
+            "chapter": "",
+            "subtitle": "",
+            "title": "Opening",
+            "group": "Team Alpha",
+        },
+    ]
+
+    normalized = comix.normalize_comix_dom_chapters(dom_items, base_series)
+    assert len(normalized) == 7  # duplicate #top URL dropped
+
+    deduped = dedupe_chapters(normalized)
+    nums = [c["chapter"] for c in deduped]
+    assert nums == ["193", "192.5", "192.1", "10", "1"]
+
+    ch192_1 = next(c for c in deduped if c["chapter"] == "192.1")
+    assert ch192_1["title"] == "Ch.192.1 — Afterword"
+
+    ch10 = next(c for c in deduped if c["chapter"] == "10")
+    assert ch10["group"] == "Official"
+    assert ch10["is_official"] is True
+    assert ch10["url"] == f"{base_series}/500-chapter-10"
+    assert len(ch10["alternates"]) == 1
+
+    ch1 = next(c for c in deduped if c["chapter"] == "1")
+    assert ch1["chapter"] == "1"
+
+
+def test_comix_list_chapters_and_browse_ignore_passive_jsd(monkeypatch):
+    class _FakeResp:
+        def __init__(self):
+            self.status_code = 200
+            self.url = "https://comix.li/title/6wqz-king-of-the-octagon"
+            self.headers = {"server": "cloudflare", "cf-ray": "ray123"}
+            self.text = (
+                "<html><head><title>King of the Octagon</title></head>"
+                "<body><script src='/cdn-cgi/challenge-platform/scripts/jsd/main.js'></script></body></html>"
+            )
+
+    async def _fake_precheck(url, timeout=2.5):
+        return _FakeResp()
+
+    browser_called = {"browse": False, "chapters": False}
+
+    async def _fake_get_browser_browse():
+        browser_called["browse"] = True
+        raise RuntimeError("stop_after_precheck")
+
+    async def _fake_get_browser_chapters():
+        browser_called["chapters"] = True
+        raise RuntimeError("stop_after_precheck")
+
+    monkeypatch.setattr(comix, "_httpx_cf_precheck", _fake_precheck)
+
+    # browse_comix must proceed past HTTPX precheck (not short-circuit on passive JSD)
+    monkeypatch.setattr(comix, "get_browser", _fake_get_browser_browse)
+    res_b = asyncio.run(comix.browse_comix({"origin": "https://comix.li", "host": "comix.li"}, "latest", 1))
+    assert browser_called["browse"] is True
+    assert res_b == []
+
+    # list_chapters must proceed past HTTPX precheck (not short-circuit as cloudflare_blocked)
+    monkeypatch.setattr(comix, "get_browser", _fake_get_browser_chapters)
+    try:
+        asyncio.run(comix.list_chapters("https://comix.li/title/6wqz-king-of-the-octagon"))
+    except RuntimeError as exc:
+        assert str(exc) == "stop_after_precheck"
+    assert browser_called["chapters"] is True

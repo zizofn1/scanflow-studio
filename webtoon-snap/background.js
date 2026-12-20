@@ -1370,11 +1370,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                   let lastPage = 1;
                   let hasPageLinks = false;
                   const pageNodes = Array.from(
-                    document.querySelectorAll('a[href*="?page="], a[href*="&page="], .pagination a, nav[aria-label*="pagination" i] a, .pagination button, nav[aria-label*="pagination" i] button')
+                    document.querySelectorAll('a[href*="?page="], a[href*="&page="], .pagination a, nav[aria-label*="pagination" i] a, .pagination button, nav[aria-label*="pagination" i] button, .npager button, button[aria-label*="next" i]')
                   );
                   for (const el of pageNodes) {
                     const h = el.getAttribute('href') || '';
                     const t = (el.textContent || '').trim();
+                    const aria = (el.getAttribute('aria-label') || '').trim();
                     const mHref = h.match(/[?&]page=(\d+)/i);
                     if (mHref) {
                       const n = parseInt(mHref[1], 10);
@@ -1386,7 +1387,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                       if (n > lastPage) lastPage = n;
                       if (n >= 2) hasPageLinks = true;
                     }
-                    if (/^(next|suivant|»|›)$/i.test(t)) {
+                    if (/^(next|suivant|»|›)$/i.test(t) || /next/i.test(aria)) {
                       hasPageLinks = true;
                     }
                   }
@@ -1432,172 +1433,233 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           let rawChapters = phase1Result.chapters;
           let apiCompleted = Boolean(phase1Result.apiDone);
 
-          // Fast path: comix.li same-origin API inside verified Tab 1 (concurrency 2, 150ms stagger)
+          // Fast path: comix.li in-page SPA pagination inside verified Tab 1 (bypasses per-request signed _ token & obfuscated API body)
           if (!apiCompleted && /comix\.li/i.test(resolvedSeriesUrl) && !fetchState.cancelled) {
             await notifyFetchStatus({
               phase: 'paginating',
               captchaDetected,
               pagesScanned: 1,
-              message: 'API comix.li — récupération rapide des chapitres...'
+              message: 'Pagination SPA comix.li — récupération des chapitres...'
             });
             try {
-              const [{ result: comixApiRes }] = await chrome.scripting.executeScript({
+              const extractComixPageInTab = () => {
+                const hasChallengeDom = Boolean(
+                  document.querySelector(
+                    '#challenge-form, #cf-challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"]'
+                  )
+                );
+                const links = Array.from(document.querySelectorAll('a[href*="chapter-"]'));
+                const items = [];
+                for (const a of links) {
+                  const href = (a.href || '').split('#')[0];
+                  if (!href || !/^https?:/i.test(href)) continue;
+                  const row = a.closest('.mchap-row, li, tr, [class*="row"]');
+                  const chEl = a.querySelector('.mchap-row__ch');
+                  const titleEl = a.querySelector('.mchap-row__title');
+                  const grpEl = row ? row.querySelector('[class*="group"], [class*="scan"], [class*="team"]') : null;
+                  const dateEl = row ? row.querySelector('time, [class*="date"], [class*="time"], [class*="ago"]') : null;
+                  const rawCh = chEl ? (chEl.textContent || '').trim() : '';
+                  const rawSub = titleEl ? (titleEl.textContent || '').trim() : '';
+                  const rawText = (a.textContent || '').replace(/\s+/g, ' ').trim();
+                  const mCh = rawCh.replace(/^ch\.?\s*/i, '').trim() ||
+                    (rawText.match(/(?:ch(?:apter)?|chapitre|ep(?:isode)?|#)\s*\.?\s*(\d+(?:\.\d+)?)/i)?.[1]) ||
+                    (href.match(/chapter[-_/]?(\d+(?:\.\d+)?)/i)?.[1]) || '';
+                  const group = grpEl ? (grpEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+                  const date = dateEl ? (dateEl.getAttribute('datetime') || dateEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+                  items.push({
+                    url: href,
+                    chapter: mCh,
+                    title: mCh ? (rawSub ? `Ch.${mCh} — ${rawSub}` : `Ch.${mCh}`) : (rawText || href),
+                    subtitle: rawSub,
+                    group,
+                    is_official: group.toLowerCase() === 'official',
+                    date
+                  });
+                }
+                const isBtnDisabled = (btn) => !btn || Boolean(
+                  btn.disabled || btn.getAttribute('aria-disabled') === 'true' || btn.classList.contains('is-disabled')
+                );
+                const findNextBtn = () => {
+                  const direct = document.querySelector(
+                    '.npager button[aria-label="Next page"], nav[aria-label*="pagination" i] button[aria-label*="next" i], .npager__nav[aria-label*="next" i]'
+                  );
+                  if (direct) return isBtnDisabled(direct) ? null : direct;
+                  const active = document.querySelector('.npager__num.is-active, .npager [aria-current="page"]');
+                  const activeNum = active ? parseInt((active.textContent || '').trim(), 10) : NaN;
+                  if (Number.isFinite(activeNum)) {
+                    const target = String(activeNum + 1);
+                    for (const b of document.querySelectorAll('.npager__num')) {
+                      if ((b.textContent || '').trim() === target && !isBtnDisabled(b)) return b;
+                    }
+                  }
+                  return null;
+                };
+                let estimatedLastPage = 1;
+                const hint = (document.querySelector('.mchap-foot__hint')?.textContent || '').trim();
+                const mHint = hint.match(/showing\s+(\d+)\s+to\s+(\d+)\s+of\s+(\d+)/i);
+                if (mHint) {
+                  const perPage = Math.max(1, (parseInt(mHint[2], 10) - parseInt(mHint[1], 10)) + 1);
+                  const totalItems = parseInt(mHint[3], 10);
+                  if (totalItems > 0) estimatedLastPage = Math.ceil(totalItems / perPage);
+                }
+                return {
+                  items,
+                  hasNext: Boolean(findNextBtn()),
+                  estimatedLastPage,
+                  isChallenge: hasChallengeDom
+                };
+              };
+
+              const [{ result: initComix }] = await chrome.scripting.executeScript({
                 target: { tabId: tab1.id },
-                func: async () => {
-                  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-                  let apiBase = '';
-                  try {
-                    const entries = performance.getEntriesByType('resource') || [];
-                    for (const e of entries) {
-                      if (e.name && /\/api\/v1\/manga\/[^/]+\/chapters/i.test(e.name)) {
-                        apiBase = e.name;
-                        break;
-                      }
-                    }
-                  } catch {}
+                func: extractComixPageInTab
+              });
 
-                  if (!apiBase) {
-                    const mSlug = location.pathname.match(/\/title\/([a-zA-Z0-9]+)(?:-|$|\/)/);
-                    if (mSlug) {
-                      apiBase = `${location.origin}/api/v1/manga/${mSlug[1]}/chapters?limit=100&order[number]=desc&page=1`;
-                    }
-                  }
-                  if (!apiBase) return { ok: false, fallbackDom: true, items: [], pagesScanned: 1 };
+              if (initComix && Array.isArray(initComix.items) && initComix.items.length > 0) {
+                const seenComix = new Set();
+                const allComix = [];
+                for (const it of initComix.items) {
+                  const key = (it.url || '').split('#')[0].replace(/\/+$/, '');
+                  if (!key || seenComix.has(key)) continue;
+                  seenComix.add(key);
+                  allComix.push(it);
+                }
+                let comixPagesScanned = 1;
+                let hasNext = Boolean(initComix.hasNext);
+                const estLast = Math.min(Math.max(Number(initComix.estimatedLastPage) || 1, 1), 60);
 
-                  const mapItem = (it, baseSeries) => {
-                    const cid = it.chapter_id ?? it.id;
-                    const num = it.number;
-                    if (!cid || num === null || num === undefined) return null;
-                    const numStr = (typeof num === 'number' && Number.isInteger(num)) ? String(num) : String(num);
-                    const name = String(it.name || '').trim();
-                    const sg = it.scanlation_group;
-                    const group = String((sg && typeof sg === 'object' ? sg.name : '') || it.group || '').trim();
-                    const isOfficial = Boolean(it.is_official || it.isOfficial || group.toLowerCase() === 'official');
-                    const votes = Number.isFinite(Number(it.votes ?? it.upvotes)) ? parseInt(it.votes ?? it.upvotes, 10) : 0;
-                    const date = String(it.created_at || it.updated_at || it.date || '').trim();
-                    return {
-                      url: `${baseSeries}/${cid}-chapter-${numStr}`,
-                      chapter: numStr,
-                      title: name ? `Ch.${numStr} — ${name}` : `Ch.${numStr}`,
-                      subtitle: name,
-                      group,
-                      is_official: isOfficial,
-                      votes,
-                      date
-                    };
-                  };
+                while (hasNext && comixPagesScanned < 60 && !fetchState.cancelled && Date.now() < overallDeadline) {
+                  await notifyFetchStatus({
+                    phase: 'paginating',
+                    captchaDetected,
+                    pagesScanned: comixPagesScanned,
+                    message: estLast > 1
+                      ? `comix.li — page ${comixPagesScanned + 1}/${estLast}...`
+                      : `comix.li — page ${comixPagesScanned + 1}...`
+                  });
 
-                  const baseSeries = location.href.split('?')[0].split('#')[0].replace(/\/+$/, '');
-                  const u = new URL(apiBase, location.origin);
-                  u.searchParams.set('page', '1');
-                  let firstResp;
-                  try {
-                    firstResp = await fetch(u.toString());
-                  } catch {
-                    return { ok: false, fallbackDom: true, items: [], pagesScanned: 1 };
-                  }
-                  if (firstResp.status === 403 || firstResp.status === 429 || firstResp.status === 503 || !firstResp.ok) {
-                    return { ok: false, fallbackDom: true, items: [], pagesScanned: 1 };
-                  }
-                  const firstJson = await firstResp.json();
-                  const firstObj = (firstJson && firstJson.result) || {};
-                  const rawAll = Array.isArray(firstObj.items) ? [...firstObj.items] : [];
-                  if (rawAll.length === 0) {
-                    return { ok: false, fallbackDom: true, items: [], pagesScanned: 1 };
-                  }
-
-                  const rawLast = Number((firstObj.pagination && firstObj.pagination.last_page) || 1);
-                  const targetLast = Math.min(Math.max(rawLast, 1), 60);
-                  let pagesScanned = 1;
-                  let blocked = false;
-                  let fallbackSerial = false;
-
-                  const fetchOnePage = async (pNum) => {
-                    const pu = new URL(u.toString());
-                    pu.searchParams.set('page', String(pNum));
-                    const r = await fetch(pu.toString());
-                    if (r.status === 403 || r.status === 429 || r.status === 503) {
-                      return { ok: false, rateLimited: true, items: [] };
-                    }
-                    if (!r.ok) return { ok: false, rateLimited: false, items: [] };
-                    const j = await r.json();
-                    const items = (j && j.result && Array.isArray(j.result.items)) ? j.result.items : [];
-                    return { ok: true, rateLimited: false, items };
-                  };
-
-                  for (let p = 2; p <= targetLast; p += 2) {
-                    if (blocked) break;
-                    if (!fallbackSerial) {
-                      const batch = [p];
-                      if (p + 1 <= targetLast) batch.push(p + 1);
-                      const results = await Promise.all(batch.map(async (pageNum, idx) => {
-                        if (idx > 0) await sleep(150);
-                        try {
-                          return { pageNum, ...(await fetchOnePage(pageNum)) };
-                        } catch {
-                          return { pageNum, ok: false, rateLimited: false, items: [] };
+                  const [{ result: stepRes }] = await chrome.scripting.executeScript({
+                    target: { tabId: tab1.id },
+                    func: async () => {
+                      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+                      const hasChallengeDom = () => Boolean(
+                        document.querySelector(
+                          '#challenge-form, #cf-challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"]'
+                        )
+                      );
+                      const isBtnDisabled = (btn) => !btn || Boolean(
+                        btn.disabled || btn.getAttribute('aria-disabled') === 'true' || btn.classList.contains('is-disabled')
+                      );
+                      const findNextBtn = () => {
+                        const direct = document.querySelector(
+                          '.npager button[aria-label="Next page"], nav[aria-label*="pagination" i] button[aria-label*="next" i], .npager__nav[aria-label*="next" i]'
+                        );
+                        if (direct) return isBtnDisabled(direct) ? null : direct;
+                        const active = document.querySelector('.npager__num.is-active, .npager [aria-current="page"]');
+                        const activeNum = active ? parseInt((active.textContent || '').trim(), 10) : NaN;
+                        if (Number.isFinite(activeNum)) {
+                          const target = String(activeNum + 1);
+                          for (const b of document.querySelectorAll('.npager__num')) {
+                            if ((b.textContent || '').trim() === target && !isBtnDisabled(b)) return b;
+                          }
                         }
-                      }));
-                      let hitRl = false;
-                      for (const res of results) {
-                        if (res.rateLimited) {
-                          hitRl = true;
-                          fallbackSerial = true;
-                          // Drop to concurrency 1 with 600ms delay and retry once
-                          await sleep(600);
-                          try {
-                            const retry = await fetchOnePage(res.pageNum);
-                            if (retry.rateLimited) {
-                              blocked = true;
-                              break;
-                            }
-                            if (retry.ok) {
-                              pagesScanned += 1;
-                              rawAll.push(...retry.items);
-                            }
-                          } catch {
-                            blocked = true;
-                            break;
-                          }
-                        } else if (res.ok) {
-                          pagesScanned += 1;
-                          rawAll.push(...res.items);
-                        }
-                      }
-                      if (!blocked && !hitRl && p + 2 <= targetLast) await sleep(150);
-                    } else {
-                      // Serial retry mode after encountering 403/429/503
-                      const batch = [p];
-                      if (p + 1 <= targetLast) batch.push(p + 1);
-                      for (const pageNum of batch) {
-                        await sleep(600);
-                        try {
-                          const res = await fetchOnePage(pageNum);
-                          if (res.rateLimited) {
-                            blocked = true;
-                            break;
-                          }
-                          if (res.ok) {
-                            pagesScanned += 1;
-                            rawAll.push(...res.items);
-                          }
-                        } catch {
-                          blocked = true;
+                        return null;
+                      };
+                      if (hasChallengeDom()) return { items: [], hasNext: false, changed: false, isChallenge: true };
+                      const firstBefore = document.querySelector('a[href*="chapter-"]');
+                      const prevFirst = firstBefore && firstBefore.href ? firstBefore.href.split('#')[0] : '';
+                      const nextBtn = findNextBtn();
+                      if (!nextBtn) return { items: [], hasNext: false, changed: false, isChallenge: false };
+                      nextBtn.click();
+
+                      const deadline = Date.now() + 6000;
+                      let changed = false;
+                      while (Date.now() < deadline) {
+                        await sleep(80);
+                        if (hasChallengeDom()) return { items: [], hasNext: false, changed: false, isChallenge: true };
+                        const firstNow = document.querySelector('a[href*="chapter-"]');
+                        const curFirst = firstNow && firstNow.href ? firstNow.href.split('#')[0] : '';
+                        if (curFirst && curFirst !== prevFirst) {
+                          changed = true;
                           break;
                         }
                       }
+                      if (!changed) return { items: [], hasNext: false, changed: false, isChallenge: false };
+                      await sleep(80);
+
+                      const links = Array.from(document.querySelectorAll('a[href*="chapter-"]'));
+                      const items = [];
+                      for (const a of links) {
+                        const href = (a.href || '').split('#')[0];
+                        if (!href || !/^https?:/i.test(href)) continue;
+                        const row = a.closest('.mchap-row, li, tr, [class*="row"]');
+                        const chEl = a.querySelector('.mchap-row__ch');
+                        const titleEl = a.querySelector('.mchap-row__title');
+                        const grpEl = row ? row.querySelector('[class*="group"], [class*="scan"], [class*="team"]') : null;
+                        const dateEl = row ? row.querySelector('time, [class*="date"], [class*="time"], [class*="ago"]') : null;
+                        const rawCh = chEl ? (chEl.textContent || '').trim() : '';
+                        const rawSub = titleEl ? (titleEl.textContent || '').trim() : '';
+                        const rawText = (a.textContent || '').replace(/\s+/g, ' ').trim();
+                        const mCh = rawCh.replace(/^ch\.?\s*/i, '').trim() ||
+                          (rawText.match(/(?:ch(?:apter)?|chapitre|ep(?:isode)?|#)\s*\.?\s*(\d+(?:\.\d+)?)/i)?.[1]) ||
+                          (href.match(/chapter[-_/]?(\d+(?:\.\d+)?)/i)?.[1]) || '';
+                        const group = grpEl ? (grpEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+                        const date = dateEl ? (dateEl.getAttribute('datetime') || dateEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+                        items.push({
+                          url: href,
+                          chapter: mCh,
+                          title: mCh ? (rawSub ? `Ch.${mCh} — ${rawSub}` : `Ch.${mCh}`) : (rawText || href),
+                          subtitle: rawSub,
+                          group,
+                          is_official: group.toLowerCase() === 'official',
+                          date
+                        });
+                      }
+                      return {
+                        items,
+                        hasNext: Boolean(findNextBtn()),
+                        changed: true,
+                        isChallenge: false
+                      };
                     }
+                  });
+
+                  if (stepRes?.isChallenge) {
+                    if (!promotedToVisible) {
+                      promotedToVisible = true;
+                      captchaDetected = true;
+                      try { await chrome.tabs.update(tab1.id, { active: true }); } catch {}
+                      await notifyFetchStatus({
+                        phase: 'captcha',
+                        captchaDetected: true,
+                        pagesScanned: comixPagesScanned,
+                        message: 'CAPTCHA / Cloudflare détecté pendant la pagination comix.li.'
+                      });
+                    }
+                    break;
                   }
-
-                  const mapped = rawAll.map((it) => mapItem(it, baseSeries)).filter(Boolean);
-                  return { ok: mapped.length > 0 && !blocked, fallbackDom: blocked && mapped.length === 0, items: mapped, pagesScanned };
+                  if (!stepRes?.changed || !Array.isArray(stepRes.items) || stepRes.items.length === 0) {
+                    break;
+                  }
+                  let added = 0;
+                  for (const it of stepRes.items) {
+                    const key = (it.url || '').split('#')[0].replace(/\/+$/, '');
+                    if (!key || seenComix.has(key)) continue;
+                    seenComix.add(key);
+                    allComix.push(it);
+                    added += 1;
+                  }
+                  if (added === 0) break;
+                  comixPagesScanned += 1;
+                  hasNext = Boolean(stepRes.hasNext);
+                  await sleep(120);
                 }
-              });
 
-              if (comixApiRes && comixApiRes.ok && Array.isArray(comixApiRes.items) && comixApiRes.items.length > 0) {
-                rawChapters = comixApiRes.items;
-                pagesScanned = Math.max(1, Number(comixApiRes.pagesScanned) || 1);
-                apiCompleted = true;
+                if (allComix.length > 0) {
+                  rawChapters = allComix;
+                  pagesScanned = comixPagesScanned;
+                  apiCompleted = true;
+                }
               }
             } catch {
               // Fall through to Phase 2 DOM pagination
