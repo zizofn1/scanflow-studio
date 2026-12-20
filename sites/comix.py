@@ -1,15 +1,18 @@
 """comix.li site scraper: fast Cloudflare pre-check + Playwright search, browse, and chapters."""
 
 import asyncio
+import re
 import time
-from typing import List, Optional
-from urllib.parse import quote_plus
+from typing import Any, List, Optional
+from urllib.parse import quote, quote_plus, urljoin
 
 import httpx
 
 from core.config import DEFAULT_UA
 from sites.utils import (
     CF_FAST_FAIL_TIMEOUT,
+    CF_INTERSTITIAL_MARKERS,
+    CF_TITLE_MARKERS,
     PLAYWRIGHT_CHAPTERS_TIMEOUT,
     CloudflareBlockedError,
     _close_playwright_resources,
@@ -20,6 +23,137 @@ from sites.utils import (
     get_browser,
     google_translate_text,
 )
+
+# Passive Cloudflare JSD beacon (/cdn-cgi/challenge-platform/scripts/jsd/main.js)
+# is injected into normal HTTP 200 HTML pages on comix.li and is NOT a block.
+_COMIX_STRICT_CF_MARKERS = tuple(
+    m for m in CF_INTERSTITIAL_MARKERS if m != "/cdn-cgi/challenge-platform"
+)
+
+
+def _is_comix_cf_blocked(
+    status_code: Optional[int] = None,
+    body: str = "",
+    headers: Optional[Any] = None,
+    title: str = "",
+    response: Optional[Any] = None,
+) -> bool:
+    """Detect real Cloudflare challenges on comix.li without tripping on passive HTTP 200 JSD scripts."""
+    if response is not None:
+        if status_code is None:
+            sc = getattr(response, "status_code", None)
+            if sc is None:
+                sc = getattr(response, "status", None)
+            status_code = sc
+        if headers is None:
+            headers = getattr(response, "headers", None)
+        if not body:
+            raw_text = getattr(response, "text", None)
+            if isinstance(raw_text, str):
+                body = raw_text
+
+    hdrs = {str(k).lower(): str(v).lower() for k, v in (headers or {}).items()}
+    if hdrs.get("cf-mitigated", "") == "challenge":
+        return True
+    if status_code in (403, 503, 429):
+        return detect_cloudflare(
+            status_code=status_code,
+            body=body,
+            headers=headers,
+            title=title,
+        )
+
+    snippet = (body or "")[:8000].lower()
+    eff_title = (title or "").lower()
+    if not eff_title and snippet:
+        m_t = re.search(r"<title[^>]*>(.*?)</title>", snippet, re.S | re.I)
+        if m_t:
+            eff_title = re.sub(r"<[^>]+>", "", m_t.group(1)).strip().lower()
+
+    if any(m in eff_title for m in CF_TITLE_MARKERS):
+        return True
+    if any(m in snippet for m in _COMIX_STRICT_CF_MARKERS):
+        return True
+    return False
+
+
+def _format_comix_cover(raw_cover: str, origin: str) -> str:
+    """Normalize a comix.li cover URL (absolute or relative) and wrap it in /proxy-img."""
+    c = (raw_cover or "").strip()
+    if not c:
+        return ""
+    if c.startswith("/proxy-img?"):
+        return c
+    base_origin = f"{origin.rstrip('/')}/"
+    full_cover = urljoin(base_origin, c)
+    return f"/proxy-img?url={quote(full_cover, safe='')}&referer={quote(base_origin, safe='')}"
+
+
+def _slugify_comix_title(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")
+
+
+def parse_comix_search_items(items: List[dict], src: dict, limit: int = 12) -> List[dict]:
+    """Parse comix.li search results from either /api/v1/manga JSON items or DOM link dicts."""
+    origin = (src.get("origin") or "https://comix.li").rstrip("/")
+    host = src.get("host") or "comix.li"
+    source_id = src.get("id", f"custom:{host}")
+    out: List[dict] = []
+    seen_urls = set()
+
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        raw_url = (it.get("url") or it.get("href") or "").strip()
+        title = (it.get("title") or "").strip()
+        if not raw_url:
+            hid = str(it.get("hid") or "").strip()
+            slug = str(it.get("slug") or _slugify_comix_title(title)).strip()
+            if hid and slug:
+                raw_url = f"/title/{hid}-{slug}"
+            elif hid:
+                raw_url = f"/title/{hid}"
+        if not raw_url or "chapter-" in raw_url:
+            continue
+        full_url = urljoin(f"{origin}/", raw_url).split("#")[0]
+        if "/title/" not in full_url or full_url in seen_urls:
+            continue
+        seen_urls.add(full_url)
+
+        if not title:
+            slug_part = full_url.rstrip("/").split("/")[-1]
+            if "-" in slug_part:
+                slug_part = slug_part.split("-", 1)[1]
+            title = slug_part.replace("-", " ").title()
+
+        poster = it.get("poster")
+        raw_cover = ""
+        if isinstance(poster, dict):
+            raw_cover = str(poster.get("medium") or poster.get("large") or poster.get("small") or "")
+        elif isinstance(it.get("cover"), str):
+            raw_cover = it["cover"]
+        cover = _format_comix_cover(raw_cover, origin)
+
+        latest = it.get("latest")
+        if not latest and it.get("latestChapter") is not None:
+            lc = it.get("latestChapter")
+            latest = f"Ch.{lc}"
+        latest_str = str(latest or "").strip()
+
+        out.append({
+            "title": title,
+            "url": full_url,
+            "cover": cover,
+            "latest_chapter": latest_str,
+            "source": source_id,
+            "site": host,
+            "lang": str(it.get("originalLanguage") or "en"),
+            "author": host,
+        })
+        if len(out) >= limit:
+            break
+
+    return out
 
 
 async def _httpx_cf_precheck(url: str, timeout: float = 2.5) -> Optional[httpx.Response]:
@@ -41,11 +175,18 @@ async def _wait_selector_or_cf(page, selector: str, cf_event: asyncio.Event, tim
         return False
     sel_task = asyncio.create_task(page.wait_for_selector(selector, timeout=max(200, timeout_ms)))
     cf_task = asyncio.create_task(cf_event.wait())
-    done, pending = await asyncio.wait(
-        {sel_task, cf_task},
-        timeout=max(0.2, timeout_ms / 1000.0 + 0.1),
-        return_when=asyncio.FIRST_COMPLETED,
-    )
+    try:
+        done, pending = await asyncio.wait(
+            {sel_task, cf_task},
+            timeout=max(0.2, timeout_ms / 1000.0 + 0.1),
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+    except asyncio.CancelledError:
+        for t in (sel_task, cf_task):
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(sel_task, cf_task, return_exceptions=True)
+        return False
     for t in pending:
         t.cancel()
     if pending:
@@ -62,13 +203,12 @@ async def _wait_selector_or_cf(page, selector: str, cf_event: asyncio.Event, tim
 
 
 async def search_comix(src: dict, q: str, cf_timeout: float = CF_FAST_FAIL_TIMEOUT) -> List[dict]:
-    origin = src.get("origin", "").rstrip("/")
-    host = src.get("host", "comix.li")
+    origin = (src.get("origin") or "https://comix.li").rstrip("/")
     search_url = f"{origin}/browse?q={quote_plus(q)}&sort=relevance%3Adesc"
-    cf_deadline = time.monotonic() + cf_timeout
+    cf_deadline = time.monotonic() + max(cf_timeout, 8.0)
 
     pre = await _httpx_cf_precheck(search_url, timeout=min(2.5, cf_timeout))
-    if pre is not None and detect_cloudflare(response=pre):
+    if pre is not None and _is_comix_cf_blocked(response=pre):
         raise CloudflareBlockedError(
             url=str(pre.url),
             status_code=pre.status_code,
@@ -84,52 +224,96 @@ async def search_comix(src: dict, q: str, cf_timeout: float = CF_FAST_FAIL_TIMEO
         context = await browser.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
         page = await context.new_page()
         cf_event = asyncio.Event()
+        api_event = asyncio.Event()
+        api_items: List[dict] = []
+        response_tasks = set()
+
+        async def _handle_search_api(resp):
+            try:
+                j = await resp.json()
+                res_obj = j.get("result") if isinstance(j, dict) else None
+                items = res_obj.get("items") if isinstance(res_obj, dict) else None
+                if isinstance(items, list) and not api_items:
+                    api_items.extend(items)
+                    api_event.set()
+            except Exception:
+                pass
 
         def _on_resp(resp):
             try:
                 req = getattr(resp, "request", None)
                 if req is None or getattr(req, "resource_type", "") == "document":
-                    if detect_cloudflare(status_code=resp.status, headers=resp.headers):
+                    if _is_comix_cf_blocked(status_code=resp.status, headers=resp.headers):
                         cf_event.set()
+                        return
+                rurl = resp.url or ""
+                if "/api/v1/manga" in rurl and ("keyword=" in rurl or "order" in rurl) and resp.status == 200:
+                    t_task = asyncio.create_task(_handle_search_api(resp))
+                    response_tasks.add(t_task)
+                    t_task.add_done_callback(response_tasks.discard)
             except Exception:
                 pass
 
         page.on("response", _on_resp)
-        rem_ms = int(max(500.0, (cf_deadline - time.monotonic()) * 1000))
-        resp = await page.goto(search_url, wait_until="domcontentloaded", timeout=rem_ms)
-        title = await page.title()
-        html_snip = (await page.content())[:8000]
-        if cf_event.is_set() or detect_cloudflare(
-            status_code=resp.status if resp else None,
-            body=html_snip,
-            headers=resp.headers if resp else None,
-            title=title,
-        ):
-            raise CloudflareBlockedError(
-                url=page.url,
+        try:
+            rem_ms = int(max(1000.0, (cf_deadline - time.monotonic()) * 1000))
+            resp = await page.goto(search_url, wait_until="domcontentloaded", timeout=rem_ms)
+            title = await page.title()
+            html_snip = (await page.content())[:8000]
+            if cf_event.is_set() or _is_comix_cf_blocked(
                 status_code=resp.status if resp else None,
-                reason="cloudflare_blocked",
+                body=html_snip,
+                headers=resp.headers if resp else None,
+                title=title,
+            ):
+                raise CloudflareBlockedError(
+                    url=page.url,
+                    status_code=resp.status if resp else None,
+                    reason="cloudflare_blocked",
+                )
+
+            wait_s = max(1.0, min(6.0, cf_deadline - time.monotonic()))
+            api_wait = asyncio.create_task(api_event.wait())
+            dom_wait = asyncio.create_task(_wait_selector_or_cf(page, 'a[href*="/title/"] img', cf_event, int(wait_s * 1000)))
+            cf_wait = asyncio.create_task(cf_event.wait())
+            done, pending = await asyncio.wait(
+                {api_wait, dom_wait, cf_wait},
+                timeout=wait_s + 0.2,
+                return_when=asyncio.FIRST_COMPLETED,
             )
+            for t in pending:
+                t.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
 
-        wait_ms = int(max(300.0, min(5000.0, (cf_deadline - time.monotonic()) * 1000)))
-        found = await _wait_selector_or_cf(page, 'a[href*="/title/"] img', cf_event, wait_ms)
-        if not found and (cf_event.is_set() or detect_cloudflare(body=(await page.content())[:8000], title=await page.title())):
-            raise CloudflareBlockedError(url=page.url, reason="cloudflare_blocked")
+            if response_tasks:
+                try:
+                    await asyncio.wait_for(asyncio.gather(*response_tasks, return_exceptions=True), timeout=1.5)
+                except Exception:
+                    pass
 
-        return await page.evaluate("""() => {
-            const byHref = {};
-            for (const a of document.querySelectorAll('a[href*="/title/"]')) {
-                const href = a.href.split('#')[0];
-                if (href.includes('chapter-')) continue;
-                const entry = byHref[href] || (byHref[href] = {href, title: '', cover: '', latest: ''});
-                const img = a.querySelector('img');
-                if (img && !entry.cover) entry.cover = img.currentSrc || img.src || '';
-                const txt = (a.getAttribute('title') || a.innerText || img?.alt || '').trim().split('\\n')[0];
-                if (/^Ch\\.\\d+/i.test(txt)) entry.latest = txt;
-                else if (txt && txt.length >= 2 && !entry.title) entry.title = txt;
-            }
-            return Object.values(byHref).filter(x => x.cover || x.title).slice(0, 12);
-        }""")
+            if api_items:
+                return api_items
+
+            if cf_event.is_set() or _is_comix_cf_blocked(body=(await page.content())[:8000], title=await page.title()):
+                raise CloudflareBlockedError(url=page.url, reason="cloudflare_blocked")
+
+            return await page.evaluate("""() => {
+                const byHref = {};
+                for (const a of document.querySelectorAll('a[href*="/title/"]')) {
+                    const href = a.href.split('#')[0];
+                    if (href.includes('chapter-')) continue;
+                    const entry = byHref[href] || (byHref[href] = {href, title: '', cover: '', latest: ''});
+                    const img = a.querySelector('img');
+                    if (img && !entry.cover) entry.cover = img.currentSrc || img.src || '';
+                    const txt = (a.getAttribute('title') || a.innerText || img?.alt || '').trim().split('\\n')[0];
+                    if (/^Ch\\.\\d+/i.test(txt)) entry.latest = txt;
+                    else if (txt && txt.length >= 2 && !entry.title) entry.title = txt;
+                }
+                return Object.values(byHref).filter(x => x.cover || x.title).slice(0, 12);
+            }""")
+        finally:
+            await _close_playwright_resources(None, None, response_tasks)
 
     try:
         items = await asyncio.wait_for(_run(), timeout=15.0)
@@ -147,9 +331,24 @@ async def search_comix(src: dict, q: str, cf_timeout: float = CF_FAST_FAIL_TIMEO
                     ctx = b.new_context(user_agent=DEFAULT_UA, viewport={"width": 1280, "height": 900})
                     ctx.set_default_timeout(15000)
                     pg = ctx.new_page()
-                    rem_ms = int(max(500.0, (cf_deadline - time.monotonic()) * 1000))
+                    api_items: List[dict] = []
+
+                    def _on_resp(resp):
+                        try:
+                            rurl = resp.url or ""
+                            if "/api/v1/manga" in rurl and ("keyword=" in rurl or "order" in rurl) and resp.status == 200:
+                                j = resp.json()
+                                res_obj = j.get("result") if isinstance(j, dict) else None
+                                got = res_obj.get("items") if isinstance(res_obj, dict) else None
+                                if isinstance(got, list) and not api_items:
+                                    api_items.extend(got)
+                        except Exception:
+                            pass
+
+                    pg.on("response", _on_resp)
+                    rem_ms = int(max(1000.0, (cf_deadline - time.monotonic()) * 1000))
                     resp = pg.goto(search_url, wait_until="domcontentloaded", timeout=rem_ms)
-                    if detect_cloudflare(
+                    if _is_comix_cf_blocked(
                         status_code=resp.status if resp else None,
                         body=(pg.content() or "")[:8000],
                         headers=resp.headers if resp else None,
@@ -157,10 +356,12 @@ async def search_comix(src: dict, q: str, cf_timeout: float = CF_FAST_FAIL_TIMEO
                     ):
                         raise CloudflareBlockedError(url=pg.url, status_code=resp.status if resp else None)
                     try:
-                        pg.wait_for_selector('a[href*="/title/"] img', timeout=min(4000, max(500, rem_ms)))
+                        pg.wait_for_selector('a[href*="/title/"] img', timeout=min(6000, max(1000, rem_ms)))
                     except Exception:
-                        if detect_cloudflare(body=(pg.content() or "")[:8000], title=pg.title()):
+                        if _is_comix_cf_blocked(body=(pg.content() or "")[:8000], title=pg.title()):
                             raise CloudflareBlockedError(url=pg.url)
+                    if api_items:
+                        return api_items
                     return pg.evaluate("""() => {
                         const byHref = {};
                         for (const a of document.querySelectorAll('a[href*="/title/"]')) {
@@ -191,19 +392,7 @@ async def search_comix(src: dict, q: str, cf_timeout: float = CF_FAST_FAIL_TIMEO
     finally:
         await _close_playwright_resources(page, context)
 
-    out = []
-    for it in items:
-        slug_t = it["href"].rstrip("/").split("/")[-1].split("-", 1)[-1].replace("-", " ").title()
-        out.append({
-            "title": it.get("title") or slug_t,
-            "url": it["href"],
-            "cover": it.get("cover") or "",
-            "latest_chapter": it.get("latest") or "",
-            "source": src.get("id", f"custom:{host}"),
-            "lang": "en",
-            "author": host,
-        })
-    return out
+    return parse_comix_search_items(items, src, limit=12)
 
 
 async def browse_comix(src: dict, sort: str, page_num: int, cf_timeout: float = CF_FAST_FAIL_TIMEOUT) -> List[dict]:

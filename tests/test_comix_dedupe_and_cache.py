@@ -189,3 +189,92 @@ def test_chapter_cache_write_stores_alias_url(tmp_path, monkeypatch):
     assert r_hit_alias.status_code == 200
     assert r_hit_alias.json()["hit"] is True
     assert len(r_hit_alias.json()["chapters"]) == 1
+
+
+def test_comix_cf_check_allows_passive_jsd_beacon():
+    passive_html = """
+    <html>
+      <head><title>Comix - Read Comics online for free</title></head>
+      <body>
+        <script>
+          var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6d14b57a837c611';
+        </script>
+      </body>
+    </html>
+    """
+    assert comix._is_comix_cf_blocked(
+        status_code=200,
+        body=passive_html,
+        headers={"server": "cloudflare", "cf-ray": "abc123"},
+    ) is False
+
+    # Real challenges must still be blocked
+    assert comix._is_comix_cf_blocked(
+        status_code=403,
+        body="<html><title>Just a moment...</title></html>",
+        headers={"server": "cloudflare"},
+    ) is True
+    assert comix._is_comix_cf_blocked(
+        status_code=200,
+        body="<html><title>Normal</title></html>",
+        headers={"cf-mitigated": "challenge"},
+    ) is True
+    assert comix._is_comix_cf_blocked(
+        status_code=200,
+        body="<html><title>Just a moment...</title><div>window._cf_chl_opt = {};</div></html>",
+        headers={"server": "cloudflare"},
+    ) is True
+
+
+def test_comix_parse_search_items_api_and_dom():
+    src = {"id": "custom:comix.li", "host": "comix.li", "origin": "https://comix.li"}
+    api_items = [
+        {
+            "id": 12412,
+            "hid": "6wqz",
+            "title": "King of the Octagon",
+            "originalLanguage": "ko",
+            "poster": {
+                "medium": "/images/covers/4d/3e/4d3e897fbb4f9aa4525a2dd2c83dbeb3311f1272@280.jpg",
+                "large": "/images/covers/4d/3e/4d3e897fbb4f9aa4525a2dd2c83dbeb3311f1272.jpg",
+            },
+            "latestChapter": 193,
+            "url": "/title/6wqz-king-of-the-octagon",
+        },
+        # Duplicate URL should be skipped
+        {
+            "hid": "6wqz",
+            "title": "King of the Octagon",
+            "url": "/title/6wqz-king-of-the-octagon",
+        },
+        # Chapter URL should be skipped
+        {
+            "title": "Ch.1",
+            "url": "/title/6wqz-king-of-the-octagon/1-chapter-1",
+        },
+    ]
+
+    parsed_api = comix.parse_comix_search_items(api_items, src)
+    assert len(parsed_api) == 1
+    hit = parsed_api[0]
+    assert hit["title"] == "King of the Octagon"
+    assert hit["url"] == "https://comix.li/title/6wqz-king-of-the-octagon"
+    assert hit["cover"].startswith("/proxy-img?url=https%3A%2F%2Fcomix.li%2Fimages%2Fcovers%2F")
+    assert "referer=https%3A%2F%2Fcomix.li%2F" in hit["cover"]
+    assert hit["latest_chapter"] == "Ch.193"
+    assert hit["source"] == "custom:comix.li"
+    assert hit["site"] == "comix.li"
+    assert hit["lang"] == "ko"
+
+    dom_items = [
+        {
+            "href": "https://comix.li/title/6wqz-king-of-the-octagon",
+            "title": "King of the Octagon",
+            "cover": "https://comix.li/images/covers/4d/3e/4d3e897fbb4f9aa4525a2dd2c83dbeb3311f1272@280.jpg",
+            "latest": "Ch.193",
+        }
+    ]
+    parsed_dom = comix.parse_comix_search_items(dom_items, src)
+    assert len(parsed_dom) == 1
+    assert parsed_dom[0]["url"] == "https://comix.li/title/6wqz-king-of-the-octagon"
+    assert parsed_dom[0]["cover"].startswith("/proxy-img?url=")
