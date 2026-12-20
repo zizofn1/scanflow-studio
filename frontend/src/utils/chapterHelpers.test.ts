@@ -84,6 +84,45 @@ test('selectChaptersByRange returns exactly 20 unique chapters for 1-20', () => 
   assert.equal(new Set(selected).size, 20);
 });
 
+test('selectChaptersByRange supports single chapters, reversed ranges, comma-separated lists, and rejects invalid input', () => {
+  const chapters: MangaChapterListing[] = Array.from({ length: 20 }, (_, i) => ({
+    chapter: String(i + 1),
+    title: `Ch.${i + 1}`,
+    url: `https://comix.li/title/a/${i + 1}`,
+  }));
+
+  const single = selectChaptersByRange(chapters, '15');
+  assert.deepEqual(single, ['https://comix.li/title/a/15']);
+
+  const reversed = selectChaptersByRange(chapters, '5-3');
+  assert.deepEqual(reversed, [
+    'https://comix.li/title/a/3',
+    'https://comix.li/title/a/4',
+    'https://comix.li/title/a/5',
+  ]);
+
+  const multi = selectChaptersByRange(chapters, '2, 5, 10-12');
+  assert.deepEqual(multi, [
+    'https://comix.li/title/a/2',
+    'https://comix.li/title/a/5',
+    'https://comix.li/title/a/10',
+    'https://comix.li/title/a/11',
+    'https://comix.li/title/a/12',
+  ]);
+
+  const overlap = selectChaptersByRange(chapters, '1-3, 2-4');
+  assert.deepEqual(overlap, [
+    'https://comix.li/title/a/1',
+    'https://comix.li/title/a/2',
+    'https://comix.li/title/a/3',
+    'https://comix.li/title/a/4',
+  ]);
+
+  assert.equal(selectChaptersByRange(chapters, ''), null);
+  assert.equal(selectChaptersByRange(chapters, 'abc'), null);
+  assert.equal(selectChaptersByRange(chapters, '1-5, bad'), null);
+});
+
 test('buildImportedChapterMatcher matches by URL or canonical chapter number within current series', () => {
   const libraryGroups: SeriesGroup[] = [
     {

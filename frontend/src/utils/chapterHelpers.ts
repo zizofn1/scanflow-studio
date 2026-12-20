@@ -191,14 +191,24 @@ export function selectChaptersByRange(
   chapters: MangaChapterListing[],
   rawRange: string
 ): string[] | null {
-  const parsed = parseRangeInput(rawRange);
-  if (!parsed) return null;
-  const [minCh, maxCh] = parsed;
+  const parts = rawRange
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+
+  const ranges: [number, number][] = [];
+  for (const part of parts) {
+    const parsed = parseRangeInput(part);
+    if (!parsed) return null;
+    ranges.push(parsed);
+  }
+
   const matched = new Set<string>();
   chapters.forEach((ch, idx) => {
     const num = parseFloat(ch.chapter);
     const val = Number.isFinite(num) ? num : idx + 1;
-    if (val >= minCh && val <= maxCh && ch.url) {
+    if (ch.url && ranges.some(([minCh, maxCh]) => val >= minCh && val <= maxCh)) {
       matched.add(ch.url);
     }
   });
