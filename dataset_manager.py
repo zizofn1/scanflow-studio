@@ -22,7 +22,9 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import cv2
+import numpy as np
 
+import vault
 from smart_stitcher import load_image_safe, save_image_safe
 
 DATASET_ROOT = Path("data") / "training_dataset"
@@ -33,6 +35,8 @@ DET_DIR = DATASET_ROOT / "ocr_det"
 DET_IMGS_DIR = DET_DIR / "images"
 TR_DIR = DATASET_ROOT / "translation"
 SAMPLES_INDEX = DATASET_ROOT / "samples.json"
+
+_INDEX_LOCK = threading.RLock()
 
 
 def ensure_dataset_dirs() -> None:
@@ -82,59 +86,60 @@ def normalize_script_filter(script: Optional[str]) -> str:
 
 def rebuild_export_manifests(index_data: Optional[dict] = None) -> dict:
     """Rebuilds `rec_gt.txt`, per-script `rec_gt_<script>.txt`, `det_gt.txt`, and `pairs.jsonl`."""
-    ensure_dataset_dirs()
-    idx = index_data if index_data is not None else _load_index()
-    samples: List[dict] = idx.get("samples", [])
-    det_pages: Dict[str, dict] = idx.get("det_pages", {})
+    with _INDEX_LOCK:
+        ensure_dataset_dirs()
+        idx = index_data if index_data is not None else _load_index()
+        samples: List[dict] = idx.get("samples", [])
+        det_pages: Dict[str, dict] = idx.get("det_pages", {})
 
-    rec_lines: List[str] = []
-    rec_by_script: Dict[str, List[str]] = {"korean": [], "ch": [], "en": []}
-    tr_lines: List[str] = []
-    tr_by_script: Dict[str, List[str]] = {"korean": [], "ch": [], "en": []}
+        rec_lines: List[str] = []
+        rec_by_script: Dict[str, List[str]] = {"korean": [], "ch": [], "en": []}
+        tr_lines: List[str] = []
+        tr_by_script: Dict[str, List[str]] = {"korean": [], "ch": [], "en": []}
 
-    for s in samples:
-        txt = (s.get("text") or "").replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()
-        crop_rel = s.get("crop_rel", "")
-        sc = normalize_script_filter(s.get("script", "korean"))
-        if sc == "all":
-            sc = "korean"
-        if txt and crop_rel and (REC_DIR / crop_rel).exists():
-            line = f"{crop_rel}\t{txt}"
-            rec_lines.append(line)
-            rec_by_script.setdefault(sc, []).append(line)
-        ar = (s.get("translation") or "").strip()
-        if txt and ar:
-            jline = json.dumps({
-                "id": s.get("id"),
-                "src": txt,
-                "ar": ar,
-                "script": sc,
-                "folder": s.get("folder", ""),
-            }, ensure_ascii=False)
-            tr_lines.append(jline)
-            tr_by_script.setdefault(sc, []).append(jline)
+        for s in samples:
+            txt = (s.get("text") or "").replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()
+            crop_rel = s.get("crop_rel", "")
+            sc = normalize_script_filter(s.get("script", "korean"))
+            if sc == "all":
+                sc = "korean"
+            if txt and crop_rel and (REC_DIR / crop_rel).exists():
+                line = f"{crop_rel}\t{txt}"
+                rec_lines.append(line)
+                rec_by_script.setdefault(sc, []).append(line)
+            ar = (s.get("translation") or "").strip()
+            if txt and ar:
+                jline = json.dumps({
+                    "id": s.get("id"),
+                    "src": txt,
+                    "ar": ar,
+                    "script": sc,
+                    "folder": s.get("folder", ""),
+                }, ensure_ascii=False)
+                tr_lines.append(jline)
+                tr_by_script.setdefault(sc, []).append(jline)
 
-    det_lines: List[str] = []
-    for _key, dp in det_pages.items():
-        img_rel = dp.get("img_rel", "")
-        annots = dp.get("annotations", [])
-        if img_rel and annots and (DET_DIR / img_rel).exists():
-            det_lines.append(f"{img_rel}\t{json.dumps(annots, ensure_ascii=False)}")
+        det_lines: List[str] = []
+        for _key, dp in det_pages.items():
+            img_rel = dp.get("img_rel", "")
+            annots = dp.get("annotations", [])
+            if img_rel and annots and (DET_DIR / img_rel).exists():
+                det_lines.append(f"{img_rel}\t{json.dumps(annots, ensure_ascii=False)}")
 
-    _atomic_write_text(REC_DIR / "rec_gt.txt", "\n".join(rec_lines) + ("\n" if rec_lines else ""))
-    for sc_k, lines in rec_by_script.items():
-        _atomic_write_text(REC_DIR / f"rec_gt_{sc_k}.txt", "\n".join(lines) + ("\n" if lines else ""))
+        _atomic_write_text(REC_DIR / "rec_gt.txt", "\n".join(rec_lines) + ("\n" if rec_lines else ""))
+        for sc_k, lines in rec_by_script.items():
+            _atomic_write_text(REC_DIR / f"rec_gt_{sc_k}.txt", "\n".join(lines) + ("\n" if lines else ""))
 
-    _atomic_write_text(DET_DIR / "det_gt.txt", "\n".join(det_lines) + ("\n" if det_lines else ""))
-    _atomic_write_text(TR_DIR / "pairs.jsonl", "\n".join(tr_lines) + ("\n" if tr_lines else ""))
-    for sc_k, lines in tr_by_script.items():
-        _atomic_write_text(TR_DIR / f"pairs_{sc_k}.jsonl", "\n".join(lines) + ("\n" if lines else ""))
+        _atomic_write_text(DET_DIR / "det_gt.txt", "\n".join(det_lines) + ("\n" if det_lines else ""))
+        _atomic_write_text(TR_DIR / "pairs.jsonl", "\n".join(tr_lines) + ("\n" if tr_lines else ""))
+        for sc_k, lines in tr_by_script.items():
+            _atomic_write_text(TR_DIR / f"pairs_{sc_k}.jsonl", "\n".join(lines) + ("\n" if lines else ""))
 
-    return {
-        "rec_samples": len(rec_lines),
-        "det_pages": len(det_lines),
-        "translation_pairs": len(tr_lines),
-    }
+        return {
+            "rec_samples": len(rec_lines),
+            "det_pages": len(det_lines),
+            "translation_pairs": len(tr_lines),
+        }
 
 
 def _make_sample_id(folder: str, page_name: str, box: List[int]) -> str:
@@ -205,12 +210,31 @@ def extract_series_and_chapter(folder_name: str, meta: Optional[dict] = None) ->
     return _slugify(series or clean_folder or "unknown_manga"), ch_tag
 
 
+def _script_to_ui_lang(script: str) -> str:
+    s = normalize_script_filter(script)
+    if s == "ch":
+        return "CN"
+    if s == "en":
+        return "EN"
+    return "KR"
+
+
+def _compute_by_lang(samples: List[dict]) -> Dict[str, int]:
+    counts: Dict[str, int] = {"KR": 0, "CN": 0, "EN": 0}
+    for s in samples:
+        lg = _script_to_ui_lang(s.get("script", "korean"))
+        counts[lg] = counts.get(lg, 0) + 1
+    return counts
+
+
 def _resolve_chapter_meta(capture_dir: Path, pages: List[dict]) -> tuple:
     meta_p = capture_dir / "chapter_info.json"
     meta = {}
     if meta_p.exists():
         try:
-            meta = json.loads(meta_p.read_text(encoding="utf-8"))
+            loaded = vault.read_json_locked(meta_p, {})
+            if isinstance(loaded, dict):
+                meta = loaded
         except Exception:
             pass
     series_slug, ch_tag = extract_series_and_chapter(capture_dir.name, meta)
@@ -223,6 +247,87 @@ def _resolve_chapter_meta(capture_dir: Path, pages: List[dict]) -> tuple:
     return _script_to_lang_dir(script), series_slug, ch_tag
 
 
+def _load_chapter_page_image(
+    capture_dir: Path,
+    img_path_str: str,
+    vault_reader: Optional[vault.ChapterVaultReader] = None,
+):
+    """Load a chapter page image from loose disk files or encrypted `chapter_vault.sflow`."""
+    img_path = Path(img_path_str) if img_path_str else Path("")
+    img_name = img_path.name if img_path_str else ""
+
+    disk_candidates: List[Path] = []
+    if img_path_str:
+        disk_candidates.append(img_path)
+    if img_name:
+        disk_candidates.append(capture_dir / "prepared" / img_name)
+        disk_candidates.append(capture_dir / img_name)
+
+    for cand in disk_candidates:
+        try:
+            if cand.is_file():
+                return load_image_safe(str(cand))
+        except Exception:
+            continue
+
+    rel_candidates: List[str] = []
+    if img_path_str:
+        norm = img_path_str.replace("\\", "/").lstrip("/")
+        try:
+            rel_to_cap = Path(img_path_str).resolve().relative_to(capture_dir.resolve()).as_posix()
+            rel_candidates.append(rel_to_cap)
+        except Exception:
+            pass
+        if "/" in norm and not norm.startswith(("data/", "http://", "https://")) and ":" not in norm.split("/")[0]:
+            rel_candidates.append(norm)
+    if img_name:
+        rel_candidates.append(f"prepared/{img_name}")
+        rel_candidates.append(img_name)
+
+    seen: set = set()
+    for rel in rel_candidates:
+        if not rel or rel in seen:
+            continue
+        seen.add(rel)
+        raw = None
+        if vault_reader is not None:
+            raw = vault_reader.read_file(rel)
+        else:
+            raw = vault.read_vault_file(capture_dir, rel)
+        if not raw:
+            continue
+        arr = np.frombuffer(raw, dtype=np.uint8)
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if img is not None:
+            return img
+    return None
+
+
+def _remove_raw_dir_if_inside_root(rel_or_path: Path) -> None:
+    """Safely delete a per-chapter directory under RAW_ORGANIZED_ROOT and prune empty parent series dirs."""
+    try:
+        root_resolved = RAW_ORGANIZED_ROOT.resolve()
+        target = rel_or_path.resolve()
+        if target == root_resolved or root_resolved not in target.parents:
+            return
+        if target.exists() and target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+        # Prune empty parent series dir, but never remove language dirs directly under RAW_ORGANIZED_ROOT
+        parent = target.parent
+        while parent != root_resolved and parent.parent != root_resolved and root_resolved in parent.parents:
+            if parent.exists() and parent.is_dir():
+                try:
+                    if not any(parent.iterdir()):
+                        parent.rmdir()
+                    else:
+                        break
+                except OSError:
+                    break
+            parent = parent.parent
+    except Exception:
+        pass
+
+
 def collect_from_chapter(
     capture_dir: Path,
     pages: List[dict],
@@ -231,167 +336,164 @@ def collect_from_chapter(
     pad: int = 6,
 ) -> dict:
     """
-    Crops OCR bubbles and organizes them into:
-      1. `data/training_dataset/dataset_raw/<lang>/<series_slug>/<chXX>/` (raw/, crops/, ocr_rec.txt, ocr_det.txt, pairs.jsonl)
-      2. Global merged manifests (`ocr_rec/`, `ocr_det/`, `translation/`)
+    Crops OCR bubbles into canonical `ocr_rec/crops/` & `ocr_det/images/` (reading loose files
+    or `chapter_vault.sflow`), writes lightweight per-chapter manifests under `dataset_raw/`,
+    and updates the global merged manifests (`ocr_rec/`, `ocr_det/`, `translation/`).
     """
-    ensure_dataset_dirs()
-    idx = _load_index()
-    samples_by_id: Dict[str, dict] = {s["id"]: s for s in idx["samples"]}
-    det_pages: Dict[str, dict] = idx["det_pages"]
+    with _INDEX_LOCK:
+        ensure_dataset_dirs()
+        idx = _load_index()
+        samples_by_id: Dict[str, dict] = {s["id"]: s for s in idx["samples"]}
+        det_pages: Dict[str, dict] = idx["det_pages"]
 
-    folder = capture_dir.name
-    lang_dir, series_slug, ch_tag = _resolve_chapter_meta(capture_dir, pages)
-    org_ch_dir = RAW_ORGANIZED_ROOT / lang_dir / series_slug / ch_tag
-    org_raw_dir = org_ch_dir / "raw"
-    org_crops_dir = org_ch_dir / "crops"
-    org_raw_dir.mkdir(parents=True, exist_ok=True)
-    org_crops_dir.mkdir(parents=True, exist_ok=True)
-    org_rec_lines: List[str] = []
-    org_det_lines: List[str] = []
-    org_tr_lines: List[str] = []
+        folder = capture_dir.name
+        lang_dir, series_slug, ch_tag = _resolve_chapter_meta(capture_dir, pages)
+        org_ch_dir = RAW_ORGANIZED_ROOT / lang_dir / series_slug / ch_tag
+        org_ch_dir.mkdir(parents=True, exist_ok=True)
+        raw_dir_rel = org_ch_dir.relative_to(DATASET_ROOT).as_posix()
+        org_rec_lines: List[str] = []
+        org_det_lines: List[str] = []
+        org_tr_lines: List[str] = []
 
-    added = 0
-    updated = 0
+        added = 0
+        updated = 0
 
-    # When collecting an entire chapter, purge old samples for this folder so stale split-line crops are replaced
-    if page_idx is None and bubble_idx is None:
-        old_sids = [sid for sid, s in samples_by_id.items() if s.get("folder") == folder]
-        for sid in old_sids:
-            old = samples_by_id.pop(sid, None)
-            if old:
-                crop_rel = old.get("crop_rel", "")
-                if crop_rel:
-                    p1 = REC_CROPS_DIR.parent / crop_rel
-                    if p1.exists():
-                        try:
-                            p1.unlink()
-                        except Exception:
-                            pass
-                    p2 = org_crops_dir / Path(crop_rel).name
-                    if p2.exists():
+        # When collecting an entire chapter, purge old samples for this folder so stale split-line crops are replaced
+        if page_idx is None and bubble_idx is None:
+            old_sids = [sid for sid, s in samples_by_id.items() if s.get("folder") == folder]
+            for sid in old_sids:
+                old = samples_by_id.pop(sid, None)
+                if old:
+                    crop_rel = old.get("crop_rel", "")
+                    if crop_rel:
+                        p1 = REC_CROPS_DIR.parent / crop_rel
+                        if p1.exists():
+                            try:
+                                p1.unlink()
+                            except Exception:
+                                pass
+                    # Remove any legacy duplicated crop if present
+                    p2 = org_ch_dir / "crops" / Path(crop_rel).name if crop_rel else None
+                    if p2 and p2.exists():
                         try:
                             p2.unlink()
                         except Exception:
                             pass
 
-    target_page_indices = [page_idx] if page_idx is not None else list(range(len(pages)))
+        target_page_indices = [page_idx] if page_idx is not None else list(range(len(pages)))
 
-    for p_i in target_page_indices:
-        if p_i < 0 or p_i >= len(pages):
-            continue
-        page = pages[p_i]
-        img_path_str = page.get("image", "")
-        img_path = Path(img_path_str)
-        if not img_path.exists():
-            # Fallback inside capture_dir or prepared/
-            cand1 = capture_dir / "prepared" / img_path.name
-            cand2 = capture_dir / img_path.name
-            img_path = cand1 if cand1.exists() else cand2
-        if not img_path.exists():
-            continue
+        with vault.open_chapter_vault(capture_dir) as vreader:
+            for p_i in target_page_indices:
+                if p_i < 0 or p_i >= len(pages):
+                    continue
+                page = pages[p_i]
+                img_path_str = page.get("image", "")
+                img_name = Path(img_path_str).name if img_path_str else f"{p_i + 1:03d}.png"
+                img_stem = Path(img_name).stem
 
-        img = load_image_safe(str(img_path))
-        h, w = img.shape[:2]
-        bubbles = page.get("bubbles", [])
+                img = _load_chapter_page_image(capture_dir, img_path_str, vreader)
+                if img is None:
+                    continue
 
-        b_indices = [bubble_idx] if bubble_idx is not None else list(range(len(bubbles)))
-        det_annots = []
+                h, w = img.shape[:2]
+                bubbles = page.get("bubbles", [])
 
-        for b_i in b_indices:
-            if b_i < 0 or b_i >= len(bubbles):
-                continue
-            b = bubbles[b_i]
-            txt = (b.get("text") or "").strip()
-            if not txt:
-                continue
-            box = b.get("bubble_box")
-            if not box or len(box) < 4:
-                continue
+                b_indices = [bubble_idx] if bubble_idx is not None else list(range(len(bubbles)))
+                det_annots = []
 
-            ar_tr = (b.get("translation") or b.get("translated") or "").strip()
-            script = b.get("script", "korean")
-            polys = b.get("polys") or []
+                for b_i in b_indices:
+                    if b_i < 0 or b_i >= len(bubbles):
+                        continue
+                    b = bubbles[b_i]
+                    txt = (b.get("text") or "").strip()
+                    if not txt:
+                        continue
+                    box = b.get("bubble_box")
+                    if not box or len(box) < 4:
+                        continue
 
-            # Save the FULL speech bubble crop (not individual split lines)
-            x1 = max(0, int(box[0]) - pad)
-            y1 = max(0, int(box[1]) - pad)
-            x2 = min(w, int(box[2]) + pad)
-            y2 = min(h, int(box[3]) + pad)
-            if x2 - x1 < 8 or y2 - y1 < 8:
-                continue
+                    ar_tr = (b.get("translation") or b.get("translated") or "").strip()
+                    script = b.get("script", "korean")
+                    polys = b.get("polys") or []
 
-            sid = _make_sample_id(folder, img_path.name, [int(box[0]), int(box[1]), int(box[2]), int(box[3])])
-            crop_name = f"{sid}.png"
-            crop_rel = f"crops/{crop_name}"
-            crop_out = REC_CROPS_DIR / crop_name
-            crop_img = img[y1:y2, x1:x2]
-            save_image_safe(crop_img, str(crop_out))
-            save_image_safe(crop_img, str(org_crops_dir / crop_name))
-            org_rec_lines.append(f"crops/{crop_name}\t{txt}")
-            if ar_tr:
-                org_tr_lines.append(json.dumps({"src": txt, "ar": ar_tr, "script": script}, ensure_ascii=False))
+                    # Save the FULL speech bubble crop (single canonical store in ocr_rec/crops/)
+                    x1 = max(0, int(box[0]) - pad)
+                    y1 = max(0, int(box[1]) - pad)
+                    x2 = min(w, int(box[2]) + pad)
+                    y2 = min(h, int(box[3]) + pad)
+                    if x2 - x1 < 8 or y2 - y1 < 8:
+                        continue
 
-            entry = {
-                "id": sid,
-                "folder": folder,
-                "series": series_slug,
-                "chapter": ch_tag,
-                "page_name": img_path.name,
-                "page_idx": p_i,
-                "bubble_id": b.get("id", b_i + 1),
-                "box": [int(box[0]), int(box[1]), int(box[2]), int(box[3])],
-                "crop_rel": crop_rel,
-                "crop_url": f"/dataset/ocr_rec/{crop_rel}",
-                "text": txt,
-                "translation": ar_tr,
-                "script": script,
-                "score": float(b.get("avg_score", 0.0)),
-                "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-            }
-            if sid in samples_by_id:
-                updated += 1
-            else:
-                added += 1
-            samples_by_id[sid] = entry
+                    sid = _make_sample_id(folder, img_name, [int(box[0]), int(box[1]), int(box[2]), int(box[3])])
+                    crop_name = f"{sid}.png"
+                    crop_rel = f"crops/{crop_name}"
+                    crop_out = REC_CROPS_DIR / crop_name
+                    crop_img = img[y1:y2, x1:x2]
+                    save_image_safe(crop_img, str(crop_out))
+                    org_rec_lines.append(f"ocr_rec/{crop_rel}\t{txt}")
+                    if ar_tr:
+                        org_tr_lines.append(json.dumps({"src": txt, "ar": ar_tr, "script": script}, ensure_ascii=False))
 
-            if polys and len(polys) == 1:
-                det_annots.append({"transcription": txt, "points": polys[0]})
-            else:
-                bx1, by1, bx2, by2 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
-                det_annots.append({
-                    "transcription": txt,
-                    "points": [[bx1, by1], [bx2, by1], [bx2, by2], [bx1, by2]],
-                })
+                    entry = {
+                        "id": sid,
+                        "folder": folder,
+                        "series": series_slug,
+                        "chapter": ch_tag,
+                        "raw_dir": raw_dir_rel,
+                        "page_name": img_name,
+                        "page_idx": p_i,
+                        "bubble_id": b.get("id", b_i + 1),
+                        "box": [int(box[0]), int(box[1]), int(box[2]), int(box[3])],
+                        "crop_rel": crop_rel,
+                        "crop_url": f"/dataset/ocr_rec/{crop_rel}",
+                        "text": txt,
+                        "translation": ar_tr,
+                        "script": script,
+                        "score": float(b.get("avg_score", 0.0)),
+                        "verified": bool(b.get("edited_by") == "user"),
+                        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    }
+                    if sid in samples_by_id:
+                        updated += 1
+                    else:
+                        added += 1
+                    samples_by_id[sid] = entry
 
-        # Save full page for detection training when collecting a whole page/chapter
-        if bubble_idx is None and det_annots:
-            det_key = f"{folder}__{img_path.stem}"
-            det_img_name = f"{det_key}.png"
-            det_out = DET_IMGS_DIR / det_img_name
-            if not det_out.exists():
-                save_image_safe(img, str(det_out))
-            org_raw_name = f"{p_i + 1:03d}.png"
-            save_image_safe(img, str(org_raw_dir / org_raw_name))
-            org_det_lines.append(f"raw/{org_raw_name}\t{json.dumps(det_annots, ensure_ascii=False)}")
-            det_pages[det_key] = {
-                "folder": folder,
-                "img_rel": f"images/{det_img_name}",
-                "annotations": det_annots,
-            }
+                    if polys and len(polys) == 1:
+                        det_annots.append({"transcription": txt, "points": polys[0]})
+                    else:
+                        bx1, by1, bx2, by2 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
+                        det_annots.append({
+                            "transcription": txt,
+                            "points": [[bx1, by1], [bx2, by1], [bx2, by2], [bx1, by2]],
+                        })
 
-    if org_rec_lines:
-        _atomic_write_text(org_ch_dir / "ocr_rec.txt", "\n".join(org_rec_lines) + "\n")
-    if org_det_lines:
-        _atomic_write_text(org_ch_dir / "ocr_det.txt", "\n".join(org_det_lines) + "\n")
-    if org_tr_lines:
-        _atomic_write_text(org_ch_dir / "pairs.jsonl", "\n".join(org_tr_lines) + "\n")
+                # Save full page once in canonical ocr_det/images/ for detection training
+                if bubble_idx is None and det_annots:
+                    det_key = f"{folder}__{img_stem}"
+                    det_img_name = f"{det_key}.png"
+                    det_out = DET_IMGS_DIR / det_img_name
+                    if not det_out.exists():
+                        save_image_safe(img, str(det_out))
+                    org_det_lines.append(f"ocr_det/images/{det_img_name}\t{json.dumps(det_annots, ensure_ascii=False)}")
+                    det_pages[det_key] = {
+                        "folder": folder,
+                        "img_rel": f"images/{det_img_name}",
+                        "annotations": det_annots,
+                    }
 
-    idx["samples"] = list(samples_by_id.values())
-    idx["det_pages"] = det_pages
-    _atomic_write_json(SAMPLES_INDEX, idx)
-    counts = rebuild_export_manifests(idx)
-    return {"ok": True, "added": added, "updated": updated, **counts}
+        if org_rec_lines:
+            _atomic_write_text(org_ch_dir / "ocr_rec.txt", "\n".join(org_rec_lines) + "\n")
+        if org_det_lines:
+            _atomic_write_text(org_ch_dir / "ocr_det.txt", "\n".join(org_det_lines) + "\n")
+        if org_tr_lines:
+            _atomic_write_text(org_ch_dir / "pairs.jsonl", "\n".join(org_tr_lines) + "\n")
+
+        idx["samples"] = list(samples_by_id.values())
+        idx["det_pages"] = det_pages
+        _atomic_write_json(SAMPLES_INDEX, idx)
+        counts = rebuild_export_manifests(idx)
+        return {"ok": True, "added": added, "updated": updated, **counts}
 
 
 def collect_all_chapters(captures_root: Path) -> dict:
@@ -412,7 +514,9 @@ def collect_all_chapters(captures_root: Path) -> dict:
         if not src_p:
             continue
         try:
-            pages = json.loads(src_p.read_text(encoding="utf-8"))
+            pages = vault.read_json_locked(src_p, None)
+            if not isinstance(pages, list):
+                continue
             res = collect_from_chapter(d, pages)
             chapters_collected += 1
             total_added += res.get("added", 0)
@@ -431,32 +535,64 @@ def collect_all_chapters(captures_root: Path) -> dict:
 
 
 def delete_chapter_from_dataset(folder: str) -> dict:
-    """Removes all crops and detection pages belonging to `folder`."""
-    idx = _load_index()
-    removed_samples = [s for s in idx["samples"] if s.get("folder") == folder]
-    idx["samples"] = [s for s in idx["samples"] if s.get("folder") != folder]
-    for r in removed_samples:
-        cf = REC_DIR / r.get("crop_rel", "")
-        if cf.is_file():
-            try:
-                cf.unlink()
-            except Exception:
-                pass
+    """Removes all crops, detection pages, and `dataset_raw/` artifacts belonging to `folder`."""
+    with _INDEX_LOCK:
+        idx = _load_index()
+        removed_samples = [s for s in idx["samples"] if s.get("folder") == folder]
+        idx["samples"] = [s for s in idx["samples"] if s.get("folder") != folder]
 
-    det_pages = idx.get("det_pages", {})
-    to_del_keys = [k for k, v in det_pages.items() if v.get("folder") == folder]
-    for k in to_del_keys:
-        df = DET_DIR / det_pages[k].get("img_rel", "")
-        if df.is_file():
-            try:
-                df.unlink()
-            except Exception:
-                pass
-        del det_pages[k]
+        raw_dirs_to_remove: set = set()
+        for r in removed_samples:
+            cf = REC_DIR / r.get("crop_rel", "")
+            if cf.is_file():
+                try:
+                    cf.unlink()
+                except Exception:
+                    pass
+            raw_dir_rel = r.get("raw_dir")
+            if raw_dir_rel:
+                raw_dirs_to_remove.add(DATASET_ROOT / raw_dir_rel)
+            else:
+                ser = r.get("series")
+                ch_tag = r.get("chapter")
+                if ser and ch_tag:
+                    lang_dir = _script_to_lang_dir(r.get("script", "korean"))
+                    raw_dirs_to_remove.add(RAW_ORGANIZED_ROOT / lang_dir / ser / ch_tag)
 
-    _atomic_write_json(SAMPLES_INDEX, idx)
-    counts = rebuild_export_manifests(idx)
-    return {"ok": True, "deleted_folder": folder, "removed_crops": len(removed_samples), **counts}
+        # Avoid deleting a raw_dir still referenced by another folder's sample
+        remaining_raw_dirs: set = set()
+        for s in idx["samples"]:
+            rd = s.get("raw_dir")
+            if rd:
+                remaining_raw_dirs.add((DATASET_ROOT / rd).resolve())
+            elif s.get("series") and s.get("chapter"):
+                lang_dir = _script_to_lang_dir(s.get("script", "korean"))
+                remaining_raw_dirs.add((RAW_ORGANIZED_ROOT / lang_dir / s["series"] / s["chapter"]).resolve())
+
+        for rd in raw_dirs_to_remove:
+            if rd.resolve() not in remaining_raw_dirs:
+                _remove_raw_dir_if_inside_root(rd)
+
+        det_pages = idx.get("det_pages", {})
+        to_del_keys = [k for k, v in det_pages.items() if v.get("folder") == folder]
+        for k in to_del_keys:
+            df = DET_DIR / det_pages[k].get("img_rel", "")
+            if df.is_file():
+                try:
+                    df.unlink()
+                except Exception:
+                    pass
+            del det_pages[k]
+
+        _atomic_write_json(SAMPLES_INDEX, idx)
+        counts = rebuild_export_manifests(idx)
+        return {
+            "ok": True,
+            "deleted_folder": folder,
+            "removed_crops": len(removed_samples),
+            "by_lang": _compute_by_lang(idx["samples"]),
+            **counts,
+        }
 
 
 _DATASET_FOLDERS_CACHE_LOCK = threading.Lock()
@@ -568,7 +704,21 @@ def get_dataset_summary(limit: int = 120, script: str = "all", series: str = "al
     ]
 
     samples_rev = list(reversed(filtered_samples))
-    rebuild_export_manifests(idx)
+    normalized_samples = []
+    for s in samples_rev[:limit]:
+        txt = s.get("text") or s.get("ground_truth") or ""
+        normalized_samples.append({
+            **s,
+            "lang": s.get("lang") or _script_to_ui_lang(s.get("script", "korean")),
+            "ocr_text": s.get("ocr_text", txt),
+            "ground_truth": s.get("ground_truth", txt),
+            "confidence": float(s.get("confidence", s.get("score", 0.0))),
+            "verified": bool(s.get("verified", False)),
+        })
+
+    by_lang = _compute_by_lang(all_samples)
+    verified_count = sum(1 for s in filtered_samples if s.get("verified"))
+
     return {
         "ok": True,
         "script": sc_filter,
@@ -578,49 +728,162 @@ def get_dataset_summary(limit: int = 120, script: str = "all", series: str = "al
         "translation_pairs": tr_count,
         "total_bubbles": len(unique_bubbles),
         "total_sentences": len(filtered_samples),
+        "total_crops": len(filtered_samples),
+        "total_chapters": len(chapters_out),
+        "verified_count": verified_count,
         "by_script": by_script,
+        "by_lang": by_lang,
         "series_list": series_list,
         "chapters": chapters_out,
         "total_samples": len(samples_rev),
-        "samples": samples_rev[:limit],
+        "samples": normalized_samples,
     }
 
 
-def update_sample(sample_id: str, text: str, translation: Optional[str] = None) -> dict:
-    idx = _load_index()
-    found = None
-    for s in idx["samples"]:
-        if s.get("id") == sample_id:
-            s["text"] = text.strip()
-            if translation is not None:
-                s["translation"] = translation.strip()
-            s["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-            found = s
-            break
-    if not found:
-        raise KeyError(f"Sample not found: {sample_id}")
-    _atomic_write_json(SAMPLES_INDEX, idx)
-    counts = rebuild_export_manifests(idx)
-    return {"ok": True, "sample": found, **counts}
+def update_sample(sample_id: str, text: str, translation: Optional[str] = None, verified: bool = True) -> dict:
+    with _INDEX_LOCK:
+        idx = _load_index()
+        found = None
+        for s in idx["samples"]:
+            if s.get("id") == sample_id:
+                s["text"] = text.strip()
+                if translation is not None:
+                    s["translation"] = translation.strip()
+                s["verified"] = bool(verified)
+                s["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                found = s
+                break
+        if not found:
+            raise KeyError(f"Sample not found: {sample_id}")
+        _atomic_write_json(SAMPLES_INDEX, idx)
+        counts = rebuild_export_manifests(idx)
+        return {"ok": True, "sample": found, "by_lang": _compute_by_lang(idx["samples"]), **counts}
 
 
 def delete_sample(sample_id: str) -> dict:
-    idx = _load_index()
-    before = len(idx["samples"])
-    removed = [s for s in idx["samples"] if s.get("id") == sample_id]
-    idx["samples"] = [s for s in idx["samples"] if s.get("id") != sample_id]
-    if len(idx["samples"]) == before:
-        raise KeyError(f"Sample not found: {sample_id}")
-    for r in removed:
-        crop_file = REC_DIR / r.get("crop_rel", "")
-        if crop_file.is_file():
+    with _INDEX_LOCK:
+        idx = _load_index()
+        before = len(idx["samples"])
+        removed = [s for s in idx["samples"] if s.get("id") == sample_id]
+        idx["samples"] = [s for s in idx["samples"] if s.get("id") != sample_id]
+        if len(idx["samples"]) == before:
+            raise KeyError(f"Sample not found: {sample_id}")
+        for r in removed:
+            crop_file = REC_DIR / r.get("crop_rel", "")
+            if crop_file.is_file():
+                try:
+                    crop_file.unlink()
+                except Exception:
+                    pass
+        _atomic_write_json(SAMPLES_INDEX, idx)
+        counts = rebuild_export_manifests(idx)
+        return {
+            "ok": True,
+            "deleted": sample_id,
+            "by_lang": _compute_by_lang(idx["samples"]),
+            **counts,
+        }
+
+
+def sync_manual_edits_to_dataset(captures_root: Path) -> dict:
+    """Export deduplicated `edited_by == 'user'` `(src, ar)` pairs into `translation/pairs.jsonl`."""
+    with _INDEX_LOCK:
+        ensure_dataset_dirs()
+        pairs_path = TR_DIR / "pairs.jsonl"
+
+        existing_records: Dict[tuple, dict] = {}
+        if pairs_path.exists():
             try:
-                crop_file.unlink()
+                for raw_line in pairs_path.read_text(encoding="utf-8").splitlines():
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except Exception:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    src = (obj.get("src") or "").replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()
+                    ar = (obj.get("ar") or "").strip()
+                    if src and ar:
+                        existing_records.setdefault((src, ar), obj)
             except Exception:
                 pass
-    _atomic_write_json(SAMPLES_INDEX, idx)
-    counts = rebuild_export_manifests(idx)
-    return {"ok": True, "deleted": sample_id, **counts}
+
+        chapters_scanned = 0
+        manual_unique: Dict[tuple, dict] = {}
+        added = 0
+
+        if captures_root.exists():
+            for d in sorted(captures_root.iterdir()):
+                if not d.is_dir():
+                    continue
+                tr_p = d / "translated_bubbles.json"
+                ocr_p = d / "ocr_bubbles.json"
+                src_p = tr_p if tr_p.exists() else (ocr_p if ocr_p.exists() else None)
+                if not src_p:
+                    continue
+                try:
+                    pages = vault.read_json_locked(src_p, None)
+                    if not isinstance(pages, list):
+                        continue
+                    meta = vault.read_json_locked(d / "chapter_info.json", {})
+                    if not isinstance(meta, dict):
+                        meta = {}
+                except Exception:
+                    continue
+                chapters_scanned += 1
+
+                for page in pages:
+                    if not isinstance(page, dict):
+                        continue
+                    for b in page.get("bubbles") or []:
+                        if not isinstance(b, dict):
+                            continue
+                        if b.get("edited_by") != "user" or b.get("skip"):
+                            continue
+                        src = (b.get("text") or "").replace("\t", " ").replace("\r", " ").replace("\n", " ").strip()
+                        ar = (b.get("translation") or b.get("translated") or "").strip()
+                        if not src or not ar:
+                            continue
+                        sc = normalize_script_filter(b.get("script") or meta.get("lang") or "korean")
+                        if sc == "all":
+                            sc = "korean"
+                        key = (src, ar)
+                        rec = {
+                            "src": src,
+                            "ar": ar,
+                            "script": sc,
+                            "folder": d.name,
+                            "source": "manual_edit",
+                        }
+                        if key not in manual_unique:
+                            manual_unique[key] = rec
+                        if key not in existing_records:
+                            existing_records[key] = rec
+                            added += 1
+
+        all_lines = [json.dumps(rec, ensure_ascii=False) for rec in existing_records.values()]
+        by_script: Dict[str, List[str]] = {"korean": [], "ch": [], "en": []}
+        for rec in existing_records.values():
+            sc = normalize_script_filter(rec.get("script", "korean"))
+            if sc == "all":
+                sc = "korean"
+            by_script.setdefault(sc, []).append(json.dumps(rec, ensure_ascii=False))
+
+        _atomic_write_text(pairs_path, "\n".join(all_lines) + ("\n" if all_lines else ""))
+        for sc_k, lines in by_script.items():
+            _atomic_write_text(TR_DIR / f"pairs_{sc_k}.jsonl", "\n".join(lines) + ("\n" if lines else ""))
+
+        return {
+            "ok": True,
+            "exported": len(manual_unique),
+            "added": added,
+            "total_pairs": len(all_lines),
+            "chapters_scanned": chapters_scanned,
+            "path": str(pairs_path),
+        }
 
 
 def build_dataset_zip_bytes(script: str = "all") -> bytes:

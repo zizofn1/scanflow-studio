@@ -171,6 +171,17 @@ export function SettingsSpace({
   const [previewData, setPreviewData] = useState<PurgePreviewResponse | null>(null);
   const [executingPurge, setExecutingPurge] = useState(false);
 
+  useEffect(() => {
+    if (!previewOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPreviewOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewOpen]);
+
   // Vault compaction & OpenVINO dead GPU cache prune state
   const [compactBusy, setCompactBusy] = useState(false);
   const [compactPreview, setCompactPreview] = useState<CompactVaultsResponse | null>(null);
@@ -1675,9 +1686,13 @@ export function SettingsSpace({
         <div
           role="dialog"
           aria-modal="true"
+          onClick={() => setPreviewOpen(false)}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
         >
-          <div className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border border-slate-200 dark:border-[#2a3146] bg-white dark:bg-[#131722] shadow-2xl overflow-hidden">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border border-slate-200 dark:border-[#2a3146] bg-white dark:bg-[#131722] shadow-2xl overflow-hidden"
+          >
             <div className="px-5 py-4 border-b border-slate-200 dark:border-[#23293a] flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">

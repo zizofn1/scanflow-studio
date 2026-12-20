@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, Response
 
 import dataset_manager as dm
 from core.config import AUTO_DATASET_DIR, CAPTURES_DIR, DEFAULT_UA, VALID_IMG_EXTS
-from core.http_images import infer_referer
+from core.http_images import fetch_image_bytes_smart, infer_referer
 from core.models import (
     AutoCollectChapterRequest,
     DatasetCollectRequest,
@@ -30,6 +30,7 @@ from core.storage import (
     StorageReadError,
     atomic_write_json,
     folder_lock,
+    natural_sort_key,
     read_capture_json,
     resolve_capture_dir,
     safe_segment,
@@ -59,7 +60,10 @@ def _auto_collect_ocr_and_compress(
         if manifest.get("prepared_count", 0) > 0:
             ocr_input_dir = prep_dir
 
-    files = sorted(p for p in ocr_input_dir.iterdir() if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS)
+    files = sorted(
+        (p for p in ocr_input_dir.iterdir() if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS),
+        key=natural_sort_key,
+    )
     pages = [eng.process_image(str(f), debug_out_path=None) for f in files]
 
     total_bubbles = sum(p.get("num_bubbles", 0) for p in pages)
@@ -75,26 +79,33 @@ def _auto_collect_ocr_and_compress(
     }
 
     zip_out.parent.mkdir(parents=True, exist_ok=True)
-    tmp_zip = zip_out.with_suffix(".zip.tmp")
-    with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for idx, (f, p_data) in enumerate(zip(files, pages), 1):
-            webp_name = f"images/{idx:03d}.webp"
-            p_data["image"] = webp_name
-            img = ss.load_image_safe(str(f))
-            ok, buf = cv2.imencode(".webp", img, [cv2.IMWRITE_WEBP_QUALITY, max(40, min(95, req.webp_quality))])
-            if ok:
-                zf.writestr(webp_name, buf.tobytes())
-        zf.writestr("ocr_bubbles.json", json.dumps(pages, ensure_ascii=False, indent=2))
-        zf.writestr("chapter_info.json", json.dumps(meta, ensure_ascii=False, indent=2))
+    tmp_zip = zip_out.with_name(f"{zip_out.stem}.{os.getpid()}.{uuid.uuid4().hex[:8]}.zip.tmp")
+    try:
+        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for idx, (f, p_data) in enumerate(zip(files, pages), 1):
+                webp_name = f"images/{idx:03d}.webp"
+                p_data["image"] = webp_name
+                img = ss.load_image_safe(str(f))
+                ok, buf = cv2.imencode(".webp", img, [cv2.IMWRITE_WEBP_QUALITY, max(40, min(95, req.webp_quality))])
+                if ok:
+                    zf.writestr(webp_name, buf.tobytes())
+            zf.writestr("ocr_bubbles.json", json.dumps(pages, ensure_ascii=False, indent=2))
+            zf.writestr("chapter_info.json", json.dumps(meta, ensure_ascii=False, indent=2))
 
-    for _attempt in range(6):
+        for _attempt in range(6):
+            try:
+                os.replace(tmp_zip, zip_out)
+                break
+            except PermissionError:
+                if _attempt == 5:
+                    raise
+                time.sleep(0.5)
+    finally:
         try:
-            os.replace(tmp_zip, zip_out)
-            break
-        except PermissionError:
-            if _attempt == 5:
-                raise
-            time.sleep(0.5)
+            if tmp_zip.exists():
+                tmp_zip.unlink()
+        except OSError:
+            pass
     shutil.rmtree(work_dir, ignore_errors=True)
     return {
         "ok": True,
@@ -121,43 +132,36 @@ async def auto_collect_process_chapter(req: AutoCollectChapterRequest):
     zip_out = AUTO_DATASET_DIR / series_slug / f"{ch_tag}.zip"
 
     eff_referer = infer_referer(req.images[0].url, req.url) if req.images[0].url else ""
-    headers = {
-        "User-Agent": DEFAULT_UA,
-        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-    }
-    if eff_referer:
-        headers["Referer"] = eff_referer
-        p = urlparse(eff_referer)
-        headers["Origin"] = f"{p.scheme}://{p.netloc}"
+    sem = asyncio.Semaphore(8)
+
+    async def _fetch_auto_item(client: httpx.AsyncClient, idx: int, item):
+        img_bytes = None
+        ext = ".png"
+        if item.data_url and "," in item.data_url:
+            hdr, b64 = item.data_url.split(",", 1)
+            if "jpeg" in hdr or "jpg" in hdr:
+                ext = ".jpg"
+            elif "webp" in hdr:
+                ext = ".webp"
+            img_bytes = await asyncio.to_thread(base64.b64decode, b64)
+        elif item.url:
+            ref = eff_referer or infer_referer(item.url, req.url)
+            async with sem:
+                fetched = await fetch_image_bytes_smart(client, item.url, referer=ref, min_bytes=200)
+                if fetched:
+                    img_bytes, _ct, ext = fetched
+        if img_bytes:
+            await asyncio.to_thread((work_dir / f"{idx:03d}{ext}").write_bytes, img_bytes)
+            return True
+        return False
 
     saved_count = 0
     try:
         async with httpx.AsyncClient(follow_redirects=True, timeout=25.0) as client:
-            for idx, item in enumerate(req.images, 1):
-                img_bytes = None
-                ext = ".png"
-                if item.data_url and "," in item.data_url:
-                    hdr, b64 = item.data_url.split(",", 1)
-                    if "jpeg" in hdr or "jpg" in hdr:
-                        ext = ".jpg"
-                    elif "webp" in hdr:
-                        ext = ".webp"
-                    img_bytes = await asyncio.to_thread(base64.b64decode, b64)
-                elif item.url:
-                    try:
-                        r = await client.get(item.url, headers=headers)
-                        if r.status_code == 200 and len(r.content) > 200:
-                            img_bytes = r.content
-                            ct = (r.headers.get("content-type") or "").lower()
-                            if "webp" in ct or item.url.lower().endswith(".webp"):
-                                ext = ".webp"
-                            elif "jpeg" in ct or "jpg" in ct:
-                                ext = ".jpg"
-                    except Exception:
-                        continue
-                if img_bytes:
-                    await asyncio.to_thread((work_dir / f"{idx:03d}{ext}").write_bytes, img_bytes)
-                    saved_count += 1
+            results = await asyncio.gather(
+                *(_fetch_auto_item(client, idx, item) for idx, item in enumerate(req.images, 1))
+            )
+            saved_count = sum(1 for ok in results if ok)
 
         if saved_count == 0:
             await asyncio.to_thread(shutil.rmtree, work_dir, True)
@@ -279,6 +283,11 @@ async def dataset_collect_all():
     return await asyncio.to_thread(dm.collect_all_chapters, CAPTURES_DIR)
 
 
+@router.post("/api/dataset/sync-edits")
+async def dataset_sync_manual_edits():
+    return await asyncio.to_thread(dm.sync_manual_edits_to_dataset, CAPTURES_DIR)
+
+
 @router.delete("/api/dataset/chapters/{folder}")
 async def dataset_delete_chapter(folder: str):
     return await asyncio.to_thread(dm.delete_chapter_from_dataset, safe_segment(folder, ""))
@@ -286,8 +295,17 @@ async def dataset_delete_chapter(folder: str):
 
 @router.put("/api/dataset/samples/{sample_id}")
 async def dataset_update_sample(sample_id: str, req: DatasetSampleUpdateRequest):
+    effective_text = (req.text if req.text is not None else req.ground_truth)
+    if effective_text is None or not effective_text.strip():
+        raise HTTPException(status_code=400, detail="Sample text/ground_truth is required")
     try:
-        return await asyncio.to_thread(dm.update_sample, sample_id, req.text, req.translation)
+        return await asyncio.to_thread(
+            dm.update_sample,
+            sample_id,
+            effective_text,
+            req.translation,
+            True if req.verified is None else req.verified,
+        )
     except KeyError as e:
         raise HTTPException(status_code=404, detail=str(e))
 

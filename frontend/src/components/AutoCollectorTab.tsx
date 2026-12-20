@@ -78,6 +78,16 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
   const [queue, setQueue] = useState<QueueJob[]>([]);
   const [running, setRunning] = useState(false);
   const stopRequestedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const [confirmDeleteArchiveKey, setConfirmDeleteArchiveKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopRequestedRef.current = true;
+    };
+  }, []);
 
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
@@ -90,6 +100,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
   const detected = useMemo(() => detectSeriesAndChapterFromUrl(inputUrl), [inputUrl]);
 
   const appendLog = (message: string, level: LogEntry['level'] = 'info') => {
+    if (!mountedRef.current) return;
     setLogs((prev) => [
       ...prev.slice(-299),
       {
@@ -247,6 +258,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
   };
 
   const updateJob = (jobId: string, patch: Partial<QueueJob>) => {
+    if (!mountedRef.current) return;
     setQueue((prev) => prev.map((j) => (j.id === jobId ? { ...j, ...patch } : j)));
   };
 
@@ -316,6 +328,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
       });
     }
 
+    if (!mountedRef.current) return;
     setRunning(false);
     if (stopRequestedRef.current) {
       onNotify('Auto-Collector stopped', 'Queue halted after the current chapter.', 'warning');
@@ -327,6 +340,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
   const handleDeleteArchive = async (item: AutoCollectorArchiveItem) => {
     try {
       await deleteAutoCollectorArchive(item.series, item.filename);
+      setConfirmDeleteArchiveKey(null);
       appendLog(`Deleted archive ${item.series}/${item.filename}`, 'info');
       onNotify('Archive deleted', `Removed ${item.series}/${item.filename}.`, 'info');
       await loadArchives();
@@ -747,14 +761,33 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
                     <Download className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Download</span>
                   </a>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteArchive(item)}
-                    aria-label={`Delete archive ${item.series}/${item.filename}`}
-                    className="p-1.5 rounded-lg bg-rose-500/10 text-rose-500 hover:bg-rose-500 hover:text-white transition-colors"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  {confirmDeleteArchiveKey === `${item.series}/${item.filename}` ? (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteArchive(item)}
+                        className="px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold"
+                      >
+                        Oui
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteArchiveKey(null)}
+                        className="px-2 py-1 rounded-md bg-slate-200 dark:bg-[#23293a] text-slate-700 dark:text-slate-200 text-[10px] font-semibold"
+                      >
+                        Non
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteArchiveKey(`${item.series}/${item.filename}`)}
+                      aria-label={`Delete archive ${item.series}/${item.filename}`}
+                      className="p-1.5 rounded-lg bg-rose-500/10 text-rose-500 hover:bg-rose-500 hover:text-white transition-colors"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </article>
             ))}

@@ -4,6 +4,7 @@ import type {
   CaptureSummary,
   CatalogTagEntry,
   LangCode,
+  OpenChapterOptions,
   PersistedLibrarySeries,
   RecentReadItem,
   SeriesGroup,
@@ -54,9 +55,14 @@ interface LibrarySpaceProps {
   onRetry?: () => void | Promise<void>;
   selectedSeriesId: string | null;
   onSelectSeries: (seriesId: string | null) => void;
-  onOpenChapter: (capture: CaptureSummary, autoRun?: boolean, openMode?: StudioViewMode) => void;
-  onDeleteChapter: (folder: string) => void;
-  onAddToDataset: (folder: string) => void;
+  onOpenChapter: (
+    capture: CaptureSummary,
+    autoRun?: boolean,
+    openMode?: StudioViewMode,
+    options?: OpenChapterOptions
+  ) => void;
+  onDeleteChapter: (folder: string) => void | Promise<void>;
+  onAddToDataset: (folder: string) => void | Promise<void>;
   onBatchOcr: (folders: string[]) => Promise<void>;
   onSeriesAutoAll?: (folders: string[], seriesName: string, resume?: boolean) => Promise<void>;
   readChapters?: Set<string>;
@@ -66,6 +72,11 @@ interface LibrarySpaceProps {
   onRefreshCaptures?: () => void | Promise<void>;
   recentReads?: RecentReadItem[];
   onDismissRecentSeries?: (folders: string[]) => void;
+  onNotify?: (
+    title: string,
+    description: string,
+    variant?: 'info' | 'success' | 'warning' | 'error'
+  ) => void;
 }
 
 export function LibrarySpace({
@@ -88,6 +99,7 @@ export function LibrarySpace({
   onRefreshCaptures,
   recentReads = [],
   onDismissRecentSeries,
+  onNotify,
 }: LibrarySpaceProps) {
   const [query, setQuery] = useState('');
   const [langFilter, setLangFilter] = useState<'ALL' | LangCode>('ALL');
@@ -173,11 +185,20 @@ export function LibrarySpace({
 
   const handleRemoveFromLibrary = useCallback(
     async (series: SeriesGroup) => {
-      await deleteLibrarySeries(series.name);
-      await refreshLibraryMetadata();
-      onSelectSeries(null);
+      try {
+        await deleteLibrarySeries(series.name);
+        await refreshLibraryMetadata();
+        onSelectSeries(null);
+        onNotify?.('Série retirée', `"${series.name}" a été retirée de la bibliothèque.`, 'info');
+      } catch (err) {
+        onNotify?.(
+          'Erreur suppression',
+          err instanceof Error ? err.message : 'Impossible de retirer cette série.',
+          'error'
+        );
+      }
     },
-    [onSelectSeries, refreshLibraryMetadata]
+    [onNotify, onSelectSeries, refreshLibraryMetadata]
   );
 
   const setSeriesTag = (seriesId: string, tag: string) => {
@@ -337,6 +358,7 @@ export function LibrarySpace({
         onUnmarkChapterRead={onUnmarkChapterRead}
         onRefreshCaptures={onRefreshCaptures}
         onRemoveFromLibrary={handleRemoveFromLibrary}
+        onNotify={onNotify}
       />
     );
   }
@@ -387,7 +409,18 @@ export function LibrarySpace({
             onClick={async () => {
               setLockBusy(true);
               try {
-                await lockAllCaptures();
+                const res = await lockAllCaptures();
+                onNotify?.(
+                  'Coffre verrouillé',
+                  `${res.locked_chapters} chapitre(s) chiffré(s) sur le disque.`,
+                  'success'
+                );
+              } catch (err) {
+                onNotify?.(
+                  'Échec du verrouillage',
+                  err instanceof Error ? err.message : 'Impossible de verrouiller les captures.',
+                  'error'
+                );
               } finally {
                 setLockBusy(false);
               }

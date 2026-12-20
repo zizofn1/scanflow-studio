@@ -34,11 +34,14 @@ export function useCaptures({ addLog, notify }: UseCapturesOptions) {
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
   const pendingRefreshRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      loadAbortRef.current?.abort();
     };
   }, []);
 
@@ -172,18 +175,36 @@ export function useCaptures({ addLog, notify }: UseCapturesOptions) {
 
   const loadChapter = useCallback(
     async (chapter: CaptureSummary): Promise<boolean> => {
+      loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+      const seq = ++loadSeqRef.current;
+
       setActiveChapter(chapter);
       setLoadingDetail(true);
       try {
-        const detail = await fetchCaptureDetail(chapter.folder);
+        const detail = await fetchCaptureDetail(chapter.folder, controller.signal);
+        if (!mountedRef.current || seq !== loadSeqRef.current || controller.signal.aborted) {
+          return false;
+        }
         setActiveDetail(detail);
         addLog('Studio', `Chapitre ouvert: ${chapter.title} (${detail.images.length} pages).`, 'info');
         return true;
       } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof Error && err.name === 'AbortError') ||
+          !mountedRef.current ||
+          seq !== loadSeqRef.current
+        ) {
+          return false;
+        }
         notify('Failed to open chapter', err instanceof Error ? err.message : 'Unable to load pages.', 'error');
         return false;
       } finally {
-        setLoadingDetail(false);
+        if (mountedRef.current && seq === loadSeqRef.current) {
+          setLoadingDetail(false);
+        }
       }
     },
     [addLog, notify]
@@ -191,24 +212,36 @@ export function useCaptures({ addLog, notify }: UseCapturesOptions) {
 
   const deleteChapter = useCallback(
     async (folder: string) => {
-      await deleteCapture(folder);
-      await refreshCaptures();
-      if (activeChapter?.folder === folder) {
-        setActiveChapter(null);
-        setActiveDetail(null);
+      try {
+        await deleteCapture(folder);
+        await refreshCaptures();
+        if (activeChapter?.folder === folder) {
+          setActiveChapter(null);
+          setActiveDetail(null);
+        }
+        addLog('Library', `Chapitre supprimé: ${folder}`, 'warn');
+        notify('Chapter removed', 'Deleted capture folder from workspace.', 'info');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Impossible de supprimer ce chapitre.';
+        addLog('Library', msg, 'error');
+        notify('Delete failed', msg, 'error');
       }
-      addLog('Library', `Chapitre supprimé: ${folder}`, 'warn');
-      notify('Chapter removed', 'Deleted capture folder from workspace.', 'info');
     },
     [activeChapter?.folder, addLog, notify, refreshCaptures]
   );
 
   const addChapterToDataset = useCallback(
     async (folder: string) => {
-      await collectChapterToDataset(folder);
-      await refreshCaptures();
-      addLog('Dataset', `Bulles OCR collectées pour ${folder}.`, 'success');
-      notify('Added to OCR Dataset', 'Bubble crops collected for training.', 'success');
+      try {
+        await collectChapterToDataset(folder);
+        await refreshCaptures();
+        addLog('Dataset', `Bulles OCR collectées pour ${folder}.`, 'success');
+        notify('Added to OCR Dataset', 'Bubble crops collected for training.', 'success');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Impossible d\u2019ajouter ce chapitre au dataset.';
+        addLog('Dataset', msg, 'error');
+        notify('Dataset error', msg, 'error');
+      }
     },
     [addLog, notify, refreshCaptures]
   );

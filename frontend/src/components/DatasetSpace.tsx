@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, CheckCircle2, Database, Download, Loader2, Trash2 } from 'lucide-react';
+import { Check, CheckCircle2, Database, Download, Loader2, RefreshCw, Trash2 } from 'lucide-react';
 import type { DatasetSample, DatasetStats, LangCode } from '../types/scanflow';
 import { LANG_FILTER_OPTIONS } from '../utils/lang';
 import {
   deleteDatasetSample,
   fetchDatasetStats,
   getDatasetExportUrl,
+  syncManualEditsToDataset,
   updateDatasetSample,
 } from '../services/api';
 import { AutoCollectorTab } from './AutoCollectorTab';
@@ -28,6 +29,9 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [draftTexts, setDraftTexts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [syncingEdits, setSyncingEdits] = useState(false);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -90,24 +94,61 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
       );
       onLog('Dataset', `Sample ${sample.id} Ground Truth vérifié.`, 'success');
       onNotify('Sample Verified', `Updated ground truth for ${sample.series} (${sample.chapter}).`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save ground truth.';
+      onLog('Dataset', msg, 'error');
+      onNotify('Save failed', msg, 'error');
     } finally {
       setSavingId(null);
     }
   };
 
-  const handleDeleteSample = async (id: string) => {
-    await deleteDatasetSample(id);
-    setStats((prev) => {
-      if (!prev) return prev;
-      const nextSamples = prev.samples.filter((s) => s.id !== id);
-      return {
-        ...prev,
-        total_crops: nextSamples.length,
-        verified_count: nextSamples.filter((s) => s.verified).length,
-        samples: nextSamples,
-      };
-    });
-    onNotify('Sample deleted', 'Removed bubble crop from training dataset.', 'info');
+  const handleDeleteSample = async (sample: DatasetSample) => {
+    setDeletingId(sample.id);
+    try {
+      await deleteDatasetSample(sample.id);
+      setStats((prev) => {
+        if (!prev) return prev;
+        const nextSamples = prev.samples.filter((s) => s.id !== sample.id);
+        const nextByLang = { ...prev.by_lang };
+        if (sample.lang === 'KR' || sample.lang === 'EN') {
+          nextByLang[sample.lang] = Math.max(0, nextByLang[sample.lang] - 1);
+        } else if (sample.lang === 'ZH') {
+          nextByLang.CN = Math.max(0, nextByLang.CN - 1);
+        }
+        return {
+          ...prev,
+          total_crops: Math.max(0, prev.total_crops - 1),
+          verified_count: Math.max(0, prev.verified_count - (sample.verified ? 1 : 0)),
+          by_lang: nextByLang,
+          samples: nextSamples,
+        };
+      });
+      setConfirmDeleteId(null);
+      onNotify('Sample deleted', 'Removed bubble crop from training dataset.', 'info');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to delete sample.';
+      onLog('Dataset', msg, 'error');
+      onNotify('Delete failed', msg, 'error');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleSyncManualEdits = async () => {
+    setSyncingEdits(true);
+    try {
+      const res = await syncManualEditsToDataset();
+      const msg = `${res.exported} paire(s) manuelle(s) détectée(s), ${res.added} ajoutée(s) (${res.total_pairs} au total dans pairs.jsonl).`;
+      onLog('Dataset', `Sync corrections manuelles: ${msg}`, 'success');
+      onNotify('Corrections synchronisées', msg, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur lors de la synchronisation.';
+      onLog('Dataset', msg, 'error');
+      onNotify('Échec sync corrections', msg, 'error');
+    } finally {
+      setSyncingEdits(false);
+    }
   };
 
   const handleExportDataset = () => {
@@ -156,14 +197,30 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
           </div>
 
           {activeTab === 'crops' && (
-            <button
-              type="button"
-              onClick={handleExportDataset}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold whitespace-nowrap"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Export Dataset</span>
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={syncingEdits}
+                onClick={() => void handleSyncManualEdits()}
+                title="Exporter les paires (src, ar) modifiées manuellement (edited_by == 'user') vers pairs.jsonl"
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-semibold disabled:opacity-50 whitespace-nowrap transition-colors"
+              >
+                {syncingEdits ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>Sync corrections manuelles → Dataset</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportDataset}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Export Dataset</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -324,14 +381,35 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
                       )}
                       <span>Save GT</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteSample(sample.id)}
-                      aria-label={`Delete dataset sample ${sample.id}`}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {confirmDeleteId === sample.id ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={deletingId === sample.id}
+                          onClick={() => void handleDeleteSample(sample)}
+                          className="px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold disabled:opacity-50"
+                        >
+                          {deletingId === sample.id ? '...' : 'Oui'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingId === sample.id}
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2 py-1 rounded-md bg-slate-200 dark:bg-[#23293a] text-slate-700 dark:text-slate-200 text-[10px] font-semibold"
+                        >
+                          Non
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(sample.id)}
+                        aria-label={`Delete dataset sample ${sample.id}`}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

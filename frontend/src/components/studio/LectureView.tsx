@@ -276,7 +276,7 @@ export function LectureView({
         className={`sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2.5 px-4 py-2 bg-black/85 backdrop-blur-md border-b border-white/10 transition-opacity duration-200 ${
           lectureHudPinned || activeJob?.status === 'running'
             ? 'opacity-100'
-            : 'opacity-10 hover:opacity-100 focus-within:opacity-100'
+            : 'opacity-90 sm:opacity-10 hover:opacity-100 focus-within:opacity-100'
         }`}
       >
         <div className="flex items-center gap-2">

@@ -89,6 +89,15 @@ export function BrowseSpace({
   const [searchSourceStatus, setSearchSourceStatus] = useState<Record<string, SearchSourceStatus> | null>(null);
   const [sourcesReady, setSourcesReady] = useState(false);
   const cacheRef = useRef<Map<string, MangaSearchResult[]>>(new Map());
+  const catalogReqIdRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setActiveSubTab(initialTab);
@@ -155,6 +164,7 @@ export function BrowseSpace({
   );
 
   const loadCatalog = useCallback(async (forceRefresh = false) => {
+    const reqId = ++catalogReqIdRef.current;
     const activeFetchSites =
       includedSites.length > 0
         ? includedSites
@@ -178,6 +188,7 @@ export function BrowseSpace({
         sort,
         page,
       });
+      if (!mountedRef.current || reqId !== catalogReqIdRef.current) return;
       const items = res.results || [];
       cacheRef.current.delete(cacheKey);
       cacheRef.current.set(cacheKey, items);
@@ -189,9 +200,12 @@ export function BrowseSpace({
       setAllResults(items);
       onLog('Browse', `Loaded ${items.length} series (genre=${genre}, sort=${sort}, page=${page}).`, 'info');
     } catch (err) {
+      if (!mountedRef.current || reqId !== catalogReqIdRef.current) return;
       onNotify('Browse failed', err instanceof Error ? err.message : 'Unable to load catalog', 'error');
     } finally {
-      setLoading(false);
+      if (mountedRef.current && reqId === catalogReqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [excludedSites, genre, includedSites, onLog, onNotify, page, siteOptions, sort]);
 
@@ -260,17 +274,22 @@ export function BrowseSpace({
       loadCatalog(false);
       return;
     }
+    const reqId = ++catalogReqIdRef.current;
     setLoading(true);
     try {
       const targetSite = includedSites.length === 1 ? includedSites[0] : 'all';
       const res = await searchMangaOnline(q, targetSite);
+      if (!mountedRef.current || reqId !== catalogReqIdRef.current) return;
       setAllResults(res.results || []);
       setSearchSourceStatus(res.source_status || null);
       onLog('Browse Search', `"${q}" -> ${(res.results || []).length} résultats.`, 'info');
     } catch (err) {
+      if (!mountedRef.current || reqId !== catalogReqIdRef.current) return;
       onNotify('Search failed', err instanceof Error ? err.message : 'Unable to search', 'error');
     } finally {
-      setLoading(false);
+      if (mountedRef.current && reqId === catalogReqIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -302,7 +321,7 @@ export function BrowseSpace({
           <div
             role="tablist"
             aria-label="Catalogue ou Manhwas taggués"
-            className="inline-flex p-1 rounded-xl bg-slate-200/75 dark:bg-[#131722] border border-slate-200 dark:border-[#23293a]"
+            className="inline-flex max-w-full overflow-x-auto p-1 rounded-xl bg-slate-200/75 dark:bg-[#131722] border border-slate-200 dark:border-[#23293a]"
           >
             <button
               type="button"

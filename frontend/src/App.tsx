@@ -19,10 +19,12 @@ import {
 } from 'lucide-react';
 import type {
   CaptureSummary,
+  OpenChapterOptions,
   PendingGlossaryDraft,
   SpaceId,
   StudioViewMode,
 } from './types/scanflow';
+import { ConfirmDialog } from './components/ConfirmDialog';
 import { startSeriesPipelineJob } from './services/api';
 import { toSeriesId } from './utils/grouping';
 import { useCaptures } from './hooks/useCaptures';
@@ -201,6 +203,10 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [studioHasUnsavedEdits, setStudioHasUnsavedEdits] = useState(false);
+  const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
+  const [studioInitialFlaggedOnly, setStudioInitialFlaggedOnly] = useState(false);
+  const [studioInitialPageIdx, setStudioInitialPageIdx] = useState<number | undefined>(undefined);
+  const [studioOpenToken, setStudioOpenToken] = useState(0);
   const [pendingGlossaryDraft, setPendingGlossaryDraft] = useState<PendingGlossaryDraft | null>(null);
   const [autoTriggerToken, setAutoTriggerToken] = useState(0);
   const [studioInitialView, setStudioInitialView] = useState<StudioViewMode>('lecture');
@@ -288,23 +294,30 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [studioHasUnsavedEdits]);
 
+  const commitSpaceChange = useCallback((space: SpaceId, folder?: string | null, seriesId?: string | null) => {
+    setActiveSpaceState(space);
+    if (typeof window !== 'undefined') {
+      const nextPath = spaceToPath(space, folder, seriesId);
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState({ space, folder: folder || null, seriesId: seriesId || null }, '', nextPath);
+      }
+    }
+  }, []);
+
   const setActiveSpace = useCallback(
-    (space: SpaceId, folder?: string | null, seriesId?: string | null): boolean => {
+    (space: SpaceId, folder?: string | null, seriesId?: string | null, afterConfirm?: () => void): boolean => {
       if (studioHasUnsavedEdits && (space !== 'studio' || (folder !== undefined && folder !== null))) {
-        const ok = window.confirm('You have unsaved bubble edits in Studio. Leave without saving?');
-        if (!ok) return false;
-        setStudioHasUnsavedEdits(false);
+        setPendingNavAction(() => () => {
+          setStudioHasUnsavedEdits(false);
+          commitSpaceChange(space, folder, seriesId);
+          afterConfirm?.();
+        });
+        return false;
       }
-      setActiveSpaceState(space);
-      if (typeof window !== 'undefined') {
-        const nextPath = spaceToPath(space, folder, seriesId);
-        if (window.location.pathname !== nextPath) {
-          window.history.pushState({ space, folder: folder || null, seriesId: seriesId || null }, '', nextPath);
-        }
-      }
+      commitSpaceChange(space, folder, seriesId);
       return true;
     },
-    [studioHasUnsavedEdits]
+    [commitSpaceChange, studioHasUnsavedEdits]
   );
 
   useEffect(() => {
@@ -341,14 +354,25 @@ export default function App() {
   }, [refreshHealth, reloadAll]);
 
   const handleOpenChapter = useCallback(
-    async (chapter: CaptureSummary, autoRun = false, openMode?: StudioViewMode) => {
-      if (!setActiveSpace('studio', chapter.folder)) return;
-      setStudioInitialView(openMode || (autoRun ? 'webtoon' : 'lecture'));
-      setMobileNavOpen(false);
-      const loaded = await loadChapter(chapter);
-      if (loaded && autoRun) {
-        setAutoTriggerToken((t) => t + 1);
-      }
+    async (
+      chapter: CaptureSummary,
+      autoRun = false,
+      openMode?: StudioViewMode,
+      options?: OpenChapterOptions
+    ) => {
+      const proceed = async () => {
+        setStudioInitialView(openMode || (autoRun ? 'webtoon' : 'lecture'));
+        setStudioInitialFlaggedOnly(Boolean(options?.flaggedOnly));
+        setStudioInitialPageIdx(options?.pageIdx);
+        setStudioOpenToken((t) => t + 1);
+        setMobileNavOpen(false);
+        const loaded = await loadChapter(chapter);
+        if (loaded && autoRun) {
+          setAutoTriggerToken((t) => t + 1);
+        }
+      };
+      if (!setActiveSpace('studio', chapter.folder, undefined, () => { void proceed(); })) return;
+      await proceed();
     },
     [loadChapter, setActiveSpace]
   );
@@ -711,6 +735,7 @@ export default function App() {
               }}
               onGoToDiscover={() => setActiveSpace('discover')}
               onOpenSettings={() => setActiveSpace('settings')}
+              onNotify={notify}
             />
           )}
 
@@ -768,6 +793,9 @@ export default function App() {
               glossarySeriesList={glossarySeriesList}
               autoTriggerToken={autoTriggerToken}
               initialViewMode={studioInitialView}
+              initialFlaggedOnly={studioInitialFlaggedOnly}
+              initialPageIdx={studioInitialPageIdx}
+              openToken={studioOpenToken}
               readingProgress={readingState.progress}
               onSaveReadingProgress={saveReadingProgress}
               onMarkChapterRead={() => activeChapter && markChapterRead(activeChapter.folder)}
@@ -956,7 +984,13 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  void cancelJob(jid);
+                                  void cancelJob(jid).catch((err) => {
+                                    notify(
+                                      'Erreur annulation',
+                                      err instanceof Error ? err.message : 'Impossible d\u2019annuler ce job.',
+                                      'error'
+                                    );
+                                  });
                                 }}
                                 className="px-1.5 py-0.5 rounded bg-rose-600/85 hover:bg-rose-500 text-white text-[10px] font-semibold"
                               >
@@ -1008,6 +1042,21 @@ export default function App() {
           </button>
         )}
       </div>
+
+      <ConfirmDialog
+        open={pendingNavAction !== null}
+        title="Modifications non enregistrées"
+        description="Vous avez des modifications de bulles non enregistrées dans Studio. Quitter sans sauvegarder ?"
+        confirmLabel="Quitter sans enregistrer"
+        cancelLabel="Rester"
+        variant="warning"
+        onConfirm={() => {
+          const action = pendingNavAction;
+          setPendingNavAction(null);
+          action?.();
+        }}
+        onCancel={() => setPendingNavAction(null)}
+      />
 
       {/* Global Ctrl+K Command Palette */}
       {paletteOpen && (

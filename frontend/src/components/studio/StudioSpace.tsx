@@ -22,6 +22,7 @@ import {
 } from '../../services/api';
 import { withCacheBuster } from '../../utils/bubbleCanvas';
 import { BubbleEditorView } from '../BubbleEditorView';
+import { ConfirmDialog } from '../ConfirmDialog';
 import { GridView } from './GridView';
 import { LectureView } from './LectureView';
 import { PipelineBar, type PipelineRunOptions } from './PipelineBar';
@@ -36,6 +37,9 @@ interface StudioSpaceProps {
   glossarySeriesList: string[];
   autoTriggerToken: number;
   initialViewMode?: StudioViewMode;
+  initialFlaggedOnly?: boolean;
+  initialPageIdx?: number;
+  openToken?: number;
   readingProgress?: Record<string, ReadingProgressEntry>;
   onSaveReadingProgress?: (
     folder: string,
@@ -61,6 +65,9 @@ export function StudioSpace({
   glossarySeriesList,
   autoTriggerToken,
   initialViewMode = 'webtoon',
+  initialFlaggedOnly = false,
+  initialPageIdx,
+  openToken = 0,
   readingProgress,
   onSaveReadingProgress,
   onMarkChapterRead,
@@ -89,6 +96,10 @@ export function StudioSpace({
   const [overwriteManualEdits, setOverwriteManualEdits] = useState<boolean>(false);
   const [editorFlaggedOnly, setEditorFlaggedOnly] = useState<boolean>(false);
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState<boolean>(false);
+  const [pendingDiscardAction, setPendingDiscardAction] = useState<{
+    label: string;
+    onConfirm: () => void;
+  } | null>(null);
   const [draftResetToken, setDraftResetToken] = useState<number>(0);
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
   const [showArabic, setShowArabic] = useState<boolean>(savedPrefs.showArabic !== undefined ? Boolean(savedPrefs.showArabic) : true);
@@ -98,21 +109,41 @@ export function StudioSpace({
   const [activeJob, setActiveJob] = useState<PipelineJobEvent | null>(null);
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const lastAutoTokenRef = useRef(0);
+  const activeFolderRef = useRef<string | null>(chapter?.folder ?? null);
+  const detailFetchSeqRef = useRef(0);
 
-  // Sync initialViewMode when opening a chapter (e.g., Lecture by default vs Open in Studio)
+  useEffect(() => {
+    activeFolderRef.current = chapter?.folder ?? null;
+  }, [chapter?.folder]);
+
+  // Sync initialViewMode / initialFlaggedOnly / initialPageIdx when opening a chapter
   useEffect(() => {
     setViewMode(initialViewMode);
+    setEditorFlaggedOnly(Boolean(initialFlaggedOnly));
+    if (typeof initialPageIdx === 'number' && initialPageIdx >= 0) {
+      setActivePageIdx(initialPageIdx);
+    }
     setHasUnsavedEdits(false);
-  }, [chapter?.folder, initialViewMode]);
+  }, [chapter?.folder, initialViewMode, initialFlaggedOnly, initialPageIdx, openToken]);
 
   useEffect(() => {
     onUnsavedChangesChange?.(hasUnsavedEdits);
   }, [hasUnsavedEdits, onUnsavedChangesChange]);
 
   const confirmDiscardIfDirty = useCallback(
-    (actionLabel = 'leave this view') => {
-      if (!hasUnsavedEdits) return true;
-      return window.confirm(`You have unsaved bubble edits. Discard them and ${actionLabel}?`);
+    (actionLabel: string, onProceed: () => void) => {
+      if (!hasUnsavedEdits) {
+        onProceed();
+        return;
+      }
+      setPendingDiscardAction({
+        label: actionLabel,
+        onConfirm: () => {
+          setHasUnsavedEdits(false);
+          setDraftResetToken((t) => t + 1);
+          onProceed();
+        },
+      });
     },
     [hasUnsavedEdits]
   );
@@ -244,20 +275,24 @@ export function StudioSpace({
           if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
           else el.requestFullscreen?.().catch(() => {});
         } else if (k === 'n' && nextChapterRef.current) {
-          if (!confirmDiscardIfDirty('switch chapters')) return;
-          if (chapter?.folder) {
-            void onSaveReadingProgress?.(chapter.folder, {
-              pct: 100,
-              series: chapter.series || '',
-              title: chapter.title || chapter.folder,
-              updated_at: new Date().toISOString(),
-            });
-            onMarkChapterRead?.();
-          }
-          onSelectChapter(nextChapterRef.current);
+          const target = nextChapterRef.current;
+          confirmDiscardIfDirty('switch chapters', () => {
+            if (chapter?.folder) {
+              void onSaveReadingProgress?.(chapter.folder, {
+                pct: 100,
+                series: chapter.series || '',
+                title: chapter.title || chapter.folder,
+                updated_at: new Date().toISOString(),
+              });
+              onMarkChapterRead?.();
+            }
+            onSelectChapter(target);
+          });
         } else if (k === 'p' && prevChapterRef.current) {
-          if (!confirmDiscardIfDirty('switch chapters')) return;
-          onSelectChapter(prevChapterRef.current);
+          const target = prevChapterRef.current;
+          confirmDiscardIfDirty('switch chapters', () => {
+            onSelectChapter(target);
+          });
         } else if (e.key === '+' || e.key === '=') {
           setReadingWidthPct((w) => Math.min(100, w + 5));
         } else if (e.key === '-') {
@@ -311,10 +346,10 @@ export function StudioSpace({
     return () => cancelAnimationFrame(rafId);
   }, [autoScroll, autoScrollSpeed, viewMode]);
 
-  const runPipeline = useCallback(
+  const executePipeline = useCallback(
     async (opts: PipelineRunOptions) => {
       if (!chapter) return;
-      if (!opts.skipDirtyConfirm && !confirmDiscardIfDirty(`run ${opts.label}`)) return;
+      const runFolder = chapter.folder;
       if (hasUnsavedEdits) {
         setHasUnsavedEdits(false);
         setDraftResetToken((t) => t + 1);
@@ -403,8 +438,12 @@ export function StudioSpace({
               onNotify(`${opts.label} terminé`, event.message, 'success');
               const touchedSet = new Set((event.completed_pages || []).map((cp) => cp.page_idx));
               const doneStamp = Date.now();
-              void fetchCaptureDetail(chapter.folder)
+              const reqSeq = ++detailFetchSeqRef.current;
+              void fetchCaptureDetail(runFolder)
                 .then((fresh) => {
+                  if (reqSeq !== detailFetchSeqRef.current || activeFolderRef.current !== runFolder) {
+                    return;
+                  }
                   onUpdateDetail((prev) => {
                     if (prev && prev.folder !== fresh.folder) return prev;
                     const prevImages = prev?.folder === fresh.folder ? prev.images || [] : [];
@@ -445,7 +484,20 @@ export function StudioSpace({
         onNotify('Failed to start pipeline', err instanceof Error ? err.message : 'Unknown error', 'error');
       }
     },
-    [chapter, confirmDiscardIfDirty, detail?.images.length, hasUnsavedEdits, onLog, onNotify, onRefreshCaptures, onUpdateDetail, overwriteManualEdits, pipelineLang, selectedGlossary, smartStitch]
+    [chapter, detail?.images.length, hasUnsavedEdits, onLog, onNotify, onRefreshCaptures, onUpdateDetail, overwriteManualEdits, pipelineLang, selectedGlossary, smartStitch]
+  );
+
+  const runPipeline = useCallback(
+    (opts: PipelineRunOptions) => {
+      if (!opts.skipDirtyConfirm && hasUnsavedEdits) {
+        confirmDiscardIfDirty(`run ${opts.label}`, () => {
+          void executePipeline({ ...opts, skipDirtyConfirm: true });
+        });
+        return;
+      }
+      void executePipeline(opts);
+    },
+    [confirmDiscardIfDirty, executePipeline, hasUnsavedEdits]
   );
 
   // Handle "Auto All" one-click trigger coming from Library or Command Palette
@@ -616,7 +668,8 @@ export function StudioSpace({
         detail={detail}
         viewMode={viewMode}
         onSelectViewMode={(mode) => {
-          if (viewMode === 'editor' && mode !== 'editor' && !confirmDiscardIfDirty('switch view modes')) {
+          if (viewMode === 'editor' && mode !== 'editor') {
+            confirmDiscardIfDirty('switch view modes', () => setViewMode(mode));
             return;
           }
           setViewMode(mode);
@@ -774,6 +827,21 @@ export function StudioSpace({
           onMarkChapterRead={onMarkChapterRead}
         />
       )}
+
+      <ConfirmDialog
+        open={pendingDiscardAction !== null}
+        title="Modifications non enregistrées"
+        description={`Vous avez des modifications de bulles non enregistrées. Les ignorer et ${pendingDiscardAction?.label || 'quitter cette vue'} ?`}
+        confirmLabel="Ignorer et continuer"
+        cancelLabel="Annuler"
+        variant="warning"
+        onConfirm={() => {
+          const action = pendingDiscardAction;
+          setPendingDiscardAction(null);
+          action?.onConfirm();
+        }}
+        onCancel={() => setPendingDiscardAction(null)}
+      />
 
       {/* Compact Keyboard Shortcuts Modal (?) */}
       {shortcutsOpen && (

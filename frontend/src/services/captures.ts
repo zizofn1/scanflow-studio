@@ -3,6 +3,8 @@ import type {
   CapturePageData,
   CaptureSummary,
   DatasetStats,
+  SeriesFlaggedResponse,
+  SyncManualEditsResponse,
 } from '../types/scanflow';
 import {
   API_BASE,
@@ -31,8 +33,8 @@ export async function fetchCaptures(signal?: AbortSignal): Promise<CaptureSummar
   }));
 }
 
-export async function fetchCaptureDetail(folder: string): Promise<CaptureDetail> {
-  const res = await apiRequest(`/api/captures/${encodeURIComponent(folder)}`, {}, 5000);
+export async function fetchCaptureDetail(folder: string, signal?: AbortSignal): Promise<CaptureDetail> {
+  const res = await apiRequest(`/api/captures/${encodeURIComponent(folder)}`, { signal }, 5000);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data: CaptureDetail = await res.json();
   return {
@@ -123,12 +125,46 @@ export async function fetchDatasetStats(): Promise<DatasetStats> {
   const res = await apiRequest('/api/dataset/stats', {}, 5000);
   if (!res.ok) throw new Error(`Dataset stats failed (${res.status})`);
   const data = await res.json();
+  const rawSamples = Array.isArray(data.samples) ? data.samples : [];
+  const samples: DatasetStats['samples'] = rawSamples.map((s: Record<string, unknown>) => {
+    const rawText = String(s.ground_truth ?? s.text ?? s.ocr_text ?? '');
+    const rawScript = String(s.script ?? '').toLowerCase();
+    const rawLang = String(s.lang ?? '').toUpperCase();
+    const derivedLang: DatasetStats['samples'][number]['lang'] =
+      rawLang === 'KR' || rawLang === 'ZH' || rawLang === 'EN'
+        ? rawLang
+        : rawLang === 'CN' || rawScript === 'ch' || rawScript === 'cn' || rawScript === 'zh'
+          ? 'ZH'
+          : rawScript === 'en' || rawScript === 'eng' || rawScript === 'english'
+            ? 'EN'
+            : 'KR';
+    return {
+      id: String(s.id ?? ''),
+      folder: String(s.folder ?? ''),
+      series: String(s.series ?? ''),
+      chapter: String(s.chapter ?? ''),
+      lang: derivedLang,
+      page_idx: Number(s.page_idx ?? 0),
+      crop_url: resolveBackendUrl(String(s.crop_url ?? '')),
+      ocr_text: String(s.ocr_text ?? s.text ?? rawText),
+      ground_truth: rawText,
+      confidence: Number(s.confidence ?? s.score ?? 0),
+      verified: Boolean(s.verified ?? false),
+      bubble_box: Array.isArray(s.bubble_box) ? (s.bubble_box as [number, number, number, number]) : undefined,
+    };
+  });
+  const byScript = (data.by_script || {}) as Record<string, number>;
+  const byLangRaw = (data.by_lang || {}) as Record<string, number>;
   return {
-    ...data,
-    samples: (data.samples || []).map((s: DatasetStats['samples'][number]) => ({
-      ...s,
-      crop_url: resolveBackendUrl(s.crop_url),
-    })),
+    total_crops: Number(data.total_crops ?? data.rec_samples ?? samples.length),
+    total_chapters: Number(data.total_chapters ?? (Array.isArray(data.chapters) ? data.chapters.length : 0)),
+    verified_count: Number(data.verified_count ?? samples.filter((s) => s.verified).length),
+    by_lang: {
+      KR: Number(byLangRaw.KR ?? byScript.korean ?? 0),
+      CN: Number(byLangRaw.CN ?? byScript.ch ?? 0),
+      EN: Number(byLangRaw.EN ?? byScript.en ?? 0),
+    },
+    samples,
   };
 }
 
@@ -138,10 +174,33 @@ export async function collectChapterToDataset(folder: string): Promise<{ ok: boo
   return { ok: true };
 }
 
+export async function syncManualEditsToDataset(): Promise<SyncManualEditsResponse> {
+  const res = await apiRequest('/api/dataset/sync-edits', { method: 'POST' }, 15000);
+  if (!res.ok) {
+    throw await readJsonDetailError(res, `Sync manual edits failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchSeriesFlagged(
+  folders: string[],
+  signal?: AbortSignal
+): Promise<SeriesFlaggedResponse> {
+  if (folders.length === 0) {
+    return { ok: true, total_flagged: 0, chapters: {} };
+  }
+  const qs = new URLSearchParams({ folders: folders.join(',') });
+  const res = await apiRequest(`/api/series/flagged?${qs.toString()}`, { signal }, 8000);
+  if (!res.ok) {
+    throw await readJsonDetailError(res, `Flagged check failed (${res.status})`);
+  }
+  return res.json();
+}
+
 export async function updateDatasetSample(id: string, groundTruth: string): Promise<{ ok: boolean }> {
   const res = await apiRequest(
     `/api/dataset/samples/${encodeURIComponent(id)}`,
-    jsonInit('PUT', { ground_truth: groundTruth, verified: true })
+    jsonInit('PUT', { text: groundTruth, ground_truth: groundTruth, verified: true })
   );
   if (!res.ok) throw new Error(`Sample update failed (${res.status})`);
   return { ok: true };

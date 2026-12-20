@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
   Check,
@@ -16,12 +17,20 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
-import type { CaptureSummary, MangaChaptersResponse, SeriesGroup, StudioViewMode } from '../../types/scanflow';
+import type {
+  CaptureSummary,
+  MangaChaptersResponse,
+  OpenChapterOptions,
+  SeriesFlaggedResponse,
+  SeriesGroup,
+  StudioViewMode,
+} from '../../types/scanflow';
 import { formatChapterLabel, parseChapterNumber } from '../../utils/grouping';
 import { CoverImage } from '../CoverImage';
 import {
   fetchRemoteSeriesChapters,
   fetchSeriesCover,
+  fetchSeriesFlagged,
   getChapterExportUrl,
   getSeriesExportUrl,
   syncCaptureToDrive,
@@ -39,14 +48,24 @@ export interface SeriesDetailProps {
   onBack: () => void;
   onToggleFavorite: (series: SeriesGroup) => void;
   onSetSeriesTag: (seriesId: string, tag: string) => void;
-  onOpenChapter: (capture: CaptureSummary, autoRun?: boolean, openMode?: StudioViewMode) => void;
-  onDeleteChapter: (folder: string) => void;
-  onAddToDataset: (folder: string) => void;
+  onOpenChapter: (
+    capture: CaptureSummary,
+    autoRun?: boolean,
+    openMode?: StudioViewMode,
+    options?: OpenChapterOptions
+  ) => void;
+  onDeleteChapter: (folder: string) => void | Promise<void>;
+  onAddToDataset: (folder: string) => void | Promise<void>;
   onBatchOcr: (folders: string[]) => Promise<void>;
   onSeriesAutoAll?: (folders: string[], seriesName: string, resume?: boolean) => Promise<void>;
   onUnmarkChapterRead?: (folder: string) => void;
   onRefreshCaptures?: () => void | Promise<void>;
   onRemoveFromLibrary?: (series: SeriesGroup) => Promise<void> | void;
+  onNotify?: (
+    title: string,
+    description: string,
+    variant?: 'info' | 'success' | 'warning' | 'error'
+  ) => void;
 }
 
 export function SeriesDetail({
@@ -66,6 +85,7 @@ export function SeriesDetail({
   onUnmarkChapterRead,
   onRefreshCaptures,
   onRemoveFromLibrary,
+  onNotify,
 }: SeriesDetailProps) {
   const [checkedFolders, setCheckedFolders] = useState<string[]>([]);
   const [chapterSortAsc, setChapterSortAsc] = useState<boolean>(false);
@@ -75,14 +95,36 @@ export function SeriesDetail({
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [removeBusy, setRemoveBusy] = useState(false);
+  const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<string | null>(null);
   const [driveSyncFolder, setDriveSyncFolder] = useState<string | null>(null);
   const [driveMsg, setDriveMsg] = useState<Record<string, string>>({});
+  const [flaggedInfo, setFlaggedInfo] = useState<SeriesFlaggedResponse | null>(null);
   const [detailTab, setDetailTab] = useState<'local' | 'remote'>(
     series.chapters.length === 0 ? 'remote' : 'local'
   );
   const [remoteData, setRemoteData] = useState<MangaChaptersResponse | null>(null);
   const [loadingRemote, setLoadingRemote] = useState(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
+
+  const chapterFoldersKey = series.chapters.map((c) => c.folder).join(',');
+
+  useEffect(() => {
+    if (!chapterFoldersKey) {
+      setFlaggedInfo(null);
+      return;
+    }
+    const controller = new AbortController();
+    fetchSeriesFlagged(chapterFoldersKey.split(','), controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setFlaggedInfo(res);
+        }
+      })
+      .catch(() => {
+        // Non-critical QA badge fetch
+      });
+    return () => controller.abort();
+  }, [chapterFoldersKey]);
 
   const handleDriveSync = async (folder: string, force: boolean) => {
     setDriveSyncFolder(folder);
@@ -129,6 +171,12 @@ export function SeriesDetail({
     try {
       await onBatchOcr(targets);
       setCheckedFolders([]);
+    } catch (err) {
+      onNotify?.(
+        'Erreur Batch OCR',
+        err instanceof Error ? err.message : 'Échec du traitement Batch OCR.',
+        'error'
+      );
     } finally {
       setBatchBusy(false);
     }
@@ -221,19 +269,28 @@ export function SeriesDetail({
               onClick={async () => {
                 setCoverBusy(true);
                 try {
-                  await fetchSeriesCover(
+                  const res = await fetchSeriesCover(
                     series.name,
                     series.chapters.map((c) => c.folder)
                   );
                   await onRefreshCaptures?.();
-                } catch {
-                  // ignore
+                  onNotify?.(
+                    'Couverture HD mise à jour',
+                    res.matched_title ? `Source : ${res.matched_title}` : 'Nouvelle couverture enregistrée.',
+                    'success'
+                  );
+                } catch (err) {
+                  onNotify?.(
+                    'Cover HD introuvable',
+                    err instanceof Error ? err.message : 'Impossible de récupérer une couverture HD.',
+                    'error'
+                  );
                 } finally {
                   setCoverBusy(false);
                 }
               }}
               title="Chercher une couverture HD en ligne pour cette série"
-              className="absolute bottom-2 inset-x-2 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md bg-black/75 hover:bg-indigo-600 text-white text-[11px] font-semibold opacity-0 group-hover/cover:opacity-100 focus:opacity-100 transition-all backdrop-blur-xs disabled:opacity-60"
+              className="absolute bottom-2 inset-x-2 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md bg-black/75 hover:bg-indigo-600 text-white text-[11px] font-semibold opacity-100 sm:opacity-0 sm:group-hover/cover:opacity-100 focus:opacity-100 transition-all backdrop-blur-xs disabled:opacity-60"
             >
               <ImagePlus className="h-3 w-3" aria-hidden="true" />
               <span>{coverBusy ? 'Recherche...' : 'Cover HD'}</span>
@@ -251,6 +308,15 @@ export function SeriesDetail({
               <span className="tabular-nums">{series.translatedCount} Translated (AR)</span>
               <span aria-hidden="true">·</span>
               <span className="tabular-nums">{series.inDatasetCount} in Dataset</span>
+              {flaggedInfo && flaggedInfo.total_flagged > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300 font-semibold tabular-nums">
+                    <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                    <span>{flaggedInfo.total_flagged} à revoir</span>
+                  </span>
+                </>
+              )}
             </div>
 
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
@@ -553,6 +619,7 @@ export function SeriesDetail({
               void loadRemoteChapters();
             }}
             onRefreshCaptures={onRefreshCaptures}
+            onNotify={onNotify}
           />
         ) : series.chapters.length === 0 ? (
           <div className="py-12 px-6 text-center space-y-3">
@@ -652,6 +719,24 @@ export function SeriesDetail({
                             ⚠ Drive bloqué
                           </span>
                         )}
+                        {flaggedInfo?.chapters[chapter.folder] &&
+                          flaggedInfo.chapters[chapter.folder].flagged > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenChapter(chapter, false, 'editor', {
+                                  flaggedOnly: true,
+                                  pageIdx:
+                                    flaggedInfo.chapters[chapter.folder].first_flagged_page_idx ?? 0,
+                                })
+                              }
+                              title="Ouvrir directement dans l'éditeur de bulles (filtré sur à revoir)"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 text-[10px] font-bold transition-colors"
+                            >
+                              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                              <span>{flaggedInfo.chapters[chapter.folder].flagged} à revoir</span>
+                            </button>
+                          )}
                         {driveMsg[chapter.folder] && (
                           <span className="text-[10px] font-medium text-indigo-500 dark:text-indigo-300">
                             {driveMsg[chapter.folder]}
@@ -710,7 +795,17 @@ export function SeriesDetail({
 
                     <button
                       type="button"
-                      onClick={() => onAddToDataset(chapter.folder)}
+                      onClick={async () => {
+                        try {
+                          await onAddToDataset(chapter.folder);
+                        } catch (err) {
+                          onNotify?.(
+                            'Erreur Dataset',
+                            err instanceof Error ? err.message : 'Impossible d\u2019ajouter au dataset.',
+                            'error'
+                          );
+                        }
+                      }}
                       disabled={chapter.in_dataset}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-[#23293a] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1e2436] disabled:opacity-45 transition-colors whitespace-nowrap"
                     >
@@ -777,15 +872,46 @@ export function SeriesDetail({
                       </div>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => onDeleteChapter(chapter.folder)}
-                      title="Supprimer les images (conserve les données JSON pour l'entraînement)"
-                      aria-label={`Delete ${chapter.title}`}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </button>
+                    {confirmDeleteFolder === chapter.folder ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await onDeleteChapter(chapter.folder);
+                            } catch (err) {
+                              onNotify?.(
+                                'Erreur suppression',
+                                err instanceof Error ? err.message : 'Impossible de supprimer ce chapitre.',
+                                'error'
+                              );
+                            } finally {
+                              setConfirmDeleteFolder(null);
+                            }
+                          }}
+                          className="px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold"
+                        >
+                          Oui
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteFolder(null)}
+                          className="px-2 py-1 rounded-md bg-slate-200 dark:bg-[#23293a] text-slate-700 dark:text-slate-200 text-[10px] font-semibold"
+                        >
+                          Non
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteFolder(chapter.folder)}
+                        title="Supprimer les images (conserve les données JSON pour l'entraînement)"
+                        aria-label={`Delete ${chapter.title}`}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );

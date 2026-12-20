@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -115,6 +115,27 @@ export function PipelineBar({
 }: PipelineBarProps) {
   const [autoGlossaryBusy, setAutoGlossaryBusy] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setExportOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exportOpen]);
 
   const handleExport = (kind: 'cbz' | 'pdf' | 'raw_cbz' | 'json') => {
     setExportOpen(false);
@@ -189,11 +210,11 @@ export function PipelineBar({
             </div>
           </div>
 
-          {/* 4 Seamless View Mode Tabs */}
+          {/* View Mode Tabs */}
           <div
             role="tablist"
             aria-label="Studio view modes"
-            className="inline-flex items-center p-1 rounded-lg bg-slate-100 dark:bg-[#0b0d14] border border-slate-200 dark:border-[#23293a]"
+            className="inline-flex max-w-full overflow-x-auto items-center p-1 rounded-lg bg-slate-100 dark:bg-[#0b0d14] border border-slate-200 dark:border-[#23293a]"
           >
             {[
               { id: 'webtoon' as const, label: 'Webtoon', icon: Layers },
@@ -496,7 +517,7 @@ export function PipelineBar({
             </button>
 
             {/* Export Dropdown */}
-            <div className="relative">
+            <div ref={exportMenuRef} className="relative">
               <button
                 type="button"
                 onClick={() => setExportOpen((o) => !o)}

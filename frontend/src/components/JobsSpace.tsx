@@ -280,8 +280,17 @@ export function JobsSpace({ jobs, onRefreshJobs, onNotify }: JobsSpaceProps) {
             <button
               type="button"
               onClick={async () => {
-                await clearDoneJobs();
-                await onRefreshJobs();
+                try {
+                  await clearDoneJobs();
+                  await onRefreshJobs();
+                  onNotify('Historique vidé', 'Les tâches terminées ont été supprimées.', 'info');
+                } catch (err) {
+                  onNotify(
+                    'Erreur',
+                    err instanceof Error ? err.message : 'Impossible de vider l\u2019historique.',
+                    'error'
+                  );
+                }
               }}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-[#23293a] text-[11px] font-semibold text-slate-500 hover:text-rose-500"
             >

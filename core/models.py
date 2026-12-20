@@ -189,8 +189,10 @@ class DatasetCollectRequest(BaseModel):
 
 
 class DatasetSampleUpdateRequest(BaseModel):
-    text: str
+    text: Optional[str] = None
+    ground_truth: Optional[str] = None
     translation: Optional[str] = None
+    verified: Optional[bool] = None
 
 
 class AutoCollectChapterRequest(BaseModel):

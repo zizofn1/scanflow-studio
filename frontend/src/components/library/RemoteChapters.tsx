@@ -12,6 +12,11 @@ export interface RemoteChaptersProps {
   error: string | null;
   onRetry: () => void;
   onRefreshCaptures?: () => void | Promise<void>;
+  onNotify?: (
+    title: string,
+    description: string,
+    variant?: 'info' | 'success' | 'warning' | 'error'
+  ) => void;
 }
 
 export function RemoteChapters({
@@ -21,6 +26,7 @@ export function RemoteChapters({
   error,
   onRetry,
   onRefreshCaptures,
+  onNotify,
 }: RemoteChaptersProps) {
   const [selectedRemoteUrls, setSelectedRemoteUrls] = useState<string[]>([]);
   const [importingRemoteUrl, setImportingRemoteUrl] = useState<string | null>(null);
@@ -75,7 +81,8 @@ export function RemoteChapters({
                   (a, b) => parseChapterNumber(a.chapter, a.title) - parseChapterNumber(b.chapter, b.title)
                 );
                 setRemoteBatchProg({ cur: 0, tot: targets.length });
-                let importedAny = false;
+                let importedCount = 0;
+                let failedCount = 0;
                 for (let i = 0; i < targets.length; i++) {
                   const ch = targets[i];
                   setRemoteBatchProg({ cur: i + 1, tot: targets.length });
@@ -92,14 +99,25 @@ export function RemoteChapters({
                         cover_url: series.coverUrl || undefined,
                         images: ext.images.map((u) => ({ url: u })),
                       });
-                      importedAny = true;
+                      importedCount += 1;
+                    } else {
+                      failedCount += 1;
                     }
                   } catch {
-                    // continue
+                    failedCount += 1;
                   }
                 }
-                if (importedAny) {
+                if (importedCount > 0) {
                   await onRefreshCaptures?.();
+                }
+                if (failedCount > 0) {
+                  onNotify?.(
+                    'Import partiel',
+                    `${importedCount} importé(s), ${failedCount} échec(s) (Cloudflare ou 0 image).`,
+                    importedCount > 0 ? 'warning' : 'error'
+                  );
+                } else if (importedCount > 0) {
+                  onNotify?.('Import terminé', `${importedCount} chapitre(s) importé(s).`, 'success');
                 }
                 setImportingRemoteUrl(null);
                 setRemoteBatchProg(null);
@@ -124,7 +142,8 @@ export function RemoteChapters({
                 );
                 const lang = toConcretePipelineLang(series.lang);
                 setRemoteBatchProg({ cur: 0, tot: targets.length });
-                let importedAny = false;
+                let importedCount = 0;
+                let failedCount = 0;
                 for (let i = 0; i < targets.length; i++) {
                   const ch = targets[i];
                   setRemoteBatchProg({ cur: i + 1, tot: targets.length });
@@ -141,7 +160,7 @@ export function RemoteChapters({
                         cover_url: series.coverUrl || undefined,
                         images: ext.images.map((u) => ({ url: u })),
                       });
-                      importedAny = true;
+                      importedCount += 1;
                       if (imp?.folder) {
                         await startPipelineJob({
                           folder: imp.folder,
@@ -155,13 +174,24 @@ export function RemoteChapters({
                           ctx_window: 1,
                         });
                       }
+                    } else {
+                      failedCount += 1;
                     }
                   } catch {
-                    // continue
+                    failedCount += 1;
                   }
                 }
-                if (importedAny) {
+                if (importedCount > 0) {
                   await onRefreshCaptures?.();
+                }
+                if (failedCount > 0) {
+                  onNotify?.(
+                    'Import & Auto All partiel',
+                    `${importedCount} lancé(s), ${failedCount} échec(s).`,
+                    importedCount > 0 ? 'warning' : 'error'
+                  );
+                } else if (importedCount > 0) {
+                  onNotify?.('Import & Auto All lancés', `${importedCount} chapitre(s) en file.`, 'success');
                 }
                 setImportingRemoteUrl(null);
                 setRemoteBatchProg(null);
@@ -225,7 +255,20 @@ export function RemoteChapters({
                             images: ext.images.map((u) => ({ url: u })),
                           });
                           await onRefreshCaptures?.();
+                          onNotify?.('Chapitre importé', ch.title, 'success');
+                        } else {
+                          onNotify?.(
+                            ext.cloudflare_blocked ? 'Bloqué par Cloudflare' : 'Aucune image',
+                            `Impossible d'importer ${ch.title}.`,
+                            'warning'
+                          );
                         }
+                      } catch (err) {
+                        onNotify?.(
+                          'Erreur import',
+                          err instanceof Error ? err.message : `Échec pour ${ch.title}.`,
+                          'error'
+                        );
                       } finally {
                         setImportingRemoteUrl(null);
                       }

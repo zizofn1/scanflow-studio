@@ -301,8 +301,8 @@ export function WebtoonView({
                   />
                 )}
 
-                {/* Subtle per-page floating controls on hover */}
-                <div className="absolute top-3 right-3 flex items-center gap-1.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                {/* Subtle per-page floating controls (always visible on touch, hover on desktop) */}
+                <div className="absolute top-3 right-3 flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                   <span className="px-2 py-1 rounded-md bg-black/75 text-[11px] font-mono-tabular text-white backdrop-blur-xs">
                     P.{idx + 1} {effectiveArabic && hasAr ? 'AR' : 'RAW'}
                   </span>

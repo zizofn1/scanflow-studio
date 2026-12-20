@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   BookMarked,
   BookOpen,
-  Compass,
   Database,
+  Flame,
+  Layers,
   Moon,
   Search,
   Settings,
@@ -38,14 +40,39 @@ export function CommandPalette({
   onToggleTheme,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     if (open) {
       setQuery('');
-      setTimeout(() => inputRef.current?.focus(), 20);
+      setSelectedIndex(0);
+      if (focusTimerRef.current !== null) {
+        clearTimeout(focusTimerRef.current);
+      }
+      focusTimerRef.current = setTimeout(() => {
+        focusTimerRef.current = null;
+        inputRef.current?.focus();
+      }, 20);
     }
+    return () => {
+      if (focusTimerRef.current !== null) {
+        clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+    };
   }, [open]);
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [query]);
+
+  useEffect(() => {
+    if (!open) return;
+    itemRefs.current[selectedIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [open, selectedIndex]);
 
   const actions = useMemo(() => {
     const list: Array<{
@@ -65,12 +92,28 @@ export function CommandPalette({
         run: () => onNavigateSpace('library'),
       },
       {
-        id: 'nav-discover',
+        id: 'nav-catalogue',
         group: 'Navigation',
-        label: 'Discover & Extract Online',
+        label: 'Catalogue Multi-Sites & Discover',
         hint: 'Space 2',
-        icon: Compass,
-        run: () => onNavigateSpace('discover'),
+        icon: Flame,
+        run: () => onNavigateSpace('browse'),
+      },
+      {
+        id: 'nav-studio',
+        group: 'Navigation',
+        label: 'Open Reader & Scanlation Studio',
+        hint: 'Space 3',
+        icon: Layers,
+        run: () => onNavigateSpace('studio'),
+      },
+      {
+        id: 'nav-jobs',
+        group: 'Navigation',
+        label: 'Open Jobs & Pipeline Queue',
+        hint: 'Jobs',
+        icon: Activity,
+        run: () => onNavigateSpace('jobs'),
       },
       {
         id: 'nav-glossaries',
@@ -160,9 +203,22 @@ export function CommandPalette({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') onClose();
-              if (e.key === 'Enter' && actions[0]) {
-                actions[0].run();
+              if (e.key === 'Escape') {
+                onClose();
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                if (actions.length > 0) {
+                  setSelectedIndex((prev) => (prev + 1) % actions.length);
+                }
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (actions.length > 0) {
+                  setSelectedIndex((prev) => (prev - 1 + actions.length) % actions.length);
+                }
+              } else if (e.key === 'Enter' && actions.length > 0) {
+                e.preventDefault();
+                const target = actions[selectedIndex] || actions[0];
+                target.run();
                 onClose();
               }
             }}
@@ -184,17 +240,26 @@ export function CommandPalette({
           {actions.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-500">No matching commands.</div>
           ) : (
-            actions.map((item) => {
+            actions.map((item, idx) => {
               const Icon = item.icon;
+              const isSelected = idx === selectedIndex;
               return (
                 <button
                   key={item.id}
+                  ref={(el) => {
+                    itemRefs.current[idx] = el;
+                  }}
                   type="button"
+                  onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => {
                     item.run();
                     onClose();
                   }}
-                  className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-indigo-600/10 dark:hover:bg-indigo-500/15 transition-colors"
+                  className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors ${
+                    isSelected
+                      ? 'bg-indigo-600/15 dark:bg-indigo-500/20'
+                      : 'hover:bg-indigo-600/10 dark:hover:bg-indigo-500/15'
+                  }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <Icon className="h-4 w-4 text-indigo-500 shrink-0" aria-hidden="true" />

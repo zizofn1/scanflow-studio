@@ -108,6 +108,8 @@ export function BubbleEditorView({
     [flaggedOnly, onFlaggedOnlyChange]
   );
   const [savingPage, setSavingPage] = useState(false);
+  const [confirmRetranslateDirty, setConfirmRetranslateDirty] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number }>({ w: 896, h: 1152 });
 
@@ -115,9 +117,19 @@ export function BubbleEditorView({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textareaRefs = useRef<Record<number, HTMLTextAreaElement | null>>({});
   const cardRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastFolderRef = useRef<string>(detail.folder);
   const lastResetTokenRef = useRef<number | undefined>(draftResetToken);
   const dirtyRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    return () => {
+      if (focusTimerRef.current !== null) {
+        clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -204,7 +216,11 @@ export function BubbleEditorView({
       ) || flaggedLocations[0];
     onChangePageIdx(next.pageIdx);
     setSelectedBubbleIdx(next.bubbleIdx);
-    setTimeout(() => {
+    if (focusTimerRef.current !== null) {
+      clearTimeout(focusTimerRef.current);
+    }
+    focusTimerRef.current = setTimeout(() => {
+      focusTimerRef.current = null;
       cardRefs.current[next.bubbleIdx]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       textareaRefs.current[next.bubbleIdx]?.focus();
     }, 60);
@@ -317,7 +333,11 @@ export function BubbleEditorView({
       if (flaggedOnly && !currentPage.bubbles[hitIdx]?.needs_review) {
         setFlaggedOnly(false);
       }
-      setTimeout(() => {
+      if (focusTimerRef.current !== null) {
+        clearTimeout(focusTimerRef.current);
+      }
+      focusTimerRef.current = setTimeout(() => {
+        focusTimerRef.current = null;
         cardRefs.current[hitIdx]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         textareaRefs.current[hitIdx]?.focus();
       }, 30);
@@ -345,9 +365,13 @@ export function BubbleEditorView({
 
   const handleSaveReTypeset = async () => {
     setSavingPage(true);
+    setSaveError(null);
     try {
       await onSaveAndReTypeset(pagesDraft, activePageIdx);
+      dirtyRef.current = false;
       setDirty(false);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Échec de la sauvegarde / re-typeset.');
     } finally {
       setSavingPage(false);
     }
@@ -407,7 +431,7 @@ export function BubbleEditorView({
           </div>
         </div>
 
-        <div className="p-4 bg-slate-100/70 dark:bg-[#0b0d14] flex justify-center overflow-auto max-h-[calc(100vh-230px)]">
+        <div className="p-4 bg-slate-100/70 dark:bg-[#0b0d14] flex justify-center overflow-auto lg:max-h-[calc(100vh-230px)]">
           <div className="relative inline-block max-w-full">
             <img
               ref={imgRef}
@@ -432,7 +456,7 @@ export function BubbleEditorView({
       </div>
 
       {/* Right Pane: Bubble List & RTL Arabic Editor */}
-      <div className="lg:col-span-6 xl:col-span-5 rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] flex flex-col max-h-[calc(100vh-230px)]">
+      <div className="lg:col-span-6 xl:col-span-5 rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] flex flex-col lg:max-h-[calc(100vh-230px)]">
         <div className="px-4 py-3 border-b border-slate-200 dark:border-[#23293a] flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div>
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -450,30 +474,53 @@ export function BubbleEditorView({
               </span>
             )}
             {onRetranslateFlagged && totalFlaggedCount > 0 && (
-              <button
-                type="button"
-                disabled={retranslatingFlagged || savingPage}
-                onClick={() => {
-                  if (dirty) {
-                    const ok = window.confirm(
-                      'Vous avez des modifications non enregistrées. Les ignorer et retraduire les bulles signalées ?'
-                    );
-                    if (!ok) return;
-                    dirtyRef.current = false;
-                    setDirty(false);
-                  }
-                  onRetranslateFlagged();
-                }}
-                title="Retraduire uniquement les bulles signalées (needs_review) en ignorant le cache TM"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/50 bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 text-xs font-bold disabled:opacity-50 transition-colors whitespace-nowrap"
-              >
-                {retranslatingFlagged ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span>Retraduire signalés ({totalFlaggedCount})</span>
-              </button>
+              confirmRetranslateDirty ? (
+                <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-amber-500/50 bg-amber-500/15">
+                  <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                    Ignorer les modifs ?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmRetranslateDirty(false);
+                      dirtyRef.current = false;
+                      setDirty(false);
+                      onRetranslateFlagged();
+                    }}
+                    className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-bold"
+                  >
+                    Oui
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRetranslateDirty(false)}
+                    className="px-2 py-0.5 rounded bg-slate-200 dark:bg-[#23293a] text-slate-700 dark:text-slate-200 text-[10px] font-semibold"
+                  >
+                    Annuler
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={retranslatingFlagged || savingPage}
+                  onClick={() => {
+                    if (dirty) {
+                      setConfirmRetranslateDirty(true);
+                      return;
+                    }
+                    onRetranslateFlagged();
+                  }}
+                  title="Retraduire uniquement les bulles signalées (needs_review) en ignorant le cache TM"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/50 bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 text-xs font-bold disabled:opacity-50 transition-colors whitespace-nowrap"
+                >
+                  {retranslatingFlagged ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>Retraduire signalés ({totalFlaggedCount})</span>
+                </button>
+              )
             )}
             {totalFlaggedCount > 0 && (
               <button
@@ -649,13 +696,19 @@ export function BubbleEditorView({
         {/* Sticky Footer Save & Re-Typeset CTA */}
         <div className="px-4 py-3 border-t border-slate-200 dark:border-[#23293a] bg-slate-50/80 dark:bg-[#10141f] flex items-center justify-between gap-3 shrink-0">
           <span
-            className={`text-[11px] font-semibold ${
-              dirty
-                ? 'text-amber-600 dark:text-amber-300'
-                : 'text-emerald-600 dark:text-emerald-400'
+            className={`text-[11px] font-semibold truncate ${
+              saveError
+                ? 'text-rose-600 dark:text-rose-400'
+                : dirty
+                  ? 'text-amber-600 dark:text-amber-300'
+                  : 'text-emerald-600 dark:text-emerald-400'
             }`}
           >
-            {dirty ? 'Unsaved changes — save before leaving' : 'Saved · Synced with page preview'}
+            {saveError
+              ? saveError
+              : dirty
+                ? 'Unsaved changes — save before leaving'
+                : 'Saved · Synced with page preview'}
           </span>
           <button
             type="button"

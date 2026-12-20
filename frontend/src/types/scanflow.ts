@@ -301,6 +301,32 @@ export interface DatasetStats {
   samples: DatasetSample[];
 }
 
+export interface SeriesFlaggedChapterInfo {
+  flagged: number;
+  first_flagged_page_idx: number | null;
+  manual_edits?: number;
+}
+
+export interface SeriesFlaggedResponse {
+  ok: boolean;
+  total_flagged: number;
+  chapters: Record<string, SeriesFlaggedChapterInfo>;
+}
+
+export interface SyncManualEditsResponse {
+  ok: boolean;
+  exported: number;
+  added: number;
+  total_pairs: number;
+  chapters_scanned: number;
+  path?: string;
+}
+
+export interface OpenChapterOptions {
+  flaggedOnly?: boolean;
+  pageIdx?: number;
+}
+
 export interface ToastItem {
   id: string;
   title: string;

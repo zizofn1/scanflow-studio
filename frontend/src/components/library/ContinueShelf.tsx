@@ -99,7 +99,7 @@ export function ContinueShelf({
               }}
               title="Retirer de Reprendre la lecture"
               aria-label={`Retirer ${chapter.series || chapter.title}`}
-              className="absolute top-2 right-2 p-1 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+              className="absolute top-2 right-2 p-1 rounded-md text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity"
             >
               <X className="h-3.5 w-3.5" />
             </button>

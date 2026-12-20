@@ -125,7 +125,8 @@ export async function trackDownloadJob(payload: {
 }
 
 /**
- * Connects to live FastAPI SSE stream (`GET /api/jobs/{job_id}/stream`).
+ * Connects to live FastAPI SSE stream (`GET /api/jobs/{job_id}/stream`)
+ * with bounded exponential reconnect backoff.
  */
 export function subscribeToPipelineJob(
   jobId: string,
@@ -133,48 +134,80 @@ export function subscribeToPipelineJob(
   onEvent: (event: PipelineJobEvent) => void,
   onError?: (err: string) => void
 ): () => void {
-  const es = new EventSource(`${API_BASE}/api/jobs/${encodeURIComponent(jobId)}/stream`);
+  const MAX_RETRIES = 4;
+  const BASE_DELAY_MS = 500;
   const stampedUrls = new Map<number, string>();
   let closed = false;
+  let retryCount = 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let es: EventSource | null = null;
 
   const closeStream = () => {
-    if (!closed) {
-      closed = true;
+    closed = true;
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (es) {
       es.close();
+      es = null;
     }
   };
 
-  es.onmessage = (msg) => {
+  const connect = () => {
     if (closed) return;
-    try {
-      const parsed: PipelineJobEvent = JSON.parse(msg.data);
-      const stamp = Date.now();
-      const normalized: PipelineJobEvent = {
-        ...parsed,
-        completed_pages: (parsed.completed_pages || []).map((p) => {
-          const cached = stampedUrls.get(p.page_idx);
-          if (cached) {
-            return { ...p, url: cached };
-          }
-          const url = withCacheBuster(resolveBackendUrl(p.url), stamp);
-          stampedUrls.set(p.page_idx, url);
-          return { ...p, url };
-        }),
-      };
-      onEvent(normalized);
-      const st = normalized.status as string;
-      if (st === 'done' || st === 'error' || st === 'cancelled' || st === 'interrupted') {
-        closeStream();
+    const current = new EventSource(`${API_BASE}/api/jobs/${encodeURIComponent(jobId)}/stream`);
+    es = current;
+
+    current.onmessage = (msg) => {
+      if (closed) return;
+      retryCount = 0;
+      try {
+        const parsed: PipelineJobEvent = JSON.parse(msg.data);
+        const stamp = Date.now();
+        const normalized: PipelineJobEvent = {
+          ...parsed,
+          completed_pages: (parsed.completed_pages || []).map((p) => {
+            const cached = stampedUrls.get(p.page_idx);
+            if (cached) {
+              return { ...p, url: cached };
+            }
+            const url = withCacheBuster(resolveBackendUrl(p.url), stamp);
+            stampedUrls.set(p.page_idx, url);
+            return { ...p, url };
+          }),
+        };
+        onEvent(normalized);
+        const st = normalized.status as string;
+        if (st === 'done' || st === 'error' || st === 'cancelled' || st === 'interrupted') {
+          closeStream();
+        }
+      } catch {
+        // Ignore malformed SSE heartbeats
       }
-    } catch {
-      // Ignore malformed SSE heartbeats
-    }
+    };
+
+    current.onerror = () => {
+      if (closed) return;
+      current.close();
+      if (es === current) {
+        es = null;
+      }
+      if (retryCount < MAX_RETRIES) {
+        const delay = BASE_DELAY_MS * Math.pow(2, retryCount);
+        retryCount += 1;
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          connect();
+        }, delay);
+        return;
+      }
+      closeStream();
+      onError?.('Connexion SSE interrompue avec le pont local.');
+    };
   };
-  es.onerror = () => {
-    if (closed) return;
-    closeStream();
-    onError?.('Connexion SSE interrompue avec le pont local.');
-  };
+
+  connect();
   return closeStream;
 }
 

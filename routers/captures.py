@@ -855,6 +855,58 @@ def export_chapter(
     )
 
 
+@router.get("/api/series/flagged")
+def get_series_flagged(
+    folders: str = Query(..., description="Comma-separated chapter folders"),
+):
+    """Return per-chapter needs_review counts and first flagged page index without loading full details."""
+    raw_list = [f.strip() for f in folders.split(",") if f.strip()]
+    chapters_out: dict = {}
+    total_flagged = 0
+
+    for f in raw_list:
+        try:
+            d = resolve_capture_dir(f)
+        except Exception:
+            continue
+        tr_p = d / "translated_bubbles.json"
+        ocr_p = d / "ocr_bubbles.json"
+        src_p = tr_p if tr_p.exists() else (ocr_p if ocr_p.exists() else None)
+        flagged = 0
+        manual_edits = 0
+        first_idx = None
+        if src_p is not None:
+            try:
+                pages = vault.read_json_locked(src_p, None)
+            except Exception:
+                pages = None
+            if isinstance(pages, list):
+                for p_idx, page in enumerate(pages):
+                    if not isinstance(page, dict):
+                        continue
+                    for b in page.get("bubbles") or []:
+                        if not isinstance(b, dict):
+                            continue
+                        if b.get("needs_review"):
+                            flagged += 1
+                            if first_idx is None:
+                                first_idx = p_idx
+                        if b.get("edited_by") == "user":
+                            manual_edits += 1
+        total_flagged += flagged
+        chapters_out[d.name] = {
+            "flagged": flagged,
+            "first_flagged_page_idx": first_idx,
+            "manual_edits": manual_edits,
+        }
+
+    return {
+        "ok": True,
+        "total_flagged": total_flagged,
+        "chapters": chapters_out,
+    }
+
+
 @router.get("/api/series/export")
 def export_series(
     folders: str = Query(..., description="Comma-separated chapter folders"),

@@ -286,12 +286,16 @@ export function GlossariesSpace({
     e.preventDefault();
     const name = newSeriesName.trim();
     if (!name) return;
-    await saveGlossary(name, {});
-    await onRefreshSeriesList();
-    setSelectedSeries(name);
-    setRows([]);
-    setNewSeriesName('');
-    onNotify('Glossary created', `New dictionary initialized for ${name}.`, 'success');
+    try {
+      await saveGlossary(name, {});
+      await onRefreshSeriesList();
+      setSelectedSeries(name);
+      setRows([]);
+      setNewSeriesName('');
+      onNotify('Glossary created', `New dictionary initialized for ${name}.`, 'success');
+    } catch (err) {
+      onNotify('Create failed', err instanceof Error ? err.message : 'Unable to create glossary.', 'error');
+    }
   };
 
   const handleExportJson = () => {
@@ -302,7 +306,7 @@ export function GlossariesSpace({
     a.href = url;
     a.download = `${selectedSeries.replace(/\s+/g, '_').toLowerCase()}_glossary.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleImportJson = async (file: File | undefined) => {
