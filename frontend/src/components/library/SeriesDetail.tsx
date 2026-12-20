@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -6,6 +6,7 @@ import {
   CloudUpload,
   Database,
   Download,
+  ExternalLink,
   Globe,
   Heart,
   ImagePlus,
@@ -44,6 +45,7 @@ export interface SeriesDetailProps {
   onSeriesAutoAll?: (folders: string[], seriesName: string, resume?: boolean) => Promise<void>;
   onUnmarkChapterRead?: (folder: string) => void;
   onRefreshCaptures?: () => void | Promise<void>;
+  onRemoveFromLibrary?: (series: SeriesGroup) => Promise<void> | void;
 }
 
 export function SeriesDetail({
@@ -62,14 +64,19 @@ export function SeriesDetail({
   onSeriesAutoAll,
   onUnmarkChapterRead,
   onRefreshCaptures,
+  onRemoveFromLibrary,
 }: SeriesDetailProps) {
   const [checkedFolders, setCheckedFolders] = useState<string[]>([]);
   const [chapterSortAsc, setChapterSortAsc] = useState<boolean>(false);
   const [batchBusy, setBatchBusy] = useState(false);
   const [coverBusy, setCoverBusy] = useState(false);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const [removeBusy, setRemoveBusy] = useState(false);
   const [driveSyncFolder, setDriveSyncFolder] = useState<string | null>(null);
   const [driveMsg, setDriveMsg] = useState<Record<string, string>>({});
-  const [detailTab, setDetailTab] = useState<'local' | 'remote'>('local');
+  const [detailTab, setDetailTab] = useState<'local' | 'remote'>(
+    series.chapters.length === 0 ? 'remote' : 'local'
+  );
   const [remoteData, setRemoteData] = useState<MangaChaptersResponse | null>(null);
   const [loadingRemote, setLoadingRemote] = useState(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
@@ -124,11 +131,11 @@ export function SeriesDetail({
     }
   };
 
-  const loadRemoteChapters = async () => {
+  const loadRemoteChapters = useCallback(async () => {
     setLoadingRemote(true);
     setRemoteError(null);
     try {
-      const sampleUrl = series.chapters.find((c) => c.url)?.url || '';
+      const sampleUrl = series.chapters.find((c) => c.url)?.url || series.sourceUrl || '';
       const data = await fetchRemoteSeriesChapters(series.name, sampleUrl);
       setRemoteData(data);
     } catch (err) {
@@ -136,7 +143,13 @@ export function SeriesDetail({
     } finally {
       setLoadingRemote(false);
     }
-  };
+  }, [series.chapters, series.name, series.sourceUrl]);
+
+  useEffect(() => {
+    if (series.chapters.length === 0 && !remoteData && !loadingRemote && !remoteError) {
+      void loadRemoteChapters();
+    }
+  }, [series.chapters.length, remoteData, loadingRemote, remoteError, loadRemoteChapters]);
 
   const allSelected =
     series.chapters.length > 0 &&
@@ -287,34 +300,6 @@ export function SeriesDetail({
                       </span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onToggleFavorite(series)}
-                      title={isFavorite ? 'Retirer des favoris' : 'Suivre (badge NEW sur nouveau chapitre)'}
-                      className={`inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border text-xs font-semibold transition-colors ${
-                        isFavorite
-                          ? 'border-rose-500/50 bg-rose-500/15 text-rose-400'
-                          : 'border-slate-300 dark:border-[#2a3146] bg-white/80 dark:bg-[#1a2030]/80 text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      <Heart className={`h-3.5 w-3.5 ${isFavorite ? 'fill-rose-500 text-rose-500' : ''}`} />
-                      <span>{isFavorite ? 'Suivi ♥' : 'Suivre'}</span>
-                    </button>
-
-                    <select
-                      aria-label="Tag de lecture"
-                      value={seriesTag}
-                      onChange={(e) => onSetSeriesTag(series.id, e.target.value)}
-                      className="px-3 py-2.5 rounded-lg border border-slate-300 dark:border-[#2a3146] bg-white/80 dark:bg-[#1a2030]/80 text-slate-800 dark:text-slate-100 text-xs font-semibold"
-                    >
-                      <option value="">Tag: Aucun</option>
-                      {SERIES_TAGS.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-
                     <a
                       href={`${API_BASE}/api/series/export-zip?folders=${encodeURIComponent(
                         [...series.chapters]
@@ -330,6 +315,89 @@ export function SeriesDetail({
                   </>
                 );
               })()}
+
+              <button
+                type="button"
+                onClick={() => onToggleFavorite(series)}
+                title={isFavorite ? 'Retirer des favoris' : 'Suivre (badge NEW sur nouveau chapitre)'}
+                className={`inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border text-xs font-semibold transition-colors ${
+                  isFavorite
+                    ? 'border-rose-500/50 bg-rose-500/15 text-rose-400'
+                    : 'border-slate-300 dark:border-[#2a3146] bg-white/80 dark:bg-[#1a2030]/80 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Heart className={`h-3.5 w-3.5 ${isFavorite ? 'fill-rose-500 text-rose-500' : ''}`} />
+                <span>{isFavorite ? 'Suivi ♥' : 'Suivre'}</span>
+              </button>
+
+              <select
+                aria-label="Tag de lecture"
+                value={seriesTag}
+                onChange={(e) => onSetSeriesTag(series.id, e.target.value)}
+                className="px-3 py-2.5 rounded-lg border border-slate-300 dark:border-[#2a3146] bg-white/80 dark:bg-[#1a2030]/80 text-slate-800 dark:text-slate-100 text-xs font-semibold"
+              >
+                <option value="">Tag: Aucun</option>
+                {SERIES_TAGS.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+
+              {series.sourceUrl && (
+                <a
+                  href={series.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-slate-300 dark:border-[#2a3146] bg-white/80 dark:bg-[#1a2030]/80 hover:border-indigo-500/50 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Source</span>
+                </a>
+              )}
+
+              {series.chapters.length === 0 && series.isPersisted && onRemoveFromLibrary && (
+                confirmingRemove ? (
+                  <div className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg border border-rose-500/50 bg-rose-500/10">
+                    <span className="text-[11px] font-semibold text-rose-500 dark:text-rose-300 px-1">
+                      Confirmer ?
+                    </span>
+                    <button
+                      type="button"
+                      disabled={removeBusy}
+                      onClick={async () => {
+                        setRemoveBusy(true);
+                        try {
+                          await onRemoveFromLibrary(series);
+                        } finally {
+                          setRemoveBusy(false);
+                          setConfirmingRemove(false);
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold disabled:opacity-50"
+                    >
+                      {removeBusy ? '...' : 'Confirmer'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={removeBusy}
+                      onClick={() => setConfirmingRemove(false)}
+                      className="px-2 py-1 rounded-md bg-slate-200 dark:bg-[#23293a] text-slate-700 dark:text-slate-200 text-[11px] font-semibold"
+                    >
+                      Annuler
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingRemove(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-300 text-xs font-semibold transition-colors whitespace-nowrap"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Retirer de la bibliothèque</span>
+                  </button>
+                )
+              )}
             </div>
           </div>
         </div>
@@ -368,52 +436,58 @@ export function SeriesDetail({
             </button>
           </div>
           {detailTab === 'local' ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setChapterSortAsc((v) => !v)}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#23293a] text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1a2030] whitespace-nowrap"
-              >
-                {chapterSortAsc ? '↑ Ch. 1 → Max' : '↓ Récents d\u2019abord'}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setCheckedFolders(allSelected ? [] : series.chapters.map((c) => c.folder))
-                }
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#23293a] text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1a2030] whitespace-nowrap"
-              >
-                {allSelected ? 'Tout désélectionner' : 'Tout sélectionner'}
-              </button>
-              {checkedFolders.length > 0 && onSeriesAutoAll && (
+            series.chapters.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    const ordered = series.chapters
-                      .filter((c) => checkedFolders.includes(c.folder))
-                      .sort((a, b) => parseChapterNumber(a.chapter, a.title) - parseChapterNumber(b.chapter, b.title))
-                      .map((c) => c.folder);
-                    onSeriesAutoAll(ordered, series.name, true);
-                    setCheckedFolders([]);
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-[11px] font-semibold whitespace-nowrap"
+                  onClick={() => setChapterSortAsc((v) => !v)}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#23293a] text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1a2030] whitespace-nowrap"
                 >
-                  <Sparkles className="h-3 w-3" />
-                  <span>Auto AR ({checkedFolders.length})</span>
+                  {chapterSortAsc ? '↑ Ch. 1 → Max' : '↓ Récents d\u2019abord'}
                 </button>
-              )}
-              {checkedFolders.length > 0 && (
                 <button
                   type="button"
-                  onClick={handleBatchOcrClick}
-                  disabled={batchBusy}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 dark:bg-[#22293e] hover:bg-slate-700 text-white text-[11px] font-semibold disabled:opacity-50 whitespace-nowrap"
+                  onClick={() =>
+                    setCheckedFolders(allSelected ? [] : series.chapters.map((c) => c.folder))
+                  }
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#23293a] text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1a2030] whitespace-nowrap"
                 >
-                  <Layers className="h-3 w-3" />
-                  <span>{batchBusy ? 'OCR...' : `Batch OCR (${checkedFolders.length})`}</span>
+                  {allSelected ? 'Tout désélectionner' : 'Tout sélectionner'}
                 </button>
-              )}
-            </div>
+                {checkedFolders.length > 0 && onSeriesAutoAll && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ordered = series.chapters
+                        .filter((c) => checkedFolders.includes(c.folder))
+                        .sort((a, b) => parseChapterNumber(a.chapter, a.title) - parseChapterNumber(b.chapter, b.title))
+                        .map((c) => c.folder);
+                      onSeriesAutoAll(ordered, series.name, true);
+                      setCheckedFolders([]);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-[11px] font-semibold whitespace-nowrap"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>Auto AR ({checkedFolders.length})</span>
+                  </button>
+                )}
+                {checkedFolders.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleBatchOcrClick}
+                    disabled={batchBusy}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 dark:bg-[#22293e] hover:bg-slate-700 text-white text-[11px] font-semibold disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Layers className="h-3 w-3" />
+                    <span>{batchBusy ? 'OCR...' : `Batch OCR (${checkedFolders.length})`}</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Aucun chapitre local
+              </span>
+            )
           ) : (
             <span className="text-xs text-slate-500 dark:text-slate-400">
               Chapitres disponibles sur le site source
@@ -432,6 +506,29 @@ export function SeriesDetail({
             }}
             onRefreshCaptures={onRefreshCaptures}
           />
+        ) : series.chapters.length === 0 ? (
+          <div className="py-12 px-6 text-center space-y-3">
+            <Globe className="h-8 w-8 mx-auto text-indigo-500/70" aria-hidden="true" />
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Aucun chapitre local
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+              Ce manhwa est conservé dans votre bibliothèque. Importez ses chapitres depuis l&apos;onglet Distants.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setDetailTab('remote');
+                if (!remoteData && !loadingRemote) {
+                  void loadRemoteChapters();
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors"
+            >
+              <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Voir les chapitres distants</span>
+            </button>
+          </div>
         ) : (
           <div className="divide-y divide-slate-200/80 dark:divide-[#1f2536]">
             {(chapterSortAsc ? [...series.chapters].reverse() : series.chapters).map((chapter) => {

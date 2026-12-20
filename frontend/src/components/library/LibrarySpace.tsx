@@ -1,32 +1,49 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Cloud, Eye, EyeOff, Lock, Search } from 'lucide-react';
 import type {
   CaptureSummary,
+  CatalogTagEntry,
   LangCode,
+  PersistedLibrarySeries,
   RecentReadItem,
   SeriesGroup,
   StudioViewMode,
 } from '../../types/scanflow';
 import { LANG_FILTER_OPTIONS } from '../../utils/lang';
 import {
+  CATALOG_TAG_TO_LIBRARY_LABEL,
   filterSeriesGroups,
-  groupCapturesBySeries,
+  isAdultSeries,
+  mergeLibrarySeries,
+  normalizeSeriesKey,
   parseChapterNumber,
   type DatasetFilterMode,
 } from '../../utils/grouping';
 import {
+  API_BASE,
   checkSeriesUpdates,
+  deleteLibrarySeries,
+  fetchCatalogTags,
   fetchGDriveStatus,
+  fetchLibrarySeries,
   fetchRemoteSeriesChapters,
   lockAllCaptures,
 } from '../../services/api';
+import { resolveBackendUrl } from '../../services/http';
 import { ContinueShelf } from './ContinueShelf';
 import { SERIES_TAGS, SeriesDetail } from './SeriesDetail';
 import { SeriesGrid } from './SeriesGrid';
 
-const isAdultSeries = (g: SeriesGroup) => {
-  const txt = `${g.name} ${g.chapters.map((c) => `${c.url || ''} ${c.title || ''}`).join(' ')}`.toLowerCase();
-  return /hentai|18\+|nsfw|manhwa18|adult|drunken maniac|milf exchange|soeun|good at football|professor.*secret/i.test(txt);
+const resolveTagCoverUrl = (rawCover: string, sourceUrl: string): string => {
+  if (!rawCover) return '';
+  if (rawCover.startsWith('/proxy-img') || rawCover.startsWith('/api/')) {
+    return resolveBackendUrl(rawCover);
+  }
+  if (rawCover.includes('/proxy-img?')) return rawCover;
+  if (rawCover.startsWith('http://') || rawCover.startsWith('https://')) {
+    return `${API_BASE}/proxy-img?url=${encodeURIComponent(rawCover)}&referer=${encodeURIComponent(sourceUrl || rawCover)}`;
+  }
+  return resolveBackendUrl(rawCover);
 };
 
 interface LibrarySpaceProps {
@@ -109,6 +126,8 @@ export function LibrarySpace({
   const [onlineUpdates, setOnlineUpdates] = useState<
     Record<string, { online_latest_ch: number; local_max_ch: number; has_new: boolean }>
   >({});
+  const [persistedSeries, setPersistedSeries] = useState<PersistedLibrarySeries[]>([]);
+  const [catalogTags, setCatalogTags] = useState<Record<string, CatalogTagEntry>>({});
   const [lockBusy, setLockBusy] = useState(false);
   const [driveStatus, setDriveStatus] = useState<{ installed: boolean; has_credentials: boolean; authorized: boolean }>({
     installed: false,
@@ -116,9 +135,48 @@ export function LibrarySpace({
     authorized: false,
   });
 
+  const refreshLibraryMetadata = useCallback(async () => {
+    const [seriesRes, tagsRes] = await Promise.all([
+      fetchLibrarySeries(),
+      fetchCatalogTags(),
+    ]);
+    setPersistedSeries(seriesRes);
+    setCatalogTags(tagsRes);
+  }, []);
+
   useEffect(() => {
     fetchGDriveStatus().then(setDriveStatus).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    void refreshLibraryMetadata();
+  }, [captures, refreshLibraryMetadata]);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshLibraryMetadata();
+      }
+    };
+    const onFocus = () => {
+      void refreshLibraryMetadata();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [refreshLibraryMetadata]);
+
+  const handleRemoveFromLibrary = useCallback(
+    async (series: SeriesGroup) => {
+      await deleteLibrarySeries(series.name);
+      await refreshLibraryMetadata();
+      onSelectSeries(null);
+    },
+    [onSelectSeries, refreshLibraryMetadata]
+  );
 
   const setSeriesTag = (seriesId: string, tag: string) => {
     setSeriesTags((prev) => {
@@ -151,7 +209,20 @@ export function LibrarySpace({
     });
   };
 
-  const seriesGroups = useMemo(() => groupCapturesBySeries(captures), [captures]);
+  const seriesGroups = useMemo(
+    () => mergeLibrarySeries(captures, persistedSeries, catalogTags, resolveTagCoverUrl),
+    [captures, persistedSeries, catalogTags]
+  );
+
+  const adultSeriesKeys = useMemo(() => {
+    const set = new Set<string>();
+    for (const g of seriesGroups) {
+      if (isAdultSeries(g)) {
+        set.add(normalizeSeriesKey(g.name));
+      }
+    }
+    return set;
+  }, [seriesGroups]);
 
   // Check online for newer chapters on every hearted (♥) series whenever Library loads or favorites change
   useEffect(() => {
@@ -161,7 +232,7 @@ export function LibrarySpace({
       .filter((g) => g.id in favorites)
       .map((g) => {
         const localMax = Math.max(0, ...g.chapters.map((c) => parseChapterNumber(c.chapter, c.title)));
-        const sampleUrl = g.chapters.find((c) => c.url)?.url || '';
+        const sampleUrl = g.chapters.find((c) => c.url)?.url || g.sourceUrl || '';
         return {
           series_id: g.id,
           series_name: g.name,
@@ -185,7 +256,11 @@ export function LibrarySpace({
     if (!showAdult) base = base.filter((g) => !isAdultSeries(g));
     if (tagFilter === 'ALL') return base;
     if (tagFilter === 'FAV') return base.filter((g) => g.id in favorites);
-    return base.filter((g) => seriesTags[g.id] === tagFilter);
+    return base.filter((g) => {
+      const localTag = seriesTags[g.id];
+      const mappedCatalogTag = g.catalogTag ? CATALOG_TAG_TO_LIBRARY_LABEL[g.catalogTag] : '';
+      return localTag === tagFilter || mappedCatalogTag === tagFilter;
+    });
   }, [seriesGroups, query, langFilter, datasetFilter, showAdult, tagFilter, favorites, seriesTags]);
 
   const activeSeries: SeriesGroup | null = useMemo(
@@ -203,11 +278,11 @@ export function LibrarySpace({
 
   useEffect(() => {
     if (!activeSeries) return;
-    if (seriesSynopses[activeSeries.id]) return;
-    const sampleUrl = activeSeries.chapters.find((c) => c.url)?.url || '';
+    if (activeSeries.synopsis || seriesSynopses[activeSeries.id]) return;
+    const sampleUrl = activeSeries.chapters.find((c) => c.url)?.url || activeSeries.sourceUrl || '';
     if (!sampleUrl) return;
     let alive = true;
-    fetchRemoteSeriesChapters(sampleUrl, activeSeries.name)
+    fetchRemoteSeriesChapters(activeSeries.name, sampleUrl)
       .then((res) => {
         const text = (res as { synopsis?: string; description?: string }).synopsis ||
           (res as { synopsis?: string; description?: string }).description || '';
@@ -235,9 +310,12 @@ export function LibrarySpace({
       <SeriesDetail
         key={activeSeries.id}
         series={activeSeries}
-        synopsis={seriesSynopses[activeSeries.id]}
+        synopsis={activeSeries.synopsis || seriesSynopses[activeSeries.id]}
         isFavorite={activeSeries.id in favorites}
-        seriesTag={seriesTags[activeSeries.id] || ''}
+        seriesTag={
+          seriesTags[activeSeries.id] ||
+          (activeSeries.catalogTag ? CATALOG_TAG_TO_LIBRARY_LABEL[activeSeries.catalogTag] || '' : '')
+        }
         readChapters={readChapters}
         onBack={() => onSelectSeries(null)}
         onToggleFavorite={toggleFavorite}
@@ -249,6 +327,7 @@ export function LibrarySpace({
         onSeriesAutoAll={onSeriesAutoAll}
         onUnmarkChapterRead={onUnmarkChapterRead}
         onRefreshCaptures={onRefreshCaptures}
+        onRemoveFromLibrary={handleRemoveFromLibrary}
       />
     );
   }
@@ -382,6 +461,8 @@ export function LibrarySpace({
         <ContinueShelf
           captures={captures}
           recentReads={recentReads}
+          showAdultLibrary={showAdult}
+          adultSeriesKeys={adultSeriesKeys}
           onDismissRecentSeries={onDismissRecentSeries}
           onOpenChapter={onOpenChapter}
         />

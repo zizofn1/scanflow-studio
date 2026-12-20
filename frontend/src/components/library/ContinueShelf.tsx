@@ -1,12 +1,19 @@
 import { useMemo } from 'react';
 import { Play, X } from 'lucide-react';
 import type { CaptureSummary, RecentReadItem, StudioViewMode } from '../../types/scanflow';
-import { formatChapterLabel } from '../../utils/grouping';
+import {
+  extractSeriesName,
+  filterContinueReadingItems,
+  formatChapterLabel,
+  normalizeSeriesKey,
+} from '../../utils/grouping';
 import { CoverImage } from '../CoverImage';
 
 export interface ContinueShelfProps {
   captures: CaptureSummary[];
   recentReads: RecentReadItem[];
+  showAdultLibrary?: boolean;
+  adultSeriesKeys?: ReadonlySet<string>;
   onDismissRecentSeries?: (folders: string[]) => void;
   onOpenChapter: (capture: CaptureSummary, autoRun?: boolean, openMode?: StudioViewMode) => void;
 }
@@ -14,6 +21,8 @@ export interface ContinueShelfProps {
 export function ContinueShelf({
   captures,
   recentReads,
+  showAdultLibrary = false,
+  adultSeriesKeys,
   onDismissRecentSeries,
   onOpenChapter,
 }: ContinueShelfProps) {
@@ -22,28 +31,19 @@ export function ContinueShelf({
     const matchingFolders = recentReads
       .filter((r) => {
         const cap = byFolder.get(r.folder);
-        const key = cap ? (cap.series || cap.title).toLowerCase() : (r.series || r.title).toLowerCase();
+        const key = cap
+          ? normalizeSeriesKey(extractSeriesName(cap))
+          : normalizeSeriesKey(r.series || r.title);
         return key === seriesKey;
       })
       .map((r) => r.folder);
     onDismissRecentSeries?.(matchingFolders);
   };
 
-  const continueReadingItems = useMemo(() => {
-    if (!Array.isArray(recentReads) || recentReads.length === 0) return [];
-    const byFolder = new Map(captures.map((c) => [c.folder, c]));
-    const seenSeries = new Set<string>();
-    const out: Array<{ chapter: CaptureSummary; pct: number; seriesKey: string }> = [];
-    for (const item of recentReads) {
-      const cap = byFolder.get(item.folder);
-      if (!cap) continue;
-      const sKey = (cap.series || cap.title).toLowerCase();
-      if (seenSeries.has(sKey)) continue;
-      seenSeries.add(sKey);
-      out.push({ chapter: cap, pct: Math.min(100, Math.max(0, Number(item.pct || 0))), seriesKey: sKey });
-    }
-    return out;
-  }, [captures, recentReads]);
+  const continueReadingItems = useMemo(
+    () => filterContinueReadingItems(captures, recentReads, showAdultLibrary, adultSeriesKeys),
+    [captures, recentReads, showAdultLibrary, adultSeriesKeys]
+  );
 
   if (continueReadingItems.length === 0) return null;
 

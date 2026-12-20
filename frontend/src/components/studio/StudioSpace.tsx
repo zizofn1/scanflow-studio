@@ -47,6 +47,7 @@ interface StudioSpaceProps {
   onRefreshCaptures: () => Promise<void>;
   onSelectChapter: (chapter: CaptureSummary) => void;
   onBackToLibrary: () => void;
+  onBackToSeries?: (seriesName: string) => void;
   onNotify: (title: string, description: string, variant?: 'info' | 'success' | 'warning' | 'error') => void;
   onLog: (source: string, message: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
 }
@@ -68,6 +69,7 @@ export function StudioSpace({
   onRefreshCaptures,
   onSelectChapter,
   onBackToLibrary,
+  onBackToSeries,
   onNotify,
   onLog,
 }: StudioSpaceProps) {
@@ -645,6 +647,7 @@ export function StudioSpace({
           savedPct={readingProgress?.[chapter.folder]?.pct}
           onSaveReadingProgress={onSaveReadingProgress}
           onMarkChapterRead={onMarkChapterRead}
+          onBackToSeries={onBackToSeries}
         />
       ) : viewMode === 'webtoon' ? (
         <WebtoonView
@@ -670,6 +673,7 @@ export function StudioSpace({
           savedPct={readingProgress?.[chapter.folder]?.pct}
           onSaveReadingProgress={onSaveReadingProgress}
           onMarkChapterRead={onMarkChapterRead}
+          onBackToSeries={onBackToSeries}
         />
       ) : viewMode === 'editor' ? (
         /* Mode 2: Interactive Bubble Editor (Split Screen) */
@@ -701,6 +705,10 @@ export function StudioSpace({
           activePageIdx={activePageIdx}
           onChangePageIdx={setActivePageIdx}
           effectiveArabic={effectiveArabic}
+          prevChapter={prevChapter}
+          nextChapter={nextChapter}
+          onSelectChapter={onSelectChapter}
+          onBackToSeries={onBackToSeries}
           onSaveReadingProgress={onSaveReadingProgress}
           onMarkChapterRead={onMarkChapterRead}
         />

@@ -16,6 +16,7 @@ from core.captures_cache import invalidate_captures_cache
 from core.config import CAPTURES_DIR, CATALOG_TAGS_PATH, DEFAULT_UA, VALID_IMG_EXTS
 from core.ext_cache import get_cached_chapters, invalidate_cached_chapters, set_cached_chapters
 from core.http_images import fetch_image_bytes_smart, get_proxy_client, infer_referer
+from core.library_series import cache_series_cover_bytes, upsert_library_series
 from core.models import ChapterCacheWriteRequest
 from core.storage import (
     atomic_write_json,
@@ -164,11 +165,11 @@ def _apply_cover_to_folders_sync(folders: list, img_bytes: bytes) -> tuple[int, 
 
 @router.post("/api/series/fetch-cover")
 async def fetch_series_cover(payload: dict):
-    """Search online for a series cover and save it directly into the chapter vault(s)."""
+    """Search online for a series cover and save it directly into the chapter vault(s) and series cover cache."""
     series_name = (payload.get("series") or "").strip()
     folders = payload.get("folders") or []
-    if not series_name or not folders:
-        raise HTTPException(status_code=400, detail="Missing 'series' or 'folders'")
+    if not series_name:
+        raise HTTPException(status_code=400, detail="Missing 'series'")
 
     search_res = await search_manga(q=series_name, source="all")
     candidates = [r for r in (search_res.get("results") or []) if r.get("cover")]
@@ -191,8 +192,30 @@ async def fetch_series_cover(payload: dict):
             raise HTTPException(status_code=502, detail="Failed to download cover image")
         img_bytes, _ct, _ext = fetched
 
-    updated, first_url = await asyncio.to_thread(_apply_cover_to_folders_sync, folders, img_bytes)
-    return {"ok": True, "series": series_name, "matched_title": best.get("title"), "updated": updated, "cover_url": first_url}
+    updated = 0
+    first_url = ""
+    if folders:
+        updated, first_url = await asyncio.to_thread(_apply_cover_to_folders_sync, folders, img_bytes)
+
+    cached_fname = await asyncio.to_thread(
+        cache_series_cover_bytes, series_name, img_bytes, ".jpg", True
+    )
+    cached_url = f"/api/library/series-cover/{cached_fname}" if cached_fname else ""
+    await asyncio.to_thread(
+        lambda: upsert_library_series(
+            series_name,
+            local_cover_file=cached_fname or "",
+            cover_url=cached_url,
+            source_url=best.get("url") or "",
+        )
+    )
+    return {
+        "ok": True,
+        "series": series_name,
+        "matched_title": best.get("title"),
+        "updated": updated,
+        "cover_url": first_url or cached_url,
+    }
 
 
 @router.post("/api/series/check-updates")

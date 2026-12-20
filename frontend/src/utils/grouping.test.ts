@@ -3,15 +3,26 @@ import assert from 'node:assert/strict';
 import {
   cleanSeriesSuffixes,
   extractSeriesName,
+  filterContinueReadingItems,
   filterSeriesGroups,
   formatChapterLabel,
   groupCapturesBySeries,
+  isAdultCapture,
+  isAdultSeries,
+  mergeLibrarySeries,
   normalizeLangCode,
+  normalizeSeriesKey,
   parseChapterNumber,
   parseChapterRange,
 } from './grouping';
 import { formatEta, hitTestBubble, scaleBubbleBox, withCacheBuster } from './bubbleCanvas';
-import type { CaptureSummary, OcrBubble } from '../types/scanflow';
+import type {
+  CaptureSummary,
+  CatalogTagEntry,
+  OcrBubble,
+  PersistedLibrarySeries,
+  RecentReadItem,
+} from '../types/scanflow';
 
 test('normalizeLangCode maps backend language strings accurately', () => {
   assert.equal(normalizeLangCode('korean'), 'KR');
@@ -129,4 +140,132 @@ test('withCacheBuster and formatEta produce expected strings', () => {
   assert.equal(formatEta(75), '~1m 15s restant');
   assert.equal(formatEta(12), '~12s restant');
   assert.equal(formatEta(null), 'Calcul...');
+});
+
+test('mergeLibrarySeries deduplicates local, persisted 0-chapter, and catalog tagged series', () => {
+  const captures: CaptureSummary[] = [
+    {
+      folder: 'solo_1',
+      title: 'Solo Leveling Ch. 1',
+      series: 'Solo Leveling',
+      chapter: '1',
+      url: 'https://example.com/solo/1',
+      lang: 'kr',
+      image_count: 10,
+      has_prepared: true,
+      has_ocr: false,
+      has_translation: false,
+      has_typeset: false,
+      in_dataset: false,
+      cover_url: '/local-solo.jpg',
+    },
+  ];
+  const persisted: PersistedLibrarySeries[] = [
+    {
+      name: 'Solo Leveling',
+      cover_url: '/api/library/series-cover/Solo_Leveling.jpg',
+      source_url: 'https://example.com/solo',
+      lang: 'kr',
+    },
+    {
+      name: 'Archived Hero',
+      cover_url: '/api/library/series-cover/Archived_Hero.jpg',
+      source_url: 'https://example.com/archived',
+      lang: 'en',
+    },
+  ];
+  const catalogTags: Record<string, CatalogTagEntry> = {
+    'https://example.com/solo': {
+      tag: 'reading',
+      title: 'Solo Leveling',
+      url: 'https://example.com/solo',
+      cover: 'https://cdn.example.com/solo.jpg',
+      lang: 'kr',
+    },
+    'https://example.com/tagged-only': {
+      tag: 'plan',
+      title: 'Tagged Only Manhwa',
+      url: 'https://example.com/tagged-only',
+      cover: 'https://cdn.example.com/tagged.jpg',
+      lang: 'zh',
+    },
+    'https://example.com/hidden': {
+      tag: 'hidden',
+      title: 'Hidden Manhwa',
+      url: 'https://example.com/hidden',
+    },
+  };
+
+  const merged = mergeLibrarySeries(captures, persisted, catalogTags);
+  assert.equal(merged.length, 3);
+
+  const solo = merged.find((g) => g.name === 'Solo Leveling');
+  assert.ok(solo);
+  assert.equal(solo.totalChapters, 1);
+  assert.equal(solo.isPersisted, true);
+  assert.equal(solo.catalogTag, 'reading');
+  assert.equal(solo.coverUrl, '/local-solo.jpg');
+
+  const archived = merged.find((g) => g.name === 'Archived Hero');
+  assert.ok(archived);
+  assert.equal(archived.totalChapters, 0);
+  assert.equal(archived.isPersisted, true);
+  assert.equal(archived.origin, 'persisted');
+
+  const taggedOnly = merged.find((g) => g.name === 'Tagged Only Manhwa');
+  assert.ok(taggedOnly);
+  assert.equal(taggedOnly.totalChapters, 0);
+  assert.equal(taggedOnly.catalogTag, 'plan');
+  assert.equal(taggedOnly.origin, 'tagged');
+
+  assert.equal(merged.some((g) => g.name === 'Hidden Manhwa'), false);
+});
+
+test('filterContinueReadingItems includes +18 only when showAdultLibrary is true', () => {
+  const normalCap: CaptureSummary = {
+    folder: 'normal_ch1',
+    title: 'Crimson Blade Ch. 1',
+    series: 'Crimson Blade',
+    chapter: '1',
+    url: 'https://webtoons.com/crimson/1',
+    lang: 'kr',
+    image_count: 10,
+    has_prepared: true,
+    has_ocr: true,
+    has_translation: true,
+    has_typeset: true,
+    in_dataset: false,
+    cover_url: '/normal.jpg',
+  };
+  const adultCap: CaptureSummary = {
+    folder: 'adult_ch1',
+    title: 'Secret Night Ch. 1',
+    series: 'Secret Night',
+    chapter: '1',
+    url: 'https://manhwa18.cc/webtoon/secret-night/ch-1',
+    lang: 'kr',
+    image_count: 10,
+    has_prepared: true,
+    has_ocr: false,
+    has_translation: false,
+    has_typeset: false,
+    in_dataset: false,
+    cover_url: '/adult.jpg',
+  };
+  const captures = [normalCap, adultCap];
+  const recent: RecentReadItem[] = [
+    { folder: 'adult_ch1', series: 'Secret Night', title: 'Secret Night Ch. 1', pct: 40, updated_at: '2026-12-20T10:00:00Z' },
+    { folder: 'normal_ch1', series: 'Crimson Blade', title: 'Crimson Blade Ch. 1', pct: 60, updated_at: '2026-12-20T09:00:00Z' },
+  ];
+
+  const groups = mergeLibrarySeries(captures, [], {});
+  const adultKeys = new Set(groups.filter((g) => isAdultSeries(g)).map((g) => normalizeSeriesKey(g.name)));
+  assert.equal(isAdultCapture(adultCap, adultKeys), true);
+  assert.equal(isAdultCapture(normalCap, adultKeys), false);
+
+  const normalOnly = filterContinueReadingItems(captures, recent, false, adultKeys);
+  assert.deepEqual(normalOnly.map((i) => i.chapter.folder), ['normal_ch1']);
+
+  const allItems = filterContinueReadingItems(captures, recent, true, adultKeys);
+  assert.deepEqual(allItems.map((i) => i.chapter.folder), ['adult_ch1', 'normal_ch1']);
 });

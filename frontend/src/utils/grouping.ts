@@ -1,7 +1,66 @@
-import type { CaptureSummary, LangCode, SeriesGroup } from '../types/scanflow';
+import type {
+  CaptureSummary,
+  CatalogTagEntry,
+  LangCode,
+  PersistedLibrarySeries,
+  RecentReadItem,
+  SeriesGroup,
+} from '../types/scanflow';
 import { normalizeLangCode } from './lang';
 
 export { normalizeLangCode } from './lang';
+
+export const ADULT_KEYWORDS_RE =
+  /hentai|18\+|nsfw|manhwa18|adult|drunken maniac|milf exchange|soeun|good at football|professor.*secret/i;
+
+export const CATALOG_TAG_TO_LIBRARY_LABEL: Record<string, string> = {
+  plan: 'À lire',
+  reading: 'En cours',
+  completed: 'Terminé',
+  favorite: 'Préféré',
+};
+
+export function normalizeSeriesKey(name: string): string {
+  return cleanSeriesSuffixes(name).toLowerCase().trim();
+}
+
+export function toSeriesId(name: string): string {
+  return cleanSeriesSuffixes(name)
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0600-\u06ff\uac00-\ud7af\u4e00-\u9fff]+/gi, '-');
+}
+
+export function isAdultText(text: string): boolean {
+  return ADULT_KEYWORDS_RE.test(text || '');
+}
+
+export function isAdultSeries(
+  g: Pick<SeriesGroup, 'name' | 'chapters' | 'adult' | 'sourceUrl' | 'sourceId' | 'catalogTag'>
+): boolean {
+  if (g.adult === true) return true;
+  const chaptersTxt = (g.chapters || [])
+    .map((c) => `${c.series || ''} ${c.url || ''} ${c.title || ''}`)
+    .join(' ');
+  const combined = `${g.name || ''} ${g.sourceUrl || ''} ${g.sourceId || ''} ${g.catalogTag || ''} ${chaptersTxt}`;
+  return isAdultText(combined);
+}
+
+export function isAdultCapture(
+  capture: Pick<CaptureSummary, 'series' | 'title' | 'url' | 'folder'>,
+  adultSeriesLookup?: ReadonlyMap<string, boolean> | ReadonlySet<string>
+): boolean {
+  if (adultSeriesLookup) {
+    const key = normalizeSeriesKey(extractSeriesName(capture));
+    if (adultSeriesLookup instanceof Set) {
+      if (adultSeriesLookup.has(key)) return true;
+    } else if (adultSeriesLookup instanceof Map) {
+      const hit = adultSeriesLookup.get(key);
+      if (hit !== undefined) return hit;
+    }
+  }
+  const combined = `${capture.series || ''} ${capture.title || ''} ${capture.url || ''}`;
+  return isAdultText(combined);
+}
 
 /**
  * Extracts a clean series name from either an explicit `series` field or a raw capture title/folder.
@@ -104,7 +163,7 @@ export function groupCapturesBySeries(captures: CaptureSummary[]): SeriesGroup[]
     );
     const primary = sorted[0];
     groups.push({
-      id: primary.series.toLowerCase().replace(/[^a-z0-9\u0600-\u06ff\uac00-\ud7af\u4e00-\u9fff]+/gi, '-'),
+      id: toSeriesId(primary.series),
       name: primary.series,
       lang: normalizeLangCode(primary.lang),
       coverUrl: primary.cover_url,
@@ -113,10 +172,151 @@ export function groupCapturesBySeries(captures: CaptureSummary[]): SeriesGroup[]
       totalChapters: sorted.length,
       inDatasetCount: sorted.filter((c) => c.in_dataset).length,
       translatedCount: sorted.filter((c) => c.has_translation || c.has_typeset).length,
+      sourceUrl: sorted.find((c) => c.url)?.url || undefined,
+      origin: 'local',
     });
   }
 
   return groups.sort((a, b) => b.totalChapters - a.totalChapters || a.name.localeCompare(b.name));
+}
+
+/**
+ * Merges (1) local captures, (2) persisted library series (data/library_series.json),
+ * and (3) tagged catalog entries (data/catalog_tags.json) into deduplicated SeriesGroups.
+ */
+export function mergeLibrarySeries(
+  captures: CaptureSummary[],
+  persistedSeries: PersistedLibrarySeries[] = [],
+  catalogTags: Record<string, CatalogTagEntry> = {},
+  resolveExternalCover?: (rawCover: string, sourceUrl: string) => string
+): SeriesGroup[] {
+  const byKey = new Map<string, SeriesGroup>();
+
+  for (const g of groupCapturesBySeries(captures)) {
+    const key = normalizeSeriesKey(g.name);
+    byKey.set(key, { ...g });
+  }
+
+  for (const ps of persistedSeries) {
+    const rawName = (ps.name || '').trim();
+    if (!rawName) continue;
+    const cleanName = cleanSeriesSuffixes(rawName);
+    const key = normalizeSeriesKey(cleanName);
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.isPersisted = true;
+      if (!existing.coverUrl && ps.cover_url) existing.coverUrl = ps.cover_url;
+      if (!existing.sourceUrl && ps.source_url) existing.sourceUrl = ps.source_url;
+      if (!existing.sourceId && ps.source_id) existing.sourceId = ps.source_id;
+      if (!existing.synopsis && ps.synopsis) existing.synopsis = ps.synopsis;
+      if (ps.adult) existing.adult = true;
+    } else {
+      const adult = Boolean(
+        ps.adult || isAdultText(`${cleanName} ${ps.source_url || ''} ${ps.source_id || ''}`)
+      );
+      byKey.set(key, {
+        id: toSeriesId(cleanName),
+        name: cleanName,
+        lang: normalizeLangCode(ps.lang),
+        coverUrl: ps.cover_url || '',
+        chapters: [],
+        latestChapters: [],
+        totalChapters: 0,
+        inDatasetCount: 0,
+        translatedCount: 0,
+        sourceUrl: ps.source_url || undefined,
+        sourceId: ps.source_id || undefined,
+        synopsis: ps.synopsis || undefined,
+        adult,
+        isPersisted: true,
+        origin: 'persisted',
+      });
+    }
+  }
+
+  for (const [tagKey, entry] of Object.entries(catalogTags || {})) {
+    if (!entry || !entry.tag || entry.tag === 'hidden') continue;
+    const rawTitle = (entry.title || '').trim();
+    if (!rawTitle) continue;
+    const cleanName = cleanSeriesSuffixes(rawTitle);
+    const key = normalizeSeriesKey(cleanName);
+    const entryUrl = (entry.url || (tagKey.startsWith('http') ? tagKey : '')).trim();
+    const rawCover = (entry.cover || '').trim();
+    const resolvedCover = rawCover
+      ? resolveExternalCover
+        ? resolveExternalCover(rawCover, entryUrl)
+        : rawCover
+      : '';
+    const adultFromTag = isAdultText(
+      `${cleanName} ${entryUrl} ${entry.source || ''} ${entry.tag || ''}`
+    );
+
+    const existing = byKey.get(key);
+    if (existing) {
+      if (!existing.catalogTag) existing.catalogTag = entry.tag;
+      if (!existing.catalogTagKey) existing.catalogTagKey = tagKey;
+      if (!existing.coverUrl && resolvedCover) existing.coverUrl = resolvedCover;
+      if (!existing.sourceUrl && entryUrl) existing.sourceUrl = entryUrl;
+      if (!existing.sourceId && entry.source) existing.sourceId = entry.source;
+      if (adultFromTag) existing.adult = true;
+    } else {
+      byKey.set(key, {
+        id: toSeriesId(cleanName),
+        name: cleanName,
+        lang: normalizeLangCode(entry.lang),
+        coverUrl: resolvedCover,
+        chapters: [],
+        latestChapters: [],
+        totalChapters: 0,
+        inDatasetCount: 0,
+        translatedCount: 0,
+        sourceUrl: entryUrl || undefined,
+        sourceId: entry.source || undefined,
+        adult: adultFromTag,
+        catalogTag: entry.tag,
+        catalogTagKey: tagKey,
+        isPersisted: false,
+        origin: 'tagged',
+      });
+    }
+  }
+
+  return Array.from(byKey.values()).sort(
+    (a, b) => b.totalChapters - a.totalChapters || a.name.localeCompare(b.name)
+  );
+}
+
+/**
+ * Deduplicates recent reads by series and filters by adult mode:
+ * - showAdultLibrary === true  -> BOTH normal and +18 chapters
+ * - showAdultLibrary === false -> ONLY non-+18 (normal) chapters
+ */
+export function filterContinueReadingItems(
+  captures: CaptureSummary[],
+  recentReads: RecentReadItem[],
+  showAdultLibrary: boolean,
+  adultSeriesLookup?: ReadonlyMap<string, boolean> | ReadonlySet<string>
+): Array<{ chapter: CaptureSummary; pct: number; seriesKey: string }> {
+  if (!Array.isArray(recentReads) || recentReads.length === 0) return [];
+  const byFolder = new Map(captures.map((c) => [c.folder, c]));
+  const seenSeries = new Set<string>();
+  const out: Array<{ chapter: CaptureSummary; pct: number; seriesKey: string }> = [];
+
+  for (const item of recentReads) {
+    const cap = byFolder.get(item.folder);
+    if (!cap) continue;
+    const isAdult = isAdultCapture(cap, adultSeriesLookup);
+    if (!showAdultLibrary && isAdult) continue;
+    const sKey = normalizeSeriesKey(extractSeriesName(cap));
+    if (seenSeries.has(sKey)) continue;
+    seenSeries.add(sKey);
+    out.push({
+      chapter: cap,
+      pct: Math.min(100, Math.max(0, Number(item.pct || 0))),
+      seriesKey: sKey,
+    });
+  }
+  return out;
 }
 
 export type DatasetFilterMode = 'all' | 'in_dataset' | 'not_in_dataset';

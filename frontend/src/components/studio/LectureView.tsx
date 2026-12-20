@@ -11,7 +11,7 @@ import type {
   CaptureSummary,
   PipelineJobEvent,
 } from '../../types/scanflow';
-import { formatChapterLabel } from '../../utils/grouping';
+import { extractSeriesName, formatChapterLabel } from '../../utils/grouping';
 import type { PipelineRunOptions } from './PipelineBar';
 
 export interface LectureViewProps {
@@ -37,6 +37,7 @@ export interface LectureViewProps {
   nextChapter: CaptureSummary | null;
   onSelectChapter: (chapter: CaptureSummary) => void;
   onExitLecture: () => void;
+  onBackToSeries?: (seriesName: string) => void;
   onMarkChapterRead?: () => void;
   savedPct?: number;
   onSaveReadingProgress?: (
@@ -70,6 +71,7 @@ export function LectureView({
   nextChapter,
   onSelectChapter,
   onExitLecture,
+  onBackToSeries,
   onMarkChapterRead,
   savedPct,
   onSaveReadingProgress,
@@ -209,6 +211,19 @@ export function LectureView({
       onMarkChapterRead?.();
     }
     onSelectChapter(target);
+  };
+
+  const handleFinishAndBackToSeries = () => {
+    saveNow(100);
+    if (confirmedRef.current !== chapter.folder) {
+      confirmedRef.current = chapter.folder;
+      onMarkChapterRead?.();
+    }
+    if (onBackToSeries) {
+      onBackToSeries(extractSeriesName(chapter));
+    } else {
+      onExitLecture();
+    }
   };
 
   return (
@@ -385,13 +400,21 @@ export function LectureView({
               ← Préc.
             </button>
           )}
-          {nextChapter && (
+          {nextChapter ? (
             <button
               type="button"
               onClick={() => handleConfirmAndNext(nextChapter)}
               className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
             >
               Suiv. →
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleFinishAndBackToSeries}
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+            >
+              Retour au manhwa
             </button>
           )}
         </div>
@@ -432,7 +455,16 @@ export function LectureView({
               Chapitre suivant → ({formatChapterLabel(nextChapter)})
             </button>
           ) : (
-            <span className="text-[11px] text-slate-500">Dernier chapitre disponible</span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleFinishAndBackToSeries();
+              }}
+              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold"
+            >
+              Retour au manhwa
+            </button>
           )}
           <span className="text-[10px] text-slate-500">
             Raccourcis: J/K défiler · A arabe/original · S auto-scroll · F plein écran · N/P chapitre · +/- taille

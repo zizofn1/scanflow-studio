@@ -25,6 +25,7 @@ import vault
 from core.captures_cache import get_captures_list, invalidate_captures_cache
 from core.config import CAPTURES_DIR, DEFAULT_UA, VALID_IMG_EXTS
 from core.http_images import fetch_image_bytes_smart, infer_referer
+from core.library_series import upsert_series_from_chapter_dir
 from core.models import BubblesUpdateRequest, CapturePayload, ImportChapterRequest, ImportImageItem
 from core.pipeline_runtime import (
     archive_jsons_and_purge_images,
@@ -93,6 +94,10 @@ def receive_capture(payload: CapturePayload):
             })
         atomic_write_json(meta_path, meta)
 
+    try:
+        upsert_series_from_chapter_dir(target_dir, meta)
+    except Exception as exc:
+        logger.warning("Failed to upsert library series for %s: %s", folder, exc)
     invalidate_captures_cache(folder, CAPTURES_DIR)
     return {"ok": True, "saved": str(out_path), "bytes": len(img_bytes)}
 
@@ -112,15 +117,20 @@ def _finalize_import_sync(
     req: ImportChapterRequest,
     saved_files: list,
 ) -> tuple[str | None, bool, bool]:
-    atomic_write_json(target_dir / "chapter_info.json", {
+    meta_out = {
         "title": req.title,
         "url": req.url,
         "lang": req.lang,
         "series": req.series,
         "chapter": req.chapter,
         "files": saved_files,
-    })
+    }
+    atomic_write_json(target_dir / "chapter_info.json", meta_out)
     vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
+    try:
+        upsert_series_from_chapter_dir(target_dir, meta_out, fallback_cover_url=req.cover_url or "")
+    except Exception as exc:
+        logger.warning("Failed to upsert library series for %s: %s", folder, exc)
     all_files = vault.list_vault_files(target_dir)
     custom_cover = next((c for c in ("cover.webp", "cover.jpg", "cover.png") if c in all_files), None)
     cover_url_out = f"/captures/{folder}/{custom_cover}" if custom_cover else (
@@ -378,6 +388,10 @@ def get_capture_detail(folder: str):
 def delete_capture(folder: str):
     """Rule 1: Archive all JSONs for model training and delete only the heavy images."""
     target_dir = resolve_capture_dir(folder)
+    try:
+        upsert_series_from_chapter_dir(target_dir)
+    except Exception as exc:
+        logger.warning("Failed to preserve library series before deleting %s: %s", target_dir.name, exc)
     res = archive_jsons_and_purge_images(target_dir, True)
     remove_reading_state_entry(target_dir.name)
     invalidate_captures_cache(target_dir.name, CAPTURES_DIR)

@@ -7,6 +7,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { CaptureDetail, CaptureSummary } from '../../types/scanflow';
+import { extractSeriesName, formatChapterLabel } from '../../utils/grouping';
 import { SplitCurtainViewer } from '../SplitCurtainViewer';
 
 export interface SingleViewProps {
@@ -15,6 +16,10 @@ export interface SingleViewProps {
   activePageIdx: number;
   onChangePageIdx: (updater: number | ((prev: number) => number)) => void;
   effectiveArabic: boolean;
+  prevChapter?: CaptureSummary | null;
+  nextChapter?: CaptureSummary | null;
+  onSelectChapter?: (chapter: CaptureSummary) => void;
+  onBackToSeries?: (seriesName: string) => void;
   onSaveReadingProgress?: (
     folder: string,
     payload: { pct: number; series?: string; title?: string; updated_at?: string }
@@ -30,6 +35,10 @@ export function SingleView({
   activePageIdx,
   onChangePageIdx,
   effectiveArabic,
+  prevChapter = null,
+  nextChapter = null,
+  onSelectChapter,
+  onBackToSeries,
   onSaveReadingProgress,
   onMarkChapterRead,
 }: SingleViewProps) {
@@ -127,6 +136,37 @@ export function SingleView({
       flushPendingSave();
     }, PROGRESS_DEBOUNCE_MS);
   }, [activePageIdx, chapter.folder, chapter.series, chapter.title, detail.images.length, flushPendingSave, onMarkChapterRead]);
+
+  const saveNow = useCallback(
+    (pct: number) => {
+      if (!chapter.folder) return;
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      pendingSaveRef.current = null;
+      void onSaveRef.current?.(chapter.folder, {
+        pct,
+        series: chapter.series || '',
+        title: chapter.title || chapter.folder,
+        updated_at: new Date().toISOString(),
+      });
+    },
+    [chapter.folder, chapter.series, chapter.title]
+  );
+
+  const handleConfirmAndNavigate = (target: CaptureSummary | null) => {
+    saveNow(100);
+    if (confirmedRef.current !== chapter.folder) {
+      confirmedRef.current = chapter.folder;
+      onMarkChapterRead?.();
+    }
+    if (target) {
+      onSelectChapter?.(target);
+    } else {
+      onBackToSeries?.(extractSeriesName(chapter));
+    }
+  };
 
   return (
     /* Mode 4: Single-Page Reader */
@@ -228,6 +268,46 @@ export function SingleView({
               />
             )}
           </div>
+        )}
+      </div>
+
+      {/* Bottom Prev / Next or Retour au manhwa Bar */}
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] px-4 py-2.5">
+        <button
+          type="button"
+          disabled={!prevChapter}
+          onClick={() => {
+            flushPendingSave();
+            if (prevChapter) onSelectChapter?.(prevChapter);
+          }}
+          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#23293a] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1a2030] disabled:opacity-40 whitespace-nowrap"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>{prevChapter ? `Prev (${formatChapterLabel(prevChapter)})` : 'No Previous Chapter'}</span>
+        </button>
+
+        <span className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400">
+          {detail.images.length} pages · {effectiveArabic ? 'Arabic Typeset' : 'Original Source'}
+        </span>
+
+        {nextChapter ? (
+          <button
+            type="button"
+            onClick={() => handleConfirmAndNavigate(nextChapter)}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold whitespace-nowrap"
+          >
+            <span>Next ({formatChapterLabel(nextChapter)})</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => handleConfirmAndNavigate(null)}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap"
+          >
+            <span>Retour au manhwa</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
         )}
       </div>
     </div>

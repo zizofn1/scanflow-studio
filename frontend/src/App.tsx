@@ -24,6 +24,7 @@ import type {
   StudioViewMode,
 } from './types/scanflow';
 import { startSeriesPipelineJob } from './services/api';
+import { toSeriesId } from './utils/grouping';
 import { useCaptures } from './hooks/useCaptures';
 import { REQUIRED_EXTENSION_VERSION, useExtensionVersion } from './hooks/useExtensionVersion';
 import { useHealth } from './hooks/useHealth';
@@ -334,6 +335,15 @@ export default function App() {
       }
     },
     [loadChapter, setActiveSpace]
+  );
+
+  const handleBackToSeries = useCallback(
+    (seriesName: string) => {
+      const targetId = toSeriesId(seriesName);
+      setSelectedSeriesId(targetId);
+      setActiveSpace('library', null, targetId);
+    },
+    [setActiveSpace]
   );
 
   // Restore /studio/<folder> automatically after page reload or server restart
@@ -748,6 +758,7 @@ export default function App() {
               onBackToLibrary={() => {
                 setActiveSpace('library', null, selectedSeriesId);
               }}
+              onBackToSeries={handleBackToSeries}
               onNotify={notify}
               onLog={addLog}
             />

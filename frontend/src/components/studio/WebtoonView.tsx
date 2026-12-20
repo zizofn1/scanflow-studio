@@ -9,7 +9,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import type { CaptureDetail, CaptureSummary } from '../../types/scanflow';
-import { formatChapterLabel } from '../../utils/grouping';
+import { extractSeriesName, formatChapterLabel } from '../../utils/grouping';
 import { SplitCurtainViewer } from '../SplitCurtainViewer';
 
 export interface WebtoonViewProps {
@@ -29,6 +29,7 @@ export interface WebtoonViewProps {
   nextChapter: CaptureSummary | null;
   onSelectChapter: (chapter: CaptureSummary) => void;
   onEditPage: (pageIdx: number) => void;
+  onBackToSeries?: (seriesName: string) => void;
   savedPct?: number;
   onSaveReadingProgress?: (
     folder: string,
@@ -56,6 +57,7 @@ export function WebtoonView({
   nextChapter,
   onSelectChapter,
   onEditPage,
+  onBackToSeries,
   savedPct,
   onSaveReadingProgress,
   onMarkChapterRead,
@@ -348,23 +350,39 @@ export function WebtoonView({
           {detail.images.length} pages · {effectiveArabic ? 'Arabic Typeset' : 'Original Source'}
         </span>
 
-        <button
-          type="button"
-          disabled={!nextChapter}
-          onClick={() => {
-            if (!nextChapter) return;
-            saveNow(100);
-            if (confirmedRef.current !== chapter.folder) {
-              confirmedRef.current = chapter.folder;
-              onMarkChapterRead?.();
-            }
-            onSelectChapter(nextChapter);
-          }}
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold disabled:opacity-40 whitespace-nowrap"
-        >
-          <span>{nextChapter ? `Next (${formatChapterLabel(nextChapter)})` : 'Latest Chapter'}</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+        {nextChapter ? (
+          <button
+            type="button"
+            onClick={() => {
+              saveNow(100);
+              if (confirmedRef.current !== chapter.folder) {
+                confirmedRef.current = chapter.folder;
+                onMarkChapterRead?.();
+              }
+              onSelectChapter(nextChapter);
+            }}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold whitespace-nowrap"
+          >
+            <span>Next ({formatChapterLabel(nextChapter)})</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              saveNow(100);
+              if (confirmedRef.current !== chapter.folder) {
+                confirmedRef.current = chapter.folder;
+                onMarkChapterRead?.();
+              }
+              onBackToSeries?.(extractSeriesName(chapter));
+            }}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap"
+          >
+            <span>Retour au manhwa</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
     </div>
   );

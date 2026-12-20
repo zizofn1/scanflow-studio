@@ -19,9 +19,10 @@ from core.config import (
     GLOSSARIES_DIR,
     LLAMA_SERVER_URL,
 )
+from core.library_series import seed_library_series_from_captures
 from core.pipeline_runtime import purge_expired_local_images_sync
 from core.reading_state import reconcile_reading_state_with_captures
-from routers import captures, catalog, dataset, gdrive, glossaries, pipeline_jobs, reading, settings
+from routers import captures, catalog, dataset, gdrive, glossaries, library, pipeline_jobs, reading, settings
 from sites.utils import close_browser, is_browser_warm
 
 
@@ -36,6 +37,10 @@ async def lifespan(app: FastAPI):
         await asyncio.to_thread(reconcile_reading_state_with_captures)
     except Exception as e:
         print(f"[ReadingReconcile] Startup error: {e}")
+    try:
+        await asyncio.to_thread(seed_library_series_from_captures)
+    except Exception as e:
+        print(f"[LibrarySeriesSeed] Startup error: {e}")
 
     async def _purge_loop():
         while True:
@@ -114,6 +119,7 @@ async def health_check():
 
 
 app.include_router(captures.router)
+app.include_router(library.router)
 app.include_router(reading.router)
 app.include_router(gdrive.router)
 app.include_router(pipeline_jobs.router)

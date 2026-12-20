@@ -1,6 +1,6 @@
 import { AlertTriangle, BookOpen, Heart, RefreshCw, Search } from 'lucide-react';
 import type { CaptureSummary, SeriesGroup, StudioViewMode } from '../../types/scanflow';
-import { formatChapterLabel } from '../../utils/grouping';
+import { CATALOG_TAG_TO_LIBRARY_LABEL, formatChapterLabel } from '../../utils/grouping';
 import { CoverImage } from '../CoverImage';
 
 function getChapterShortStatus(c: CaptureSummary): { label: string; tone: 'emerald' | 'indigo' | 'amber' | 'slate' } {
@@ -113,7 +113,9 @@ export function SeriesGrid({
         const isFav = series.id in favorites;
         const upd = onlineUpdates[series.id];
         const hasNew = Boolean(isFav && upd && upd.has_new);
-        const seriesTag = seriesTags[series.id];
+        const seriesTag =
+          seriesTags[series.id] ||
+          (series.catalogTag ? CATALOG_TAG_TO_LIBRARY_LABEL[series.catalogTag] || series.catalogTag : '');
         return (
           <article key={series.id} className="group flex flex-col relative">
             {/* Heart favorite button on poster corner */}
@@ -166,7 +168,9 @@ export function SeriesGrid({
               {/* Bottom hover prompt */}
               <div className="absolute bottom-2.5 inset-x-2.5 flex items-center justify-between text-[11px] text-slate-200 opacity-90">
                 <span className="tabular-nums">
-                  {series.translatedCount}/{series.totalChapters} AR
+                  {series.totalChapters > 0
+                    ? `${series.translatedCount}/${series.totalChapters} AR`
+                    : '0 local'}
                 </span>
                 {seriesTag ? (
                   <span className="px-1.5 py-0.5 rounded bg-indigo-600/85 text-white text-[10px] font-semibold">
@@ -193,39 +197,51 @@ export function SeriesGrid({
 
             {/* Latest 2 clickable chapters */}
             <div className="mt-2 space-y-1.5">
-              {series.latestChapters.map((chap) => {
-                const st = getChapterShortStatus(chap);
-                const statusTone =
-                  st.tone === 'emerald'
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : st.tone === 'indigo'
-                      ? 'text-indigo-600 dark:text-indigo-400'
-                      : st.tone === 'amber'
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : 'text-slate-500 dark:text-slate-400';
+              {series.latestChapters.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectSeries(series.id)}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-[#2a3146] bg-white/70 dark:bg-[#131722]/70 hover:border-indigo-500/60 hover:bg-slate-50 dark:hover:bg-[#1a2030] transition-colors text-left"
+                >
+                  <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 truncate">
+                    Chapitres distants →
+                  </span>
+                </button>
+              ) : (
+                series.latestChapters.map((chap) => {
+                  const st = getChapterShortStatus(chap);
+                  const statusTone =
+                    st.tone === 'emerald'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : st.tone === 'indigo'
+                        ? 'text-indigo-600 dark:text-indigo-400'
+                        : st.tone === 'amber'
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-slate-500 dark:text-slate-400';
 
-                return (
-                  <button
-                    key={chap.folder}
-                    type="button"
-                    onClick={() => onOpenChapter(chap, false)}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200/80 dark:border-[#23293a] bg-white dark:bg-[#131722] hover:border-indigo-500/50 hover:bg-slate-50 dark:hover:bg-[#1a2030] transition-colors text-left"
-                  >
-                    <span
-                      className={`text-[11px] font-semibold truncate font-mono-tabular ${
-                        readChapters?.has(chap.folder)
-                          ? 'text-rose-500 dark:text-rose-400'
-                          : 'text-slate-700 dark:text-slate-200'
-                      }`}
+                  return (
+                    <button
+                      key={chap.folder}
+                      type="button"
+                      onClick={() => onOpenChapter(chap, false)}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200/80 dark:border-[#23293a] bg-white dark:bg-[#131722] hover:border-indigo-500/50 hover:bg-slate-50 dark:hover:bg-[#1a2030] transition-colors text-left"
                     >
-                      {formatChapterLabel(chap)}
-                    </span>
-                    <span className={`text-[10px] font-bold whitespace-nowrap shrink-0 ${statusTone}`}>
-                      {st.label}
-                    </span>
-                  </button>
-                );
-              })}
+                      <span
+                        className={`text-[11px] font-semibold truncate font-mono-tabular ${
+                          readChapters?.has(chap.folder)
+                            ? 'text-rose-500 dark:text-rose-400'
+                            : 'text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {formatChapterLabel(chap)}
+                      </span>
+                      <span className={`text-[10px] font-bold whitespace-nowrap shrink-0 ${statusTone}`}>
+                        {st.label}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
             </div>
           </article>
         );

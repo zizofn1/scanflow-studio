@@ -71,6 +71,19 @@ export interface CaptureSummary {
   local_images_purged?: boolean;
 }
 
+export interface PersistedLibrarySeries {
+  name: string;
+  cover_url?: string;
+  local_cover_file?: string;
+  source_url?: string;
+  source_id?: string;
+  lang?: string;
+  adult?: boolean;
+  synopsis?: string;
+  added_at?: string;
+  updated_at?: string;
+}
+
 export interface SeriesGroup {
   id: string;
   name: string;
@@ -81,6 +94,14 @@ export interface SeriesGroup {
   totalChapters: number;
   inDatasetCount: number;
   translatedCount: number;
+  sourceUrl?: string;
+  sourceId?: string;
+  synopsis?: string;
+  adult?: boolean;
+  catalogTag?: string;
+  catalogTagKey?: string;
+  isPersisted?: boolean;
+  origin?: 'local' | 'persisted' | 'tagged';
 }
 
 export interface CaptureImageItem {

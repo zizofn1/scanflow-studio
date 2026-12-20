@@ -23,6 +23,8 @@ CATALOG_TAGS_PATH = Path("data") / "catalog_tags.json"
 SITE_HEALTH_PATH = Path("data") / "site_health.json"
 SETTINGS_PATH = Path("data") / "settings.json"
 READING_STATE_PATH = Path("data") / "reading_state.json"
+LIBRARY_SERIES_PATH = Path("data") / "library_series.json"
+SERIES_COVERS_DIR = Path("data") / "series_covers"
 CHAPTERS_CACHE_DIR = Path("data") / "cache" / "chapters"
 CHAPTERS_CACHE_TTL_SECONDS = 6 * 3600  # 6 hours
 

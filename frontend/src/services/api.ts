@@ -1,5 +1,6 @@
 export { API_BASE } from './http';
 export * from './captures';
+export * from './library';
 export * from './readingState';
 export * from './catalog';
 export * from './pipeline';
