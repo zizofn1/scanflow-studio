@@ -305,6 +305,77 @@ def _has_verified_ocr_bubbles(chapter_dir: Path) -> bool:
     )
 
 
+def inspect_chapter_vault_reclaimable(
+    chapter_dir: Path,
+    valid_exts: tuple = (".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp"),
+) -> Dict[str, Any]:
+    """Read-only inspection of redundant root raw images in a chapter (vault + loose disk).
+
+    Zero decryption: reads only the ZIP directory metadata and disk file sizes.
+    Requires both `prepared/` images and a verified `ocr_bubbles.json`.
+    """
+    if not chapter_dir.exists() or not chapter_dir.is_dir():
+        return {"has_redundant_raw": False, "redundant_raw_count": 0, "reclaimable_bytes": 0}
+    if not _has_verified_ocr_bubbles(chapter_dir):
+        return {"has_redundant_raw": False, "redundant_raw_count": 0, "reclaimable_bytes": 0}
+
+    has_prepared = False
+    raw_count = 0
+    raw_bytes = 0
+
+    vault_path = chapter_dir / VAULT_FILENAME
+    if vault_path.exists() and _is_zip_vault(vault_path):
+        try:
+            with zipfile.ZipFile(vault_path, "r") as zf:
+                for info in zf.infolist():
+                    name = info.filename
+                    ext = Path(name).suffix.lower()
+                    if ext not in valid_exts:
+                        continue
+                    if name.startswith("prepared/"):
+                        has_prepared = True
+                    elif "/" not in name and Path(name).stem.lower() != "cover":
+                        raw_count += 1
+                        raw_bytes += int(info.file_size or 0)
+        except (zipfile.BadZipFile, OSError) as exc:
+            logger.warning("Failed to inspect vault %s: %s", vault_path, exc)
+            return {"has_redundant_raw": False, "redundant_raw_count": 0, "reclaimable_bytes": 0}
+
+    prep_dir = chapter_dir / "prepared"
+    if not has_prepared and prep_dir.exists() and prep_dir.is_dir():
+        try:
+            for p in prep_dir.iterdir():
+                if p.is_file() and p.suffix.lower() in valid_exts:
+                    has_prepared = True
+                    break
+        except OSError:
+            pass
+
+    if not has_prepared:
+        return {"has_redundant_raw": False, "redundant_raw_count": 0, "reclaimable_bytes": 0}
+
+    try:
+        for p in chapter_dir.iterdir():
+            if (
+                p.is_file()
+                and p.suffix.lower() in valid_exts
+                and p.stem.lower() != "cover"
+            ):
+                raw_count += 1
+                try:
+                    raw_bytes += p.stat().st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+    return {
+        "has_redundant_raw": raw_count > 0,
+        "redundant_raw_count": raw_count,
+        "reclaimable_bytes": raw_bytes,
+    }
+
+
 def pack_chapter_vault(
     chapter_dir: Path,
     valid_exts: tuple = (".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp"),

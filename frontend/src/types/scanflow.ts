@@ -382,6 +382,46 @@ export interface SystemRestartResponse {
   exit_code: number;
 }
 
+export interface StorageBreakdown {
+  captures: {
+    bytes: number;
+    chapters: number;
+    compactable_chapters: number;
+    reclaimable_raw_bytes: number;
+    reclaimable_raw_files: number;
+  };
+  ov_cache: {
+    bytes: number;
+    files: number;
+    dead_cl_cache_count: number;
+    dead_cl_cache_bytes: number;
+    blob_count: number;
+    blob_bytes: number;
+  };
+  auto_dataset: {
+    bytes: number;
+    files: number;
+  };
+  training_dataset: {
+    bytes: number;
+    files: number;
+  };
+  jobs_state: {
+    bytes: number;
+    exists: boolean;
+  };
+  thumbs_cache: {
+    bytes: number;
+    files: number;
+  };
+  tm_cache: {
+    bytes: number;
+    entries: number;
+    exists: boolean;
+  };
+  total_tracked_bytes: number;
+}
+
 export interface CapturesDiskUsage {
   captures_dir: string;
   purge_after_days: number;
@@ -395,6 +435,65 @@ export interface CapturesDiskUsage {
   active_chapters: number;
   eligible_for_purge_count: number;
   eligible_reclaimable_bytes: number;
+  breakdown?: StorageBreakdown;
+}
+
+export interface CompactVaultChapterItem {
+  folder: string;
+  redundant_raw_count: number;
+  reclaimable_bytes: number;
+}
+
+export interface CompactVaultsResponse {
+  ok: boolean;
+  dry_run: boolean;
+  chapters_count: number;
+  redundant_files?: number;
+  removed_files?: number;
+  reclaimable_bytes: number;
+  reclaimed_bytes: number;
+  chapters?: CompactVaultChapterItem[];
+  errors?: Array<{ folder: string; error: string }>;
+}
+
+export interface PruneOvCacheResponse {
+  ok: boolean;
+  dry_run: boolean;
+  removed_files: number;
+  freed_bytes: number;
+  cache_dir: string;
+}
+
+export interface TmCacheEntry {
+  key: string;
+  src: string;
+  ar: string;
+  lang: string;
+  model: string;
+  updated_at: string;
+  legacy: boolean;
+}
+
+export interface TmCacheListResponse {
+  ok: boolean;
+  total: number;
+  filtered_total: number;
+  limit: number;
+  offset: number;
+  size_bytes: number;
+  legacy_untagged_count: number;
+  models: Record<string, number>;
+  entries: TmCacheEntry[];
+}
+
+export type TmCachePurgeMode = 'model' | 'legacy' | 'all';
+
+export interface TmCachePurgeResponse {
+  ok: boolean;
+  mode: TmCachePurgeMode;
+  model?: string | null;
+  removed: number;
+  remaining: number;
 }
 
 export interface AppSettings {

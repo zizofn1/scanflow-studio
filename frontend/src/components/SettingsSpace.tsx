@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   Check,
   Cloud,
   Cpu,
+  Database,
+  Download,
   Gauge,
   HardDrive,
   Loader2,
@@ -11,6 +14,7 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -20,23 +24,33 @@ import {
 import type {
   AppSettings,
   CapturesDiskUsage,
+  CompactVaultsResponse,
   LlamaLiveInfo,
   LlmProfileId,
   LlmProfileInfo,
   LlmSlots,
   MemoryStats,
+  PruneOvCacheResponse,
   PurgePreviewResponse,
+  TmCacheListResponse,
+  TmCachePurgeMode,
 } from '../types/scanflow';
 import {
   authorizeGDrive,
   checkHealth,
+  compactVaults,
+  deleteTmCacheEntry,
+  downloadBackupZip,
   executePurge,
   fetchGDriveStatus,
   fetchMemoryStats,
   fetchPurgePreview,
   fetchSettings,
   fetchStorageStats,
+  fetchTmCache,
   freeMemory,
+  pruneOvCache,
+  purgeTmCache,
   restartSystem,
   startLlmServer,
   updateSettings,
@@ -157,6 +171,26 @@ export function SettingsSpace({
   const [previewData, setPreviewData] = useState<PurgePreviewResponse | null>(null);
   const [executingPurge, setExecutingPurge] = useState(false);
 
+  // Vault compaction & OpenVINO dead GPU cache prune state
+  const [compactBusy, setCompactBusy] = useState(false);
+  const [compactPreview, setCompactPreview] = useState<CompactVaultsResponse | null>(null);
+  const [pruneOvBusy, setPruneOvBusy] = useState(false);
+  const [pruneOvPreview, setPruneOvPreview] = useState<PruneOvCacheResponse | null>(null);
+
+  // Backup ZIP state
+  const [downloadingBackup, setDownloadingBackup] = useState(false);
+
+  // TM Cache Manager state
+  const [tmLoading, setTmLoading] = useState(false);
+  const [tmData, setTmData] = useState<TmCacheListResponse | null>(null);
+  const [tmQuery, setTmQuery] = useState('');
+  const [tmModelFilter, setTmModelFilter] = useState('');
+  const [tmOffset, setTmOffset] = useState(0);
+  const [tmDeletingKey, setTmDeletingKey] = useState<string | null>(null);
+  const [tmPurgeConfirm, setTmPurgeConfirm] = useState<{ mode: TmCachePurgeMode; model?: string } | null>(null);
+  const [tmPurging, setTmPurging] = useState(false);
+  const TM_PAGE_SIZE = 50;
+
   // Google Drive state
   const [driveStatus, setDriveStatus] = useState<{
     installed: boolean;
@@ -188,17 +222,45 @@ export function SettingsSpace({
     setRestartRequired(Boolean(res.restart_required ?? liveMismatch));
   }, []);
 
+  const loadTmCache = useCallback(
+    async (opts?: { q?: string; model?: string; offset?: number }) => {
+      setTmLoading(true);
+      try {
+        const res = await fetchTmCache({
+          q: opts?.q ?? tmQuery,
+          model: opts?.model ?? tmModelFilter,
+          limit: TM_PAGE_SIZE,
+          offset: opts?.offset ?? tmOffset,
+        });
+        setTmData(res);
+      } catch (err) {
+        onNotify(
+          'Erreur chargement TM cache',
+          err instanceof Error ? err.message : 'Impossible de lire le cache mémoire.',
+          'error'
+        );
+      } finally {
+        setTmLoading(false);
+      }
+    },
+    [onNotify, tmModelFilter, tmOffset, tmQuery]
+  );
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [res, gdrive, mem] = await Promise.all([
+      const [res, gdrive, mem, storageRes, tmRes] = await Promise.all([
         fetchSettings(),
         fetchGDriveStatus(),
         fetchMemoryStats().catch(() => null),
+        fetchStorageStats().catch(() => null),
+        fetchTmCache({ limit: TM_PAGE_SIZE, offset: 0 }).catch(() => null),
       ]);
       applySettingsPayload(res);
+      if (storageRes) setDiskUsage(storageRes);
       setDriveStatus(gdrive);
       if (mem) setMemoryStats(mem);
+      if (tmRes) setTmData(tmRes);
     } catch (err) {
       onNotify(
         'Erreur chargement paramètres',
@@ -437,6 +499,191 @@ export function SettingsSpace({
       onNotify('Erreur purge', err instanceof Error ? err.message : 'Échec de la purge.', 'error');
     } finally {
       setExecutingPurge(false);
+    }
+  };
+
+  const handlePreviewCompactVaults = async () => {
+    if (compactBusy) return;
+    setCompactBusy(true);
+    try {
+      const res = await compactVaults(true);
+      setCompactPreview(res);
+      if (res.chapters_count === 0) {
+        onNotify('Vaults déjà compacts', 'Aucune image brute dupliquée détectée.', 'info');
+      }
+    } catch (err) {
+      onNotify(
+        'Erreur analyse vaults',
+        err instanceof Error ? err.message : 'Impossible d’analyser les vaults.',
+        'error'
+      );
+    } finally {
+      setCompactBusy(false);
+    }
+  };
+
+  const handleConfirmCompactVaults = async () => {
+    if (compactBusy) return;
+    setCompactBusy(true);
+    try {
+      const res = await compactVaults(false);
+      setCompactPreview(null);
+      const stats = await fetchStorageStats().catch(() => null);
+      if (stats) setDiskUsage(stats);
+      await onRefreshCaptures?.();
+      onLog?.(
+        'Stockage',
+        `${res.chapters_count} vault(s) compactés (${formatBytes(res.reclaimed_bytes)} libérés).`,
+        'success'
+      );
+      onNotify(
+        'Vaults compactés',
+        `${res.chapters_count} chapitre(s) traités, ${formatBytes(res.reclaimed_bytes)} libérés.`,
+        'success'
+      );
+    } catch (err) {
+      onNotify(
+        'Erreur compaction vaults',
+        err instanceof Error ? err.message : 'Impossible de compacter les vaults.',
+        'error'
+      );
+    } finally {
+      setCompactBusy(false);
+    }
+  };
+
+  const handlePreviewPruneOvCache = async () => {
+    if (pruneOvBusy) return;
+    setPruneOvBusy(true);
+    try {
+      const res = await pruneOvCache(true);
+      setPruneOvPreview(res);
+      if (res.removed_files === 0) {
+        onNotify('Cache GPU déjà propre', 'Aucun fichier .cl_cache mort détecté.', 'info');
+      }
+    } catch (err) {
+      onNotify(
+        'Erreur analyse cache OpenVINO',
+        err instanceof Error ? err.message : 'Impossible d’analyser models_ov/ov_cache/.',
+        'error'
+      );
+    } finally {
+      setPruneOvBusy(false);
+    }
+  };
+
+  const handleConfirmPruneOvCache = async () => {
+    if (pruneOvBusy) return;
+    setPruneOvBusy(true);
+    try {
+      const res = await pruneOvCache(false);
+      setPruneOvPreview(null);
+      const stats = await fetchStorageStats().catch(() => null);
+      if (stats) setDiskUsage(stats);
+      onLog?.(
+        'Stockage',
+        `${res.removed_files} fichier(s) .cl_cache supprimés (${formatBytes(res.freed_bytes)} libérés).`,
+        'success'
+      );
+      onNotify(
+        'Cache GPU OpenVINO nettoyé',
+        `${res.removed_files} fichier(s) .cl_cache retirés (${formatBytes(res.freed_bytes)} libérés).`,
+        'success'
+      );
+    } catch (err) {
+      onNotify(
+        'Erreur nettoyage OpenVINO',
+        err instanceof Error ? err.message : 'Impossible de nettoyer ov_cache.',
+        'error'
+      );
+    } finally {
+      setPruneOvBusy(false);
+    }
+  };
+
+  const handleDownloadBackup = async () => {
+    if (downloadingBackup) return;
+    setDownloadingBackup(true);
+    try {
+      const res = await downloadBackupZip();
+      onLog?.('Sauvegarde', `Export ZIP téléchargé : ${res.filename} (${formatBytes(res.size)}).`, 'success');
+      onNotify(
+        'Sauvegarde téléchargée',
+        `${res.filename} (${formatBytes(res.size)}) avec empreintes SHA-256.`,
+        'success'
+      );
+    } catch (err) {
+      onNotify(
+        'Erreur sauvegarde',
+        err instanceof Error ? err.message : 'Impossible de générer la sauvegarde ZIP.',
+        'error'
+      );
+    } finally {
+      setDownloadingBackup(false);
+    }
+  };
+
+  const handleTmSearchSubmit = async () => {
+    setTmOffset(0);
+    await loadTmCache({ q: tmQuery, model: tmModelFilter, offset: 0 });
+  };
+
+  const handleTmModelChange = async (nextModel: string) => {
+    setTmModelFilter(nextModel);
+    setTmOffset(0);
+    await loadTmCache({ q: tmQuery, model: nextModel, offset: 0 });
+  };
+
+  const handleTmPageChange = async (nextOffset: number) => {
+    const safeOffset = Math.max(0, nextOffset);
+    setTmOffset(safeOffset);
+    await loadTmCache({ q: tmQuery, model: tmModelFilter, offset: safeOffset });
+  };
+
+  const handleDeleteTmEntry = async (key: string) => {
+    if (tmDeletingKey) return;
+    setTmDeletingKey(key);
+    try {
+      await deleteTmCacheEntry(key);
+      await loadTmCache({ q: tmQuery, model: tmModelFilter, offset: tmOffset });
+      const stats = await fetchStorageStats().catch(() => null);
+      if (stats) setDiskUsage(stats);
+      onNotify('Entrée supprimée', `Clé ${key} retirée du cache TM.`, 'success');
+    } catch (err) {
+      onNotify(
+        'Erreur suppression TM',
+        err instanceof Error ? err.message : 'Impossible de supprimer cette entrée.',
+        'error'
+      );
+    } finally {
+      setTmDeletingKey(null);
+    }
+  };
+
+  const handleConfirmTmPurge = async () => {
+    if (!tmPurgeConfirm || tmPurging) return;
+    setTmPurging(true);
+    try {
+      const res = await purgeTmCache(tmPurgeConfirm.mode, tmPurgeConfirm.model);
+      setTmPurgeConfirm(null);
+      setTmOffset(0);
+      await loadTmCache({ q: tmQuery, model: tmModelFilter, offset: 0 });
+      const stats = await fetchStorageStats().catch(() => null);
+      if (stats) setDiskUsage(stats);
+      onLog?.('Cache TM', `${res.removed} entrée(s) purgées (mode: ${res.mode}).`, 'success');
+      onNotify(
+        'Cache TM purgé',
+        `${res.removed} entrée(s) supprimée(s) · ${res.remaining} restante(s).`,
+        'success'
+      );
+    } catch (err) {
+      onNotify(
+        'Erreur purge TM',
+        err instanceof Error ? err.message : 'Impossible de purger le cache TM.',
+        'error'
+      );
+    } finally {
+      setTmPurging(false);
     }
   };
 
@@ -852,6 +1099,172 @@ export function SettingsSpace({
           </div>
         </div>
 
+        {/* Detailed Storage Breakdown & Safe Disk Reclaim (FEAT-07) */}
+        {diskUsage?.breakdown && (
+          <div className="pt-3 border-t border-slate-200 dark:border-[#23293a] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-900 dark:text-white">
+                Détail du stockage
+              </div>
+              <div className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                Total suivi : {formatBytes(diskUsage.breakdown.total_tracked_bytes)}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-[11px]">
+              <div className="rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] p-2.5">
+                <div className="text-slate-500 dark:text-slate-400">captures/</div>
+                <div className="font-bold font-mono-tabular text-slate-900 dark:text-white mt-0.5">
+                  {formatBytes(diskUsage.breakdown.captures.bytes)}
+                </div>
+                <div className="text-[10px] text-amber-600 dark:text-amber-300 font-mono-tabular">
+                  {diskUsage.breakdown.captures.compactable_chapters > 0
+                    ? `${formatBytes(diskUsage.breakdown.captures.reclaimable_raw_bytes)} brut récup.`
+                    : 'Compact'}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] p-2.5">
+                <div className="text-slate-500 dark:text-slate-400">models_ov/ov_cache/</div>
+                <div className="font-bold font-mono-tabular text-slate-900 dark:text-white mt-0.5">
+                  {formatBytes(diskUsage.breakdown.ov_cache.bytes)}
+                </div>
+                <div className="text-[10px] text-amber-600 dark:text-amber-300 font-mono-tabular">
+                  {diskUsage.breakdown.ov_cache.dead_cl_cache_count} .cl_cache ({formatBytes(diskUsage.breakdown.ov_cache.dead_cl_cache_bytes)})
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] p-2.5">
+                <div className="text-slate-500 dark:text-slate-400">auto_dataset/</div>
+                <div className="font-bold font-mono-tabular text-slate-900 dark:text-white mt-0.5">
+                  {formatBytes(diskUsage.breakdown.auto_dataset.bytes)}
+                </div>
+                <div className="text-[10px] text-slate-400 font-mono-tabular">
+                  {diskUsage.breakdown.auto_dataset.files} fichier(s)
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] p-2.5">
+                <div className="text-slate-500 dark:text-slate-400">training_dataset/</div>
+                <div className="font-bold font-mono-tabular text-slate-900 dark:text-white mt-0.5">
+                  {formatBytes(diskUsage.breakdown.training_dataset.bytes)}
+                </div>
+                <div className="text-[10px] text-slate-400 font-mono-tabular">
+                  {diskUsage.breakdown.training_dataset.files} fichier(s)
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] p-2.5">
+                <div className="text-slate-500 dark:text-slate-400">jobs_state.json</div>
+                <div className="font-bold font-mono-tabular text-slate-900 dark:text-white mt-0.5">
+                  {formatBytes(diskUsage.breakdown.jobs_state.bytes)}
+                </div>
+                <div className="text-[10px] text-slate-400 font-mono-tabular">
+                  {diskUsage.breakdown.jobs_state.exists ? 'Actif' : 'Absent'}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] p-2.5">
+                <div className="text-slate-500 dark:text-slate-400">thumbs_cache</div>
+                <div className="font-bold font-mono-tabular text-slate-900 dark:text-white mt-0.5">
+                  {formatBytes(diskUsage.breakdown.thumbs_cache.bytes)}
+                </div>
+                <div className="text-[10px] text-slate-400 font-mono-tabular">
+                  {diskUsage.breakdown.thumbs_cache.files} miniature(s)
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] p-2.5 col-span-2">
+                <div className="text-slate-500 dark:text-slate-400">tm_cache.json</div>
+                <div className="font-bold font-mono-tabular text-slate-900 dark:text-white mt-0.5">
+                  {formatBytes(diskUsage.breakdown.tm_cache.bytes)}
+                </div>
+                <div className="text-[10px] text-slate-400 font-mono-tabular">
+                  {diskUsage.breakdown.tm_cache.entries} entrée(s) · modèles FP16 &amp; .blob préservés
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={compactBusy}
+                onClick={() => void handlePreviewCompactVaults()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
+              >
+                {compactBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Archive className="h-3.5 w-3.5" />}
+                <span>Compacter les vaults</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={pruneOvBusy}
+                onClick={() => void handlePreviewPruneOvCache()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
+              >
+                {pruneOvBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                <span>Nettoyer cache GPU OpenVINO mort</span>
+              </button>
+            </div>
+
+            {compactPreview && (
+              <div className="rounded-xl border border-sky-500/35 bg-sky-500/10 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sky-900 dark:text-sky-100">
+                  <strong>Aperçu compaction :</strong> {compactPreview.chapters_count} chapitre(s) avec{' '}
+                  {compactPreview.redundant_files ?? 0} image(s) brute(s) dupliquée(s) (~
+                  {formatBytes(compactPreview.reclaimable_bytes)} récupérables).{' '}
+                  <span className="opacity-80">Préserve cover.*, prepared/, translated/.</span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setCompactPreview(null)}
+                    className="px-2.5 py-1 rounded-md border border-slate-300 dark:border-[#2a3146] text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-[#1a2030]"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="button"
+                    disabled={compactBusy || compactPreview.chapters_count === 0}
+                    onClick={() => void handleConfirmCompactVaults()}
+                    className="px-3 py-1 rounded-md bg-sky-600 hover:bg-sky-500 text-white font-semibold disabled:opacity-50"
+                  >
+                    Confirmer
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {pruneOvPreview && (
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="text-amber-900 dark:text-amber-100">
+                  <strong>Aperçu cache OpenVINO :</strong> {pruneOvPreview.removed_files} fichier(s){' '}
+                  <code className="font-mono-tabular">.cl_cache</code> morts (
+                  {formatBytes(pruneOvPreview.freed_bytes)}).{' '}
+                  <span className="opacity-80">Ne touche ni .xml, ni .bin, ni .blob.</span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setPruneOvPreview(null)}
+                    className="px-2.5 py-1 rounded-md border border-slate-300 dark:border-[#2a3146] text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-[#1a2030]"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pruneOvBusy || pruneOvPreview.removed_files === 0}
+                    onClick={() => void handleConfirmPruneOvCache()}
+                    className="px-3 py-1 rounded-md bg-amber-600 hover:bg-amber-500 text-white font-semibold disabled:opacity-50"
+                  >
+                    Confirmer
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Auto-purge Controls */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 border-t border-slate-200 dark:border-[#23293a]">
           <div className="flex items-center gap-3">
@@ -914,7 +1327,297 @@ export function SettingsSpace({
         </div>
       </section>
 
-      {/* Section 4: Google Drive */}
+      {/* Section 4: Sauvegarde (Backup ZIP) */}
+      <section className="rounded-2xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <Archive className="h-4 w-4 text-indigo-400" />
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                Sauvegarde
+              </h2>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Archive ZIP légère avec empreintes SHA-256 (<code className="font-mono-tabular">manifest.json</code>).
+            </p>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
+              <div>
+                <span className="font-semibold text-emerald-600 dark:text-emerald-400">Inclus :</span>{' '}
+                <code className="font-mono-tabular">.vault_key</code>,{' '}
+                <code className="font-mono-tabular">settings.json</code>,{' '}
+                <code className="font-mono-tabular">glossary.json</code>,{' '}
+                <code className="font-mono-tabular">glossaries/</code> (public + privé),{' '}
+                <code className="font-mono-tabular">catalog_tags.json</code>,{' '}
+                <code className="font-mono-tabular">discover_sources.json</code>,{' '}
+                <code className="font-mono-tabular">chapters_index.json</code>,{' '}
+                <code className="font-mono-tabular">library_series.json</code>,{' '}
+                <code className="font-mono-tabular">reading_state.json</code>.
+              </div>
+              <div>
+                <span className="font-semibold text-rose-500">Exclus :</span>{' '}
+                captures (<code className="font-mono-tabular">data/captures/</code>), datasets et modèles (<code className="font-mono-tabular">models/</code>, <code className="font-mono-tabular">models_ov/</code>).
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={downloadingBackup}
+            onClick={() => void handleDownloadBackup()}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs disabled:opacity-60 whitespace-nowrap shrink-0"
+          >
+            {downloadingBackup ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Download className="h-4 w-4" />
+            )}
+            <span>{downloadingBackup ? 'Préparation…' : 'Télécharger la sauvegarde (.zip)'}</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Section 5: Cache Mémoire de Traduction (TM Cache Manager) */}
+      <section className="rounded-2xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Database className="h-4 w-4 text-violet-500" />
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              Cache Mémoire de Traduction
+            </h2>
+          </div>
+          <button
+            type="button"
+            disabled={tmLoading}
+            onClick={() => void loadTmCache()}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-200 dark:border-[#23293a] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1a2030] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 ${tmLoading ? 'animate-spin' : ''}`} />
+            <span>Actualiser</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-[11px]">
+          <div className="rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] p-2.5">
+            <div className="text-slate-500 dark:text-slate-400">Entrées</div>
+            <div className="text-base font-bold font-mono-tabular text-slate-900 dark:text-white mt-0.5">
+              {tmData?.total ?? 0}
+            </div>
+          </div>
+          <div className="rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] p-2.5">
+            <div className="text-slate-500 dark:text-slate-400">Taille</div>
+            <div className="text-base font-bold font-mono-tabular text-slate-900 dark:text-white mt-0.5">
+              {formatBytes(tmData?.size_bytes ?? 0)}
+            </div>
+          </div>
+          <div className="rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] p-2.5">
+            <div className="text-slate-500 dark:text-slate-400">Legacy (non tagué)</div>
+            <div className="text-base font-bold font-mono-tabular text-amber-600 dark:text-amber-300 mt-0.5">
+              {tmData?.legacy_untagged_count ?? 0}
+            </div>
+          </div>
+          <div className="rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] p-2.5">
+            <div className="text-slate-500 dark:text-slate-400">Modèles</div>
+            <div className="text-base font-bold font-mono-tabular text-slate-900 dark:text-white mt-0.5">
+              {tmData ? Object.keys(tmData.models).length : 0}
+            </div>
+          </div>
+        </div>
+
+        {/* Search & Model Filter & Purge Controls */}
+        <div className="flex flex-col sm:flex-row gap-2">
+          <div className="relative flex-1">
+            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={tmQuery}
+              onChange={(e) => setTmQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleTmSearchSubmit();
+              }}
+              placeholder="Rechercher clé, texte source ou traduction arabe…"
+              className="w-full pl-8 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] text-slate-900 dark:text-white"
+            />
+          </div>
+          <select
+            value={tmModelFilter}
+            onChange={(e) => void handleTmModelChange(e.target.value)}
+            className="px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] text-slate-900 dark:text-white"
+          >
+            <option value="">Tous les modèles</option>
+            <option value="__legacy__">
+              Legacy ({tmData?.legacy_untagged_count ?? 0})
+            </option>
+            {tmData &&
+              Object.entries(tmData.models).map(([m, count]) => (
+                <option key={m} value={m}>
+                  {m} ({count})
+                </option>
+              ))}
+          </select>
+          <button
+            type="button"
+            disabled={tmLoading}
+            onClick={() => void handleTmSearchSubmit()}
+            className="px-3 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 disabled:opacity-50"
+          >
+            Filtrer
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          {tmModelFilter && tmModelFilter !== '__legacy__' && (
+            <button
+              type="button"
+              disabled={tmPurging}
+              onClick={() => setTmPurgeConfirm({ mode: 'model', model: tmModelFilter })}
+              className="px-2.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-semibold hover:bg-amber-500/20 disabled:opacity-50"
+            >
+              Purger ce modèle ({tmModelFilter})
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={tmPurging || (tmData?.legacy_untagged_count ?? 0) === 0}
+            onClick={() => setTmPurgeConfirm({ mode: 'legacy' })}
+            className="px-2.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-semibold hover:bg-amber-500/20 disabled:opacity-50"
+          >
+            Purger legacy ({tmData?.legacy_untagged_count ?? 0})
+          </button>
+          <button
+            type="button"
+            disabled={tmPurging || (tmData?.total ?? 0) === 0}
+            onClick={() => setTmPurgeConfirm({ mode: 'all' })}
+            className="px-2.5 py-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-300 font-semibold hover:bg-rose-500/20 disabled:opacity-50"
+          >
+            Tout vider
+          </button>
+        </div>
+
+        {tmPurgeConfirm && (
+          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+            <div className="text-rose-900 dark:text-rose-100">
+              {tmPurgeConfirm.mode === 'all'
+                ? `Supprimer toutes les ${tmData?.total ?? 0} entrées du cache TM ?`
+                : tmPurgeConfirm.mode === 'legacy'
+                  ? `Supprimer toutes les ${tmData?.legacy_untagged_count ?? 0} entrées legacy (non taguées) ?`
+                  : `Supprimer toutes les entrées du modèle "${tmPurgeConfirm.model}" ?`}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setTmPurgeConfirm(null)}
+                className="px-2.5 py-1 rounded-md border border-slate-300 dark:border-[#2a3146] text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-[#1a2030]"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={tmPurging}
+                onClick={() => void handleConfirmTmPurge()}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-semibold disabled:opacity-50"
+              >
+                {tmPurging && <Loader2 className="h-3 w-3 animate-spin" />}
+                <span>Confirmer</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Paginated Entry List */}
+        <div className="rounded-xl border border-slate-200 dark:border-[#23293a] divide-y divide-slate-200 dark:divide-[#23293a] max-h-96 overflow-y-auto text-xs">
+          {tmLoading && !tmData ? (
+            <div className="flex items-center justify-center py-8 text-slate-400 gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>Chargement du cache…</span>
+            </div>
+          ) : !tmData || tmData.entries.length === 0 ? (
+            <div className="py-8 text-center text-slate-400">
+              Aucune entrée trouvée.
+            </div>
+          ) : (
+            tmData.entries.map((entry) => (
+              <div
+                key={entry.key}
+                className="p-3 flex items-start justify-between gap-3 hover:bg-slate-50 dark:hover:bg-[#0f131f]"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span className="font-mono-tabular px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-[#1a2030] text-slate-600 dark:text-slate-300">
+                      {entry.key}
+                    </span>
+                    {entry.legacy ? (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold">
+                        Legacy
+                      </span>
+                    ) : (
+                      <span className="px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-700 dark:text-violet-300 font-semibold">
+                        {entry.model}
+                      </span>
+                    )}
+                    {entry.lang && (
+                      <span className="uppercase font-mono-tabular px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-[#1a2030] text-slate-500">
+                        {entry.lang}
+                      </span>
+                    )}
+                    {entry.updated_at && (
+                      <span className="font-mono-tabular text-slate-400">{entry.updated_at}</span>
+                    )}
+                  </div>
+                  {entry.src && (
+                    <div className="text-slate-600 dark:text-slate-300 truncate">{entry.src}</div>
+                  )}
+                  <div dir="rtl" className="text-right font-medium text-slate-900 dark:text-white break-words">
+                    {entry.ar}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  title="Supprimer cette entrée"
+                  disabled={tmDeletingKey === entry.key}
+                  onClick={() => void handleDeleteTmEntry(entry.key)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 disabled:opacity-50 shrink-0"
+                >
+                  {tmDeletingKey === entry.key ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Pagination Controls */}
+        {tmData && tmData.filtered_total > TM_PAGE_SIZE && (
+          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
+            <span>
+              {tmOffset + 1}–{Math.min(tmOffset + TM_PAGE_SIZE, tmData.filtered_total)} sur{' '}
+              {tmData.filtered_total}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={tmLoading || tmOffset === 0}
+                onClick={() => void handleTmPageChange(tmOffset - TM_PAGE_SIZE)}
+                className="px-2.5 py-1 rounded border border-slate-200 dark:border-[#23293a] hover:bg-slate-50 dark:hover:bg-[#1a2030] disabled:opacity-40"
+              >
+                Précédent
+              </button>
+              <button
+                type="button"
+                disabled={tmLoading || tmOffset + TM_PAGE_SIZE >= tmData.filtered_total}
+                onClick={() => void handleTmPageChange(tmOffset + TM_PAGE_SIZE)}
+                className="px-2.5 py-1 rounded border border-slate-200 dark:border-[#23293a] hover:bg-slate-50 dark:hover:bg-[#1a2030] disabled:opacity-40"
+              >
+                Suivant
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Section 6: Google Drive */}
       <section className="rounded-2xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">

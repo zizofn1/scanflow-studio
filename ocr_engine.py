@@ -60,12 +60,62 @@ def clear_openvino_caches() -> int:
     return cleared
 
 
-def prune_dead_ov_gpu_cache(models_dir: str = "models_ov") -> Dict[str, Any]:
-    """Remove unused Intel GPU OpenCL kernel cache files (*.cl_cache) from ov_cache."""
+def inspect_ov_cache(models_dir: str = "models_ov") -> Dict[str, Any]:
+    """Read-only inspection of models_ov/ov_cache/ separating dead .cl_cache from active .blob files."""
+    cache_dir = Path(models_dir) / "ov_cache"
+    if not cache_dir.exists() or not cache_dir.is_dir():
+        return {
+            "total_bytes": 0,
+            "total_files": 0,
+            "dead_cl_cache_count": 0,
+            "dead_cl_cache_bytes": 0,
+            "blob_count": 0,
+            "blob_bytes": 0,
+            "cache_dir": str(cache_dir),
+        }
+    total_bytes = 0
+    total_files = 0
+    dead_count = 0
+    dead_bytes = 0
+    blob_count = 0
+    blob_bytes = 0
+    for p in cache_dir.rglob("*"):
+        if not p.is_file():
+            continue
+        try:
+            sz = p.stat().st_size
+        except OSError:
+            continue
+        total_files += 1
+        total_bytes += sz
+        suf = p.suffix.lower()
+        if suf == ".cl_cache":
+            dead_count += 1
+            dead_bytes += sz
+        elif suf == ".blob":
+            blob_count += 1
+            blob_bytes += sz
+    return {
+        "total_bytes": total_bytes,
+        "total_files": total_files,
+        "dead_cl_cache_count": dead_count,
+        "dead_cl_cache_bytes": dead_bytes,
+        "blob_count": blob_count,
+        "blob_bytes": blob_bytes,
+        "cache_dir": str(cache_dir),
+    }
+
+
+def prune_dead_ov_gpu_cache(models_dir: str = "models_ov", dry_run: bool = False) -> Dict[str, Any]:
+    """Remove unused Intel GPU OpenCL kernel cache files (*.cl_cache) from ov_cache.
+
+    Never touches *.xml, *.bin, or *.blob files.
+    """
     cache_dir = Path(models_dir) / "ov_cache"
     if not cache_dir.exists():
         return {
             "ok": True,
+            "dry_run": dry_run,
             "removed_files": 0,
             "freed_bytes": 0,
             "cache_dir": str(cache_dir),
@@ -77,13 +127,15 @@ def prune_dead_ov_gpu_cache(models_dir: str = "models_ov") -> Dict[str, Any]:
             continue
         try:
             sz = p.stat().st_size
-            p.unlink()
+            if not dry_run:
+                p.unlink()
             removed += 1
             freed_bytes += sz
         except OSError:
             continue
     return {
         "ok": True,
+        "dry_run": dry_run,
         "removed_files": removed,
         "freed_bytes": freed_bytes,
         "cache_dir": str(cache_dir),

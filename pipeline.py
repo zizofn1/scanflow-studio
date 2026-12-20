@@ -187,7 +187,9 @@ def run_translate_stage(
                     results[i] = fixed
                     if tm_cache is not None and fixed["ar"].strip() and not fixed["needs_review"]:
                         with tm_lock:
-                            tm_cache[tr.tm_key(tasks[i][5], fixed["src"], model=model_id)] = fixed["ar"]
+                            tm_cache[tr.tm_key(tasks[i][5], fixed["src"], model=model_id)] = tr.make_tm_entry(
+                                fixed["src"], fixed["ar"], lang=tasks[i][5], model=model_id
+                            )
 
     for g_idx, p_idx, b_idx, _, _, _ in tasks:
         res = results[g_idx]

@@ -177,7 +177,9 @@ def run_translate_sync(
                     if bypass_tm and base_res and base_res.get("ar", "").strip() and not base_res.get("needs_review"):
                         rep_b_lang = key[0]
                         with tm_lock:
-                            tm_cache[tr.tm_key(rep_b_lang, base_res["src"], model=model_id)] = base_res["ar"]
+                            tm_cache[tr.tm_key(rep_b_lang, base_res["src"], model=model_id)] = tr.make_tm_entry(
+                                base_res["src"], base_res["ar"], lang=rep_b_lang, model=model_id
+                            )
                     for idx_copy in unique_groups[key]:
                         r_copy = dict(base_res)
                         r_copy["id"] = idx_copy
@@ -228,7 +230,9 @@ def run_translate_sync(
                             results[i] = fixed
                             if fixed["ar"].strip() and not fixed["needs_review"]:
                                 with tm_lock:
-                                    tm_cache[tr.tm_key(tasks[i][5], fixed["src"], model=model_id)] = fixed["ar"]
+                                    tm_cache[tr.tm_key(tasks[i][5], fixed["src"], model=model_id)] = tr.make_tm_entry(
+                                        fixed["src"], fixed["ar"], lang=tasks[i][5], model=model_id
+                                    )
                     finally:
                         for pending in fix_map:
                             pending.cancel()

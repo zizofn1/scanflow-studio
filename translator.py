@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 # Fix Unicode printing on Windows CMD/PowerShell
@@ -484,7 +484,48 @@ def tm_key(lang: str, text: str, model: str = "") -> str:
     return hashlib.sha256(f"{model_tag}:{lang}:{text.strip()}".encode("utf-8")).hexdigest()[:16]
 
 
-def load_json_dict(path: Optional[str]) -> Dict[str, str]:
+def tm_entry_ar(val: Any) -> str:
+    if isinstance(val, str):
+        return val
+    if isinstance(val, dict):
+        return str(val.get("ar") or "")
+    return ""
+
+
+def make_tm_entry(src: str, ar: str, lang: str = "", model: str = "") -> Dict[str, Any]:
+    return {
+        "src": src,
+        "ar": ar,
+        "lang": (lang or "").strip().lower(),
+        "model": (model or "default").strip(),
+        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+
+def normalize_tm_entry(key: str, val: Any) -> Dict[str, Any]:
+    if isinstance(val, dict):
+        model_str = str(val.get("model") or "").strip()
+        return {
+            "key": key,
+            "src": str(val.get("src") or ""),
+            "ar": str(val.get("ar") or ""),
+            "lang": str(val.get("lang") or ""),
+            "model": model_str,
+            "updated_at": str(val.get("updated_at") or ""),
+            "legacy": not bool(model_str),
+        }
+    return {
+        "key": key,
+        "src": "",
+        "ar": str(val or ""),
+        "lang": "",
+        "model": "",
+        "updated_at": "",
+        "legacy": True,
+    }
+
+
+def load_json_dict(path: Optional[str]) -> Dict[str, Any]:
     if not path:
         return {}
     if Path(path).name == "tm_cache.json":
@@ -498,7 +539,7 @@ def load_json_dict(path: Optional[str]) -> Dict[str, str]:
         return {}
 
 
-def save_json_dict(path: str, data: Dict[str, str]) -> None:
+def save_json_dict(path: str, data: Dict[str, Any]) -> None:
     from core.storage import atomic_write_json
 
     if Path(path).name == "tm_cache.json":
@@ -506,7 +547,7 @@ def save_json_dict(path: str, data: Dict[str, str]) -> None:
     target = Path(path)
     with _TM_CACHE_LOCK:
         target.parent.mkdir(parents=True, exist_ok=True)
-        existing: Dict[str, str] = {}
+        existing: Dict[str, Any] = {}
         if target.exists():
             try:
                 loaded = json.loads(target.read_text(encoding="utf-8"))
@@ -516,6 +557,78 @@ def save_json_dict(path: str, data: Dict[str, str]) -> None:
                 existing = {}
         merged = {**existing, **(data or {})}
         atomic_write_json(target, merged)
+
+
+def delete_tm_cache_entry(path: Optional[str], key: str) -> bool:
+    from core.storage import atomic_write_json
+
+    target = Path(ensure_tm_cache_path(path or DEFAULT_TM_CACHE_PATH))
+    with _TM_CACHE_LOCK:
+        if not target.exists():
+            return False
+        try:
+            existing = json.loads(target.read_text(encoding="utf-8"))
+            if not isinstance(existing, dict):
+                return False
+        except (OSError, ValueError):
+            return False
+        if key not in existing:
+            return False
+        existing.pop(key, None)
+        atomic_write_json(target, existing)
+        return True
+
+
+def purge_tm_cache(path: Optional[str], mode: str, model: Optional[str] = None) -> Dict[str, Any]:
+    from core.storage import atomic_write_json
+
+    if mode not in ("model", "legacy", "all"):
+        raise ValueError(f"Unsupported purge mode: {mode}")
+    target_model = (model or "").strip().lower()
+    if mode == "model" and not target_model:
+        raise ValueError("Model name is required when mode='model'")
+
+    target = Path(ensure_tm_cache_path(path or DEFAULT_TM_CACHE_PATH))
+    with _TM_CACHE_LOCK:
+        existing: Dict[str, Any] = {}
+        if target.exists():
+            try:
+                loaded = json.loads(target.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except (OSError, ValueError):
+                existing = {}
+
+        if mode == "all":
+            kept: Dict[str, Any] = {}
+        elif mode == "legacy":
+            kept = {
+                k: v
+                for k, v in existing.items()
+                if isinstance(v, dict) and bool(str(v.get("model") or "").strip())
+            }
+        else:  # mode == "model"
+            kept = {
+                k: v
+                for k, v in existing.items()
+                if not (
+                    isinstance(v, dict)
+                    and str(v.get("model") or "").strip().lower() == target_model
+                )
+            }
+
+        removed = len(existing) - len(kept)
+        if target.exists() or len(existing) > 0:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(target, kept)
+
+        return {
+            "ok": True,
+            "mode": mode,
+            "model": model,
+            "removed": removed,
+            "remaining": len(kept),
+        }
 
 
 _ARABIC_SANITIZE_RULES = (
@@ -596,7 +709,7 @@ def translate_one_instrumented(
     use_context: bool,
     max_ctx_chars: int,
     glossary: Optional[Dict[str, str]] = None,
-    tm_cache: Optional[Dict[str, str]] = None,
+    tm_cache: Optional[Dict[str, Any]] = None,
     tm_lock: Optional[threading.Lock] = None,
     model: str = "",
 ) -> dict:
@@ -643,9 +756,9 @@ def translate_one_instrumented(
     if tm_cache is not None and cache_k is not None:
         if tm_lock:
             with tm_lock:
-                cached_ar = tm_cache.get(cache_k)
+                cached_ar = tm_entry_ar(tm_cache.get(cache_k))
         else:
-            cached_ar = tm_cache.get(cache_k)
+            cached_ar = tm_entry_ar(tm_cache.get(cache_k))
         if cached_ar:
             return {
                 "id": idx,
@@ -705,11 +818,12 @@ def translate_one_instrumented(
             needs_review = True
 
         if tm_cache is not None and cache_k is not None and ar.strip() and not needs_review:
+            entry = make_tm_entry(src_text, ar, lang=lang, model=model)
             if tm_lock:
                 with tm_lock:
-                    tm_cache[cache_k] = ar
+                    tm_cache[cache_k] = entry
             else:
-                tm_cache[cache_k] = ar
+                tm_cache[cache_k] = entry
 
         usage = data.get("usage", {})
         timings = data.get("timings", {})
@@ -755,7 +869,7 @@ def translate_batch_instrumented(
     lang: str,
     max_ctx_chars: int,
     glossary: Optional[Dict[str, str]] = None,
-    tm_cache: Optional[Dict[str, str]] = None,
+    tm_cache: Optional[Dict[str, Any]] = None,
     tm_lock: Optional[threading.Lock] = None,
     model: str = "",
 ) -> List[dict]:
@@ -822,11 +936,12 @@ def translate_batch_instrumented(
         else:
             if tm_cache is not None:
                 cache_k = tm_key(lang, src_text, model=model)
+                entry = make_tm_entry(src_text, ar, lang=lang, model=model)
                 if tm_lock:
                     with tm_lock:
-                        tm_cache[cache_k] = ar
+                        tm_cache[cache_k] = entry
                 else:
-                    tm_cache[cache_k] = ar
+                    tm_cache[cache_k] = entry
             out_results.append({
                 "id": idx,
                 "src": src_text,

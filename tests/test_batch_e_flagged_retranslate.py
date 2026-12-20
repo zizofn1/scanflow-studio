@@ -172,7 +172,7 @@ def test_translate_flagged_only_preserves_clean_and_user_bypasses_tm_and_returns
 
     # Stale TM entry was refreshed with the new clean translation
     refreshed_tm = json.loads(tm_path.read_text(encoding="utf-8"))
-    assert refreshed_tm[stale_key] == "ترجمة جديدة من النموذج"
+    assert tr.tm_entry_ar(refreshed_tm[stale_key]) == "ترجمة جديدة من النموذج"
 
 
 def test_translate_flagged_only_zero_eligible_is_noop_without_llm(tmp_path, monkeypatch):

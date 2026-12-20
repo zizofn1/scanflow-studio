@@ -82,7 +82,9 @@ def test_fix01_tm_key_and_translate_isolate_models():
     assert miss["ar"] == "ترجمة كبيرة"
     assert pool.calls == 1
     assert cache[k_small] == "ترجمة صغيرة"
-    assert cache[k_large] == "ترجمة كبيرة"
+    assert isinstance(cache[k_large], dict)
+    assert tr.tm_entry_ar(cache[k_large]) == "ترجمة كبيرة"
+    assert cache[k_large]["model"] == "Hy-MT3-7B"
 
 
 def test_fix01_save_json_dict_merges_existing_entries(tmp_path, monkeypatch):

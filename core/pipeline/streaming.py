@@ -351,7 +351,9 @@ def run_streaming_pipeline_sync(
                             )
                             if res["ar"].strip() and not res.get("needs_review"):
                                 with tm_lock:
-                                    tm_cache[tr.tm_key(b_lang, txt, model=model_id)] = res["ar"]
+                                    tm_cache[tr.tm_key(b_lang, txt, model=model_id)] = tr.make_tm_entry(
+                                        txt, res["ar"], lang=b_lang, model=model_id
+                                    )
                             break
                 bubble["translation"] = res["ar"] if res else ""
                 bubble["needs_review"] = bool(res.get("needs_review")) if res else True

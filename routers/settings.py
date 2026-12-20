@@ -1,15 +1,38 @@
-"""Settings, LLM profile/speed selection, memory control, restart, disk usage, and purge router."""
+"""Settings, LLM profile/speed selection, memory control, restart, disk usage, backup, TM cache, and purge router."""
 
 import asyncio
+import hashlib
+import json
+import tempfile
 import threading
-from typing import Literal, Optional
+import time
+import zipfile
+from pathlib import Path
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
+import translator as tr
+import vault
 from core.captures_cache import invalidate_captures_cache
-from core.config import CAPTURES_DIR, LLAMA_SERVER_URL
+from core.config import (
+    AUTO_DATASET_DIR,
+    CAPTURES_DIR,
+    CATALOG_TAGS_PATH,
+    CHAPTERS_INDEX_PATH,
+    DATASET_DIR,
+    DISCOVER_SOURCES_PATH,
+    GLOSSARIES_DIR,
+    LIBRARY_SERIES_PATH,
+    LLAMA_SERVER_URL,
+    READING_STATE_PATH,
+    SETTINGS_PATH,
+    THUMBS_CACHE_DIR,
+)
 from core.llama_manager import (
     RESTART_EXIT_CODE,
     get_memory_stats,
@@ -19,6 +42,7 @@ from core.llama_manager import (
     trim_process_memory,
 )
 from core.pipeline_runtime import (
+    JOBS_STATE_PATH,
     get_captures_disk_usage_sync,
     is_any_pipeline_job_active,
     preview_purge_local_images_sync,
@@ -31,8 +55,13 @@ from core.settings import (
     load_settings,
     save_settings,
 )
+from ocr_engine import inspect_ov_cache, prune_dead_ov_gpu_cache
 
 router = APIRouter()
+
+VAULT_KEY_PATH = vault.VAULT_KEY_PATH
+ROOT_GLOSSARY_PATH = Path("glossary.json")
+OV_MODELS_DIR = Path("models_ov")
 
 _ACTIVE_JOB_MSG = (
     "Une tâche OCR ou de traduction est en cours. Patientez ou annulez-la avant de continuer."
@@ -49,6 +78,11 @@ class SettingsUpdateRequest(BaseModel):
 class SystemRestartRequest(BaseModel):
     llm_profile: Optional[Literal["turbo", "q8", "quality"]] = None
     llm_slots: Optional[Literal[2, 4, 6]] = None
+
+
+class TmCachePurgeRequest(BaseModel):
+    mode: Literal["model", "legacy", "all"]
+    model: Optional[str] = None
 
 
 def _assert_no_active_jobs() -> None:
@@ -214,10 +248,353 @@ async def restart_system_endpoint(req: Optional[SystemRestartRequest] = None):
     }
 
 
+def _dir_stats(path: Path) -> Tuple[int, int]:
+    """Return (total_bytes, file_count) for a directory tree safely."""
+    if not path.exists() or not path.is_dir():
+        return 0, 0
+    total_bytes = 0
+    file_count = 0
+    for p in path.rglob("*"):
+        if not p.is_file():
+            continue
+        try:
+            total_bytes += p.stat().st_size
+            file_count += 1
+        except OSError:
+            continue
+    return total_bytes, file_count
+
+
+def _build_storage_breakdown_sync() -> Dict[str, Any]:
+    """Compute detailed disk breakdown across captures, OV cache, datasets, jobs, thumbs, and TM cache."""
+    cap_bytes, _cap_files = _dir_stats(CAPTURES_DIR)
+    cap_chapters = 0
+    compactable_chapters = 0
+    reclaimable_raw_bytes = 0
+    reclaimable_raw_files = 0
+    if CAPTURES_DIR.exists() and CAPTURES_DIR.is_dir():
+        for d in CAPTURES_DIR.iterdir():
+            if not d.is_dir():
+                continue
+            cap_chapters += 1
+            insp = vault.inspect_chapter_vault_reclaimable(d)
+            if insp["has_redundant_raw"]:
+                compactable_chapters += 1
+                reclaimable_raw_bytes += insp["reclaimable_bytes"]
+                reclaimable_raw_files += insp["redundant_raw_count"]
+
+    ov_info = inspect_ov_cache(str(OV_MODELS_DIR))
+    auto_bytes, auto_files = _dir_stats(AUTO_DATASET_DIR)
+    train_bytes, train_files = _dir_stats(DATASET_DIR)
+    thumbs_bytes, thumbs_files = _dir_stats(THUMBS_CACHE_DIR)
+
+    jobs_exists = JOBS_STATE_PATH.exists() and JOBS_STATE_PATH.is_file()
+    jobs_bytes = JOBS_STATE_PATH.stat().st_size if jobs_exists else 0
+
+    tm_path = Path(tr.ensure_tm_cache_path(tr.DEFAULT_TM_CACHE_PATH))
+    tm_exists = tm_path.exists() and tm_path.is_file()
+    tm_bytes = tm_path.stat().st_size if tm_exists else 0
+    tm_entries = 0
+    if tm_exists:
+        tm_data = tr.load_json_dict(str(tm_path))
+        tm_entries = len(tm_data)
+
+    total_tracked = (
+        cap_bytes
+        + ov_info["total_bytes"]
+        + auto_bytes
+        + train_bytes
+        + jobs_bytes
+        + thumbs_bytes
+        + tm_bytes
+    )
+
+    return {
+        "captures": {
+            "bytes": cap_bytes,
+            "chapters": cap_chapters,
+            "compactable_chapters": compactable_chapters,
+            "reclaimable_raw_bytes": reclaimable_raw_bytes,
+            "reclaimable_raw_files": reclaimable_raw_files,
+        },
+        "ov_cache": {
+            "bytes": ov_info["total_bytes"],
+            "files": ov_info["total_files"],
+            "dead_cl_cache_count": ov_info["dead_cl_cache_count"],
+            "dead_cl_cache_bytes": ov_info["dead_cl_cache_bytes"],
+            "blob_count": ov_info["blob_count"],
+            "blob_bytes": ov_info["blob_bytes"],
+        },
+        "auto_dataset": {"bytes": auto_bytes, "files": auto_files},
+        "training_dataset": {"bytes": train_bytes, "files": train_files},
+        "jobs_state": {"bytes": jobs_bytes, "exists": jobs_exists},
+        "thumbs_cache": {"bytes": thumbs_bytes, "files": thumbs_files},
+        "tm_cache": {"bytes": tm_bytes, "entries": tm_entries, "exists": tm_exists},
+        "total_tracked_bytes": total_tracked,
+    }
+
+
+def _collect_backup_files() -> List[Tuple[str, Path]]:
+    """Collect whitelisted config/metadata files for backup ZIP (excludes captures & models)."""
+    static_items: List[Tuple[str, Path]] = [
+        ("data/.vault_key", VAULT_KEY_PATH),
+        ("data/settings.json", SETTINGS_PATH),
+        ("glossary.json", ROOT_GLOSSARY_PATH),
+        ("data/catalog_tags.json", CATALOG_TAGS_PATH),
+        ("data/discover_sources.json", DISCOVER_SOURCES_PATH),
+        ("data/chapters_index.json", CHAPTERS_INDEX_PATH),
+        ("data/library_series.json", LIBRARY_SERIES_PATH),
+        ("data/reading_state.json", READING_STATE_PATH),
+    ]
+    out: List[Tuple[str, Path]] = []
+    for arcname, path in static_items:
+        if path.exists() and path.is_file():
+            out.append((arcname, path))
+
+    if GLOSSARIES_DIR.exists() and GLOSSARIES_DIR.is_dir():
+        for p in sorted(GLOSSARIES_DIR.rglob("*")):
+            if not p.is_file() or p.suffix.lower() == ".tmp":
+                continue
+            rel = p.relative_to(GLOSSARIES_DIR).as_posix()
+            out.append((f"glossaries/{rel}", p))
+
+    return out
+
+
+def _build_backup_zip_spool() -> Tuple[Any, str]:
+    """Create a SpooledTemporaryFile ZIP containing whitelisted config/metadata files + manifest.json."""
+    files = _collect_backup_files()
+    stamp = time.strftime("%Y%m%d_%H%M", time.localtime())
+    filename = f"scanflow_backup_{stamp}.zip"
+
+    spool = tempfile.SpooledTemporaryFile(max_size=16 * 1024 * 1024)
+    manifest_entries: List[Dict[str, Any]] = []
+    total_bytes = 0
+
+    try:
+        with zipfile.ZipFile(spool, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for arcname, path in files:
+                try:
+                    raw = path.read_bytes()
+                except OSError:
+                    continue
+                sha = hashlib.sha256(raw).hexdigest()
+                zf.writestr(arcname, raw)
+                manifest_entries.append(
+                    {
+                        "path": arcname,
+                        "size_bytes": len(raw),
+                        "sha256": sha,
+                    }
+                )
+                total_bytes += len(raw)
+
+            manifest = {
+                "version": 1,
+                "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "file_count": len(manifest_entries),
+                "total_bytes": total_bytes,
+                "files": manifest_entries,
+            }
+            zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
+        spool.seek(0)
+        return spool, filename
+    except Exception:
+        spool.close()
+        raise
+
+
+def _iter_spool(spool: Any, chunk_size: int = 64 * 1024):
+    while True:
+        chunk = spool.read(chunk_size)
+        if not chunk:
+            break
+        yield chunk
+
+
 @router.get("/api/settings/storage")
 async def get_storage_stats_endpoint():
-    stats = await asyncio.to_thread(get_captures_disk_usage_sync)
-    return {"ok": True, **stats}
+    stats, breakdown = await asyncio.gather(
+        asyncio.to_thread(get_captures_disk_usage_sync),
+        asyncio.to_thread(_build_storage_breakdown_sync),
+    )
+    return {"ok": True, **stats, "breakdown": breakdown}
+
+
+@router.post("/api/settings/storage/compact-vaults")
+async def compact_vaults_endpoint(dry_run: bool = Query(default=True)):
+    if not dry_run:
+        _assert_no_active_jobs()
+
+    def _run() -> Dict[str, Any]:
+        candidates: List[Dict[str, Any]] = []
+        total_raw_files = 0
+        total_reclaimable = 0
+
+        if CAPTURES_DIR.exists() and CAPTURES_DIR.is_dir():
+            for d in sorted(CAPTURES_DIR.iterdir()):
+                if not d.is_dir():
+                    continue
+                insp = vault.inspect_chapter_vault_reclaimable(d)
+                if insp["has_redundant_raw"]:
+                    candidates.append(
+                        {
+                            "folder": d.name,
+                            "redundant_raw_count": insp["redundant_raw_count"],
+                            "reclaimable_bytes": insp["reclaimable_bytes"],
+                        }
+                    )
+                    total_raw_files += insp["redundant_raw_count"]
+                    total_reclaimable += insp["reclaimable_bytes"]
+
+        if dry_run:
+            return {
+                "ok": True,
+                "dry_run": True,
+                "chapters_count": len(candidates),
+                "redundant_files": total_raw_files,
+                "reclaimable_bytes": total_reclaimable,
+                "reclaimed_bytes": 0,
+                "chapters": candidates,
+            }
+
+        compacted = 0
+        removed_files = 0
+        reclaimed_bytes = 0
+        errors: List[Dict[str, str]] = []
+
+        for item in candidates:
+            d = CAPTURES_DIR / item["folder"]
+            if not d.exists() or not d.is_dir():
+                continue
+            try:
+                before_bytes, _ = _dir_stats(d)
+                res = vault.pack_chapter_vault(d, drop_root_raw_if_prepared=True)
+                after_bytes, _ = _dir_stats(d)
+                reclaimed_bytes += max(0, before_bytes - after_bytes)
+                removed_files += int(res.get("dropped_raw", 0))
+                compacted += 1
+            except Exception as exc:
+                errors.append({"folder": item["folder"], "error": str(exc)})
+
+        if compacted > 0:
+            invalidate_captures_cache(None, CAPTURES_DIR)
+
+        return {
+            "ok": True,
+            "dry_run": False,
+            "chapters_count": compacted,
+            "removed_files": removed_files,
+            "reclaimable_bytes": total_reclaimable,
+            "reclaimed_bytes": reclaimed_bytes,
+            "errors": errors,
+        }
+
+    return await asyncio.to_thread(_run)
+
+
+@router.post("/api/settings/storage/prune-ov-cache")
+async def prune_ov_cache_endpoint(dry_run: bool = Query(default=True)):
+    return await asyncio.to_thread(prune_dead_ov_gpu_cache, str(OV_MODELS_DIR), dry_run)
+
+
+@router.get("/api/settings/backup/export")
+async def export_backup_endpoint():
+    spool, filename = await asyncio.to_thread(_build_backup_zip_spool)
+    return StreamingResponse(
+        _iter_spool(spool),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        background=BackgroundTask(spool.close),
+    )
+
+
+@router.get("/api/settings/tm-cache")
+async def list_tm_cache_endpoint(
+    q: str = Query(default=""),
+    model: str = Query(default=""),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    def _query() -> Dict[str, Any]:
+        tm_path = Path(tr.ensure_tm_cache_path(tr.DEFAULT_TM_CACHE_PATH))
+        size_bytes = tm_path.stat().st_size if tm_path.exists() and tm_path.is_file() else 0
+        raw = tr.load_json_dict(str(tm_path))
+
+        models_counts: Dict[str, int] = {}
+        legacy_count = 0
+        normalized: List[Dict[str, Any]] = []
+
+        for k, v in raw.items():
+            entry = tr.normalize_tm_entry(k, v)
+            normalized.append(entry)
+            if entry["legacy"]:
+                legacy_count += 1
+            else:
+                m = entry["model"]
+                models_counts[m] = models_counts.get(m, 0) + 1
+
+        q_lower = q.strip().lower()
+        model_filter = model.strip()
+        model_filter_lower = model_filter.lower()
+
+        filtered: List[Dict[str, Any]] = []
+        for entry in normalized:
+            if model_filter == "__legacy__":
+                if not entry["legacy"]:
+                    continue
+            elif model_filter:
+                if entry["model"].lower() != model_filter_lower:
+                    continue
+            if q_lower:
+                if (
+                    q_lower not in entry["key"].lower()
+                    and q_lower not in entry["src"].lower()
+                    and q_lower not in entry["ar"].lower()
+                ):
+                    continue
+            filtered.append(entry)
+
+        # Sort newest updated_at first, then deterministic key order
+        filtered.sort(key=lambda e: (e["updated_at"], e["key"]), reverse=True)
+        sorted_models = dict(sorted(models_counts.items(), key=lambda kv: (-kv[1], kv[0].lower())))
+
+        return {
+            "ok": True,
+            "total": len(normalized),
+            "filtered_total": len(filtered),
+            "limit": limit,
+            "offset": offset,
+            "size_bytes": size_bytes,
+            "legacy_untagged_count": legacy_count,
+            "models": sorted_models,
+            "entries": filtered[offset : offset + limit],
+        }
+
+    return await asyncio.to_thread(_query)
+
+
+@router.delete("/api/settings/tm-cache/{key:path}")
+async def delete_tm_cache_entry_endpoint(key: str):
+    deleted = await asyncio.to_thread(tr.delete_tm_cache_entry, tr.DEFAULT_TM_CACHE_PATH, key)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Entrée TM introuvable.")
+    return {"ok": True, "deleted": key}
+
+
+@router.post("/api/settings/tm-cache/purge")
+async def purge_tm_cache_endpoint(req: TmCachePurgeRequest):
+    if req.mode == "model" and not (req.model or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Le paramètre 'model' est requis pour mode='model'.",
+        )
+    try:
+        return await asyncio.to_thread(
+            tr.purge_tm_cache, tr.DEFAULT_TM_CACHE_PATH, req.mode, req.model
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/api/settings/purge-preview")
