@@ -210,12 +210,12 @@ export function StudioSpace({
   const nextChapterRef = useRef<CaptureSummary | null>(null);
   const prevChapterRef = useRef<CaptureSummary | null>(null);
 
-  // Sync glossary selector when chapter changes
+  // Sync glossary selector when chapter changes (never fall back to glossarySeriesList[0])
   useEffect(() => {
     if (chapter?.series && glossarySeriesList.includes(chapter.series)) {
       setSelectedGlossary(chapter.series);
-    } else if (glossarySeriesList.length > 0 && !selectedGlossary) {
-      setSelectedGlossary(glossarySeriesList[0]);
+    } else {
+      setSelectedGlossary('');
     }
     setActivePageIdx(0);
     setLightboxIdx(null);

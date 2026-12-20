@@ -63,10 +63,27 @@ export async function importChapterToWorkspace(payload: {
   series: string;
   chapter: string;
   cover_url?: string;
+  referer?: string;
   images: Array<{ url?: string; data_url?: string }>;
-}): Promise<{ ok: boolean; folder: string; capture: CaptureSummary }> {
+}): Promise<{ ok: boolean; folder: string; saved_count?: number; capture: CaptureSummary }> {
   const res = await apiRequest('/api/chapters/import', jsonInit('POST', payload));
-  if (!res.ok) throw new Error(`Import failed (${res.status})`);
+  if (!res.ok) {
+    const headerCode = (res.headers?.get('X-Import-Error-Code') || '').trim();
+    const err = await readJsonDetailError(res, `Import failed (${res.status})`) as Error & {
+      status?: number;
+      code?: string;
+    };
+    err.status = res.status;
+    if (
+      headerCode === 'cdn_blocked' ||
+      res.status === 502 ||
+      res.status === 403 ||
+      /cdn_blocked|failed to download/i.test(err.message)
+    ) {
+      err.code = headerCode || 'cdn_blocked';
+    }
+    throw err;
+  }
   const data = await res.json();
   return data;
 }

@@ -121,12 +121,86 @@ test('extractChapterViaExtension forwards metadata and resolves folder on comple
   assert.ok(progressSeen.includes(50));
 });
 
-test('extractAndImportChapter falls back to WebtoonSnap when backend returns cloudflare_blocked', async () => {
+test('extractAndImportChapter Path 1: tries backend first even for KNOWN_CF_HOSTS', async () => {
   let extCalled = false;
+  let importedBody: Record<string, unknown> | undefined;
+
+  installMockWindow(() => {
+    extCalled = true;
+  });
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = String(input);
+    if (u.includes('/extract')) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          title: 'Comix Ch.1',
+          images: ['https://cdn.example/1.jpg', 'https://cdn.example/2.jpg'],
+          cloudflare_blocked: false,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.includes('/api/chapters/import')) {
+      importedBody = JSON.parse(String(init?.body || '{}'));
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          folder: 'Comix_Ch1',
+          saved_count: 2,
+          capture: {
+            folder: 'Comix_Ch1',
+            title: 'Comix — Ch.1',
+            series: 'Comix',
+            chapter: '1',
+            url: 'https://comix.li/title/abc/1-chapter-1',
+            lang: 'en',
+            image_count: 2,
+            has_prepared: false,
+            has_ocr: false,
+            has_translation: false,
+            has_typeset: false,
+            in_dataset: false,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Unexpected fetch: ${u}`);
+  }) as typeof fetch;
+
+  const res = await extractAndImportChapter({
+    url: 'https://comix.li/title/abc/1-chapter-1',
+    title: 'Comix — Ch.1',
+    series: 'Comix',
+    chapter: '1',
+    lang: 'en',
+    extensionInstalled: true,
+  });
+
+  assert.equal(extCalled, false);
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.via, 'backend');
+    assert.equal(res.folder, 'Comix_Ch1');
+    assert.equal(res.imageCount, 2);
+  }
+  assert.equal(importedBody?.referer, 'https://comix.li/title/abc/1-chapter-1');
+  assert.equal(Array.isArray(importedBody?.images), true);
+  assert.equal((importedBody?.images as unknown[]).length, 2);
+});
+
+test('extractAndImportChapter Path 2: Hybrid mode extracts URLs only via extension then downloads via Python', async () => {
+  const extPayloads: Array<Record<string, unknown>> = [];
+  const statuses: string[] = [];
+  let importedBody: Record<string, unknown> | undefined;
+
   installMockWindow((data, emit) => {
     if (data.type === 'SCANFLOW_EXT_EXTRACT') {
-      extCalled = true;
-      const reqId = String((data.payload as Record<string, unknown>)?.requestId || '');
+      const payload = data.payload as Record<string, unknown>;
+      extPayloads.push(payload);
+      const reqId = String(payload?.requestId || '');
       queueMicrotask(() => {
         emit({
           type: 'SCANFLOW_EXT_STATUS',
@@ -134,19 +208,126 @@ test('extractAndImportChapter falls back to WebtoonSnap when backend returns clo
           status: {
             running: false,
             requestId: reqId,
-            totalSaved: 4,
-            folder: 'CF_Site_Ch2',
+            urlsOnly: true,
+            totalSaved: 2,
+            images: ['https://img.cdn/page1.webp', 'https://img.cdn/page2.webp'],
+            referer: 'https://comix.li/title/abc/2-chapter-2',
           },
         });
       });
     }
   });
 
-  globalThis.fetch = (async () =>
-    new Response(
-      JSON.stringify({ ok: true, title: 'Ch.2', images: [], cloudflare_blocked: true }),
-      { status: 200, headers: { 'Content-Type': 'application/json' } }
-    )) as typeof fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = String(input);
+    if (u.includes('/extract')) {
+      return new Response(
+        JSON.stringify({ ok: true, title: 'Ch.2', images: [], cloudflare_blocked: true }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.includes('/api/chapters/import')) {
+      importedBody = JSON.parse(String(init?.body || '{}'));
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          folder: 'Hybrid_Ch2',
+          saved_count: 2,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Unexpected fetch: ${u}`);
+  }) as typeof fetch;
+
+  const res = await extractAndImportChapter({
+    url: 'https://comix.li/title/abc/2-chapter-2',
+    title: 'Series — Ch.2',
+    series: 'Series',
+    chapter: '2',
+    lang: 'en',
+    extensionInstalled: true,
+    onProgress: (st) => statuses.push(st.statusText),
+  });
+
+  assert.equal(extPayloads.length, 1);
+  assert.equal(extPayloads[0]?.urlsOnly, true);
+  assert.equal(extPayloads[0]?.autoSendLocal, false);
+  assert.equal(importedBody?.referer, 'https://comix.li/title/abc/2-chapter-2');
+  assert.deepEqual(importedBody?.images, [
+    { url: 'https://img.cdn/page1.webp' },
+    { url: 'https://img.cdn/page2.webp' },
+  ]);
+  assert.ok(statuses.some((s) => s.includes('Extraction des URLs via WebtoonSnap')));
+  assert.ok(statuses.some((s) => s.includes('Téléchargement rapide via serveur Python')));
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.via, 'backend');
+    assert.equal(res.folder, 'Hybrid_Ch2');
+    assert.equal(res.imageCount, 2);
+  }
+});
+
+test('extractAndImportChapter Path 3: falls back to full extension blob capture when CDN blocks Python', async () => {
+  const extPayloads: Array<Record<string, unknown>> = [];
+
+  installMockWindow((data, emit) => {
+    if (data.type === 'SCANFLOW_EXT_EXTRACT') {
+      const payload = data.payload as Record<string, unknown>;
+      extPayloads.push(payload);
+      const reqId = String(payload?.requestId || '');
+      queueMicrotask(() => {
+        if (payload?.urlsOnly) {
+          emit({
+            type: 'SCANFLOW_EXT_STATUS',
+            requestId: reqId,
+            status: {
+              running: false,
+              requestId: reqId,
+              urlsOnly: true,
+              totalSaved: 2,
+              images: ['https://blocked.cdn/1.jpg', 'https://blocked.cdn/2.jpg'],
+              referer: 'https://unknown-cf.example/chapter-2',
+            },
+          });
+        } else {
+          emit({
+            type: 'SCANFLOW_EXT_STATUS',
+            requestId: reqId,
+            status: {
+              running: false,
+              requestId: reqId,
+              totalSaved: 4,
+              folder: 'CF_Site_Ch2',
+            },
+          });
+        }
+      });
+    }
+  });
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const u = String(input);
+    if (u.includes('/extract')) {
+      return new Response(
+        JSON.stringify({ ok: true, title: 'Ch.2', images: [], cloudflare_blocked: true }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.includes('/api/chapters/import')) {
+      return new Response(
+        JSON.stringify({ detail: 'CDN_BLOCKED: Failed to download/decode images (0/2 saved)' }),
+        {
+          status: 502,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Import-Error-Code': 'cdn_blocked',
+          },
+        }
+      );
+    }
+    throw new Error(`Unexpected fetch: ${u}`);
+  }) as typeof fetch;
 
   const res = await extractAndImportChapter({
     url: 'https://unknown-cf.example/chapter-2',
@@ -157,7 +338,11 @@ test('extractAndImportChapter falls back to WebtoonSnap when backend returns clo
     extensionInstalled: true,
   });
 
-  assert.equal(extCalled, true);
+  assert.equal(extPayloads.length, 2);
+  assert.equal(extPayloads[0]?.urlsOnly, true);
+  assert.equal(extPayloads[0]?.autoSendLocal, false);
+  assert.equal(extPayloads[1]?.urlsOnly, false);
+  assert.equal(extPayloads[1]?.autoSendLocal, true);
   assert.equal(res.ok, true);
   if (res.ok) {
     assert.equal(res.via, 'extension');

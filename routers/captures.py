@@ -264,8 +264,12 @@ async def import_chapter(req: ImportChapterRequest):
             return real_u, real_ref
         return raw_u, ""
 
+    req_ref = (req.referer or "").strip()
     first_url, first_ref = _unwrap_proxy_url(req.images[0].url or "")
-    eff_referer = first_ref or (infer_referer(first_url, req.url) if first_url else "")
+    eff_referer = first_ref or req_ref or (infer_referer(first_url, req.url) if first_url else "")
+    url_items_count = sum(
+        1 for item in req.images if item.url and not (item.data_url and "," in item.data_url)
+    )
     sem = asyncio.Semaphore(10)
 
     async def _fetch_one(client: httpx.AsyncClient, idx: int, item: ImportImageItem):
@@ -282,7 +286,7 @@ async def import_chapter(req: ImportChapterRequest):
             target_url, item_ref = _unwrap_proxy_url(item.url)
             if not target_url:
                 return None
-            ref = item_ref or eff_referer or infer_referer(target_url, req.url)
+            ref = item_ref or req_ref or eff_referer or infer_referer(target_url, req.url)
             async with sem:
                 fetched = await fetch_image_bytes_smart(client, target_url, referer=ref, min_bytes=200)
                 if fetched:
@@ -300,7 +304,7 @@ async def import_chapter(req: ImportChapterRequest):
                 c_url, c_ref = _unwrap_proxy_url(req.cover_url)
                 if c_url and c_url.startswith("http"):
                     fetched_cov = await fetch_image_bytes_smart(
-                        client, c_url, referer=c_ref or eff_referer, min_bytes=500
+                        client, c_url, referer=c_ref or req_ref or eff_referer, min_bytes=500
                     )
                     if fetched_cov:
                         c_bytes, _ct, c_ext = fetched_cov
@@ -309,9 +313,13 @@ async def import_chapter(req: ImportChapterRequest):
                 pass
     saved_files = [r for r in results if r is not None]
 
-    if not saved_files:
+    if not saved_files or (url_items_count >= 2 and len(saved_files) < url_items_count * 0.5):
         await asyncio.to_thread(shutil.rmtree, target_dir, True)
-        raise HTTPException(status_code=502, detail="Failed to download/decode any images")
+        raise HTTPException(
+            status_code=502,
+            detail=f"CDN_BLOCKED: Failed to download/decode images ({len(saved_files)}/{len(req.images)} saved)",
+            headers={"X-Import-Error-Code": "cdn_blocked"},
+        )
 
     cover_url_out, is_locked, gdrive_ok = await asyncio.to_thread(
         _finalize_import_sync, target_dir, folder, req, saved_files

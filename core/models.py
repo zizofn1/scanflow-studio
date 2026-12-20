@@ -110,6 +110,7 @@ class ImportImageItem(BaseModel):
 class ImportChapterRequest(BaseModel):
     title: str = "Imported Chapter"
     url: str = ""
+    referer: str = ""
     lang: LangEnum = LangEnum.KR
     series: str = ""
     chapter: str = ""

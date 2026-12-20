@@ -682,9 +682,11 @@ if (!window.__WEBTOON_SNAP_V2__) {
         const title = payload?.title || '';
         const series = payload?.series || '';
         const chapter = payload?.chapter || '';
+        const urlsOnly = Boolean(payload?.urlsOnly);
         try {
-          const autoSendLocal =
-            payload?.autoSendLocal !== undefined
+          const autoSendLocal = urlsOnly
+            ? false
+            : payload?.autoSendLocal !== undefined
               ? Boolean(payload.autoSendLocal)
               : event.data.autoSendLocal !== false;
           const res = await chrome.runtime.sendMessage({
@@ -698,6 +700,7 @@ if (!window.__WEBTOON_SNAP_V2__) {
             lang: payload?.lang || 'korean',
             strategy: payload?.strategy || 'auto',
             outputMode: payload?.outputMode || 'original',
+            urlsOnly,
             autoSendLocal,
             localEndpoint: `${location.origin}/api/capture`
           });
@@ -705,7 +708,17 @@ if (!window.__WEBTOON_SNAP_V2__) {
             window.postMessage({ type: 'SCANFLOW_EXT_STATUS', requestId, status: { running: false, requestId, error: res?.error || 'Failed to start extension capture.' } }, '*');
             return;
           }
-          window.postMessage({ type: 'SCANFLOW_EXT_STATUS', requestId, status: { running: true, requestId, progress: 5, statusText: 'Opening chapter tab...' } }, '*');
+          window.postMessage({
+            type: 'SCANFLOW_EXT_STATUS',
+            requestId,
+            status: {
+              running: true,
+              requestId,
+              urlsOnly,
+              progress: 5,
+              statusText: urlsOnly ? 'Extraction des URLs via WebtoonSnap…' : 'Opening chapter tab...'
+            }
+          }, '*');
           clearExtractPoll();
           const pollStarted = Date.now();
           extractPollTimer = setInterval(async () => {

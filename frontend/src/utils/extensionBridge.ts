@@ -103,6 +103,8 @@ export interface ExtExtractResult {
   ok: boolean;
   folder: string | null;
   totalSaved: number;
+  images?: string[];
+  referer?: string;
   error?: string;
   captchaDetected?: boolean;
 }
@@ -116,6 +118,8 @@ export interface ExtExtractParams {
   lang: string;
   strategy?: 'auto' | 'direct' | 'screenshot';
   outputMode?: 'original' | 'clean' | 'ocr';
+  urlsOnly?: boolean;
+  autoSendLocal?: boolean;
   timeoutMs?: number;
   onProgress?: (status: ExtExtractProgress) => void;
 }
@@ -126,6 +130,9 @@ interface ExtStatusMessageData {
   status?: {
     running?: boolean;
     requestId?: string;
+    urlsOnly?: boolean;
+    images?: string[];
+    referer?: string;
     progress?: number;
     statusText?: string;
     folder?: string | null;
@@ -203,6 +210,34 @@ export function extractChapterViaExtension(params: ExtExtractParams): Promise<Ex
       }
 
       // Finished (`running: false`)
+      if (params.urlsOnly) {
+        const images = Array.isArray(st.images)
+          ? st.images.filter((u): u is string => typeof u === 'string' && u.length > 0)
+          : [];
+        const referer = typeof st.referer === 'string' && st.referer ? st.referer : params.url;
+        if (!st.error && images.length > 0) {
+          finish({
+            ok: true,
+            folder: null,
+            totalSaved: images.length,
+            images,
+            referer,
+            captchaDetected,
+          });
+          return;
+        }
+        finish({
+          ok: false,
+          folder: null,
+          totalSaved: 0,
+          images: [],
+          referer,
+          error: st.error ? String(st.error) : 'Aucune URL extraite par WebtoonSnap.',
+          captchaDetected,
+        });
+        return;
+      }
+
       if (st.error) {
         finish({
           ok: false,
@@ -257,7 +292,7 @@ export function extractChapterViaExtension(params: ExtExtractParams): Promise<Ex
 
     params.onProgress?.({
       progress: 5,
-      statusText: 'Ouverture via WebtoonSnap...',
+      statusText: params.urlsOnly ? 'Extraction des URLs via WebtoonSnap…' : 'Ouverture via WebtoonSnap...',
       captchaDetected: false,
       totalSaved: 0,
     });
@@ -276,7 +311,8 @@ export function extractChapterViaExtension(params: ExtExtractParams): Promise<Ex
           lang: params.lang,
           strategy: params.strategy || 'auto',
           outputMode: params.outputMode || 'original',
-          autoSendLocal: true,
+          urlsOnly: Boolean(params.urlsOnly),
+          autoSendLocal: params.urlsOnly ? false : (params.autoSendLocal ?? true),
         },
       },
       '*'
@@ -332,17 +368,72 @@ function buildExtensionCaptureSummary(
   };
 }
 
+function isCdnBlockedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; status?: number; message?: string };
+  if (e.code === 'cdn_blocked' || e.status === 502 || e.status === 403) return true;
+  const msg = String(e.message || '');
+  return /cdn_blocked|403|cloudflare|failed to download|import failed \((502|403)\)/i.test(msg);
+}
+
 /**
- * Extracts and imports a chapter via backend `/extract` + `/api/chapters/import`,
- * automatically using/falling back to the WebtoonSnap extension bridge for known
- * Cloudflare hosts or whenever the backend returns `cloudflare_blocked` or 0 images.
+ * Extracts and imports a chapter using the 3-step Hybrid Download Mode:
+ * 1. Backend fast path: `/extract` -> `POST /api/chapters/import` (zero extension tab).
+ * 2. Hybrid mode: on `cloudflare_blocked` or 0 images, WebtoonSnap extracts URLs ONLY
+ *    (`urlsOnly: true`) and Python downloads all images in parallel.
+ * 3. Automatic blob fallback: only if the image CDN blocks Python (`502`/`403`/`cdn_blocked`).
  */
 export async function extractAndImportChapter(
   params: ExtractAndImportParams
 ): Promise<ExtractAndImportResult> {
   const canUseExt = params.extensionInstalled || isWebtoonSnapInstalled();
 
-  const runViaExtension = async (): Promise<ExtractAndImportResult> => {
+  const importImagesViaPython = async (
+    imageUrls: string[],
+    referer: string
+  ): Promise<ExtractAndImportResult> => {
+    const imported = await importChapterToWorkspace({
+      title: params.title,
+      url: params.url,
+      lang: params.lang,
+      series: params.series,
+      chapter: params.chapter,
+      cover_url: params.coverUrl || undefined,
+      referer,
+      images: imageUrls.map((u) => ({ url: u })),
+    });
+
+    const capture: CaptureSummary = imported.capture ?? {
+      folder: imported.folder,
+      title: params.title,
+      series: params.series,
+      chapter: params.chapter,
+      url: params.url,
+      lang: params.lang,
+      image_count: imageUrls.length,
+      has_prepared: false,
+      has_ocr: false,
+      has_translation: false,
+      has_typeset: false,
+      in_dataset: false,
+      cover_url: params.coverUrl || '',
+    };
+
+    return {
+      ok: true,
+      folder: imported.folder,
+      capture,
+      imageCount: imported.saved_count ?? imageUrls.length,
+      via: 'backend',
+    };
+  };
+
+  const runFullBlobFallback = async (statusMsg?: string): Promise<ExtractAndImportResult> => {
+    params.onProgress?.({
+      progress: 65,
+      statusText: statusMsg || 'CDN bloqué — capture complète via WebtoonSnap…',
+      via: 'extension',
+    });
     const extRes = await extractChapterViaExtension({
       url: params.url,
       title: params.title,
@@ -350,6 +441,8 @@ export async function extractAndImportChapter(
       chapter: params.chapter,
       coverUrl: params.coverUrl,
       lang: params.lang,
+      urlsOnly: false,
+      autoSendLocal: true,
       onProgress: (st) => params.onProgress?.({ ...st, via: 'extension' }),
     });
     if (extRes.ok && extRes.folder) {
@@ -369,26 +462,32 @@ export async function extractAndImportChapter(
     };
   };
 
-  if (canUseExt && isKnownCloudflareUrl(params.url)) {
-    return runViaExtension();
-  }
-
+  // Step 1 — Try backend first (fast path, never blindly skip KNOWN_CF_HOSTS)
   params.onProgress?.({
     progress: 15,
-    statusText: `Extraction & téléchargement de ${params.title}...`,
+    statusText: `Extraction de ${params.title}…`,
     via: 'backend',
   });
 
   const ext = await extractChapterUrl(params.url);
-  if (ext.cloudflare_blocked || ext.images.length === 0) {
-    if (canUseExt) {
-      params.onProgress?.({
-        progress: 20,
-        statusText: 'Cloudflare / 0 images — bascule vers WebtoonSnap...',
-        via: 'extension',
-      });
-      return runViaExtension();
+  if (!ext.cloudflare_blocked && ext.images.length > 0) {
+    params.onProgress?.({
+      progress: 45,
+      statusText: 'Téléchargement rapide via serveur Python…',
+      via: 'backend',
+    });
+    try {
+      return await importImagesViaPython(ext.images, params.url);
+    } catch (err) {
+      if (canUseExt && isCdnBlockedError(err)) {
+        return runFullBlobFallback();
+      }
+      throw err;
     }
+  }
+
+  // Step 2 — Hybrid Mode: WebtoonSnap extracts URLs ONLY -> Python downloads in parallel
+  if (!canUseExt) {
     return {
       ok: false,
       blocked: true,
@@ -397,39 +496,51 @@ export async function extractAndImportChapter(
     };
   }
 
-  const imported = await importChapterToWorkspace({
-    title: params.title,
-    url: params.url,
-    lang: params.lang,
-    series: params.series,
-    chapter: params.chapter,
-    cover_url: params.coverUrl || undefined,
-    images: ext.images.map((u) => ({ url: u })),
+  params.onProgress?.({
+    progress: 20,
+    statusText: 'Extraction des URLs via WebtoonSnap…',
+    via: 'extension',
   });
 
-  const capture: CaptureSummary = imported.capture ?? {
-    folder: imported.folder,
+  const urlsRes = await extractChapterViaExtension({
+    url: params.url,
     title: params.title,
     series: params.series,
     chapter: params.chapter,
-    url: params.url,
+    coverUrl: params.coverUrl,
     lang: params.lang,
-    image_count: ext.images.length,
-    has_prepared: false,
-    has_ocr: false,
-    has_translation: false,
-    has_typeset: false,
-    in_dataset: false,
-    cover_url: params.coverUrl || '',
-  };
+    urlsOnly: true,
+    autoSendLocal: false,
+    onProgress: (st) => params.onProgress?.({ ...st, via: 'extension' }),
+  });
 
-  return {
-    ok: true,
-    folder: imported.folder,
-    capture,
-    imageCount: ext.images.length,
-    via: 'backend',
-  };
+  if (urlsRes.ok && urlsRes.images && urlsRes.images.length > 0) {
+    params.onProgress?.({
+      progress: 55,
+      statusText: 'Téléchargement rapide via serveur Python…',
+      via: 'backend',
+    });
+    try {
+      return await importImagesViaPython(urlsRes.images, urlsRes.referer || params.url);
+    } catch (err) {
+      if (isCdnBlockedError(err)) {
+        return runFullBlobFallback();
+      }
+      throw err;
+    }
+  }
+
+  if (!urlsRes.ok && urlsRes.captchaDetected) {
+    return {
+      ok: false,
+      blocked: true,
+      error: urlsRes.error || 'Échec de la capture via WebtoonSnap.',
+      via: 'extension',
+    };
+  }
+
+  // Step 3 — Automatic blob fallback (e.g., canvas/DRM reader or 0 extracted URLs)
+  return runFullBlobFallback();
 }
 
 export interface ExtChaptersPhase {

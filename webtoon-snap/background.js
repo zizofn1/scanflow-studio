@@ -4,6 +4,9 @@ let state = {
   running: false,
   stopRequested: false,
   requestId: '',
+  urlsOnly: false,
+  images: [],
+  referer: '',
   queueIndex: 0,
   queueTotal: 0,
   progress: 0,
@@ -968,6 +971,9 @@ async function runQueue(tabIds, config) {
     running: true,
     stopRequested: false,
     requestId: config.requestId || state.requestId || '',
+    urlsOnly: false,
+    images: [],
+    referer: '',
     queueIndex: 0,
     queueTotal: tabIds.length,
     progress: 0,
@@ -1059,6 +1065,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const targetUrl = msg.url;
       const senderTabId = sender?.tab?.id || null;
       const requestId = msg.requestId || '';
+      const urlsOnly = Boolean(msg.urlsOnly);
       if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
         sendResponse({ ok: false, error: 'Invalid URL.' });
         return;
@@ -1067,6 +1074,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         running: true,
         stopRequested: false,
         requestId,
+        urlsOnly,
+        images: [],
+        referer: '',
         queueIndex: 1,
         queueTotal: 1,
         progress: 5,
@@ -1074,7 +1084,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         folder: null,
         lastFolder: null,
         captchaDetected: false,
-        statusText: 'Opening chapter tab...',
+        statusText: urlsOnly ? 'Extraction des URLs via WebtoonSnap…' : 'Opening chapter tab...',
         subStatus: targetUrl.slice(0, 48),
         error: null
       };
@@ -1092,6 +1102,37 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
           if (!cfRes.ready && cfRes.isCf) {
             throw new Error('Cloudflare challenge timed out. Complete the check in the tab and retry.');
+          }
+          if (urlsOnly) {
+            state.progress = 60;
+            state.statusText = 'Extraction des URLs via WebtoonSnap…';
+            await waitForTabReady(newTab.id, 10000);
+            await ensureContentScript(newTab.id);
+            let scan = null;
+            try {
+              scan = await chrome.tabs.sendMessage(newTab.id, { type: 'SCROLL_AND_LOAD_IMAGES' });
+            } catch {}
+            if (!scan || !scan.ok) {
+              scan = await chrome.tabs.sendMessage(newTab.id, { type: 'SCAN_PAGE' });
+            }
+            const images = Array.isArray(scan?.images)
+              ? scan.images.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u))
+              : [];
+            const tabInfo = await chrome.tabs.get(newTab.id).catch(() => null);
+            const referer = scan?.url || tabInfo?.url || targetUrl;
+            state.images = images;
+            state.referer = referer;
+            if (images.length > 0) {
+              state.totalSaved = images.length;
+              state.progress = 100;
+              state.statusText = `${images.length} URLs extraites.`;
+              setBadge('OK', '#059669');
+              setTimeout(() => setBadge(''), 3000);
+            } else {
+              state.error = 'Aucune URL extraite par WebtoonSnap.';
+            }
+            state.running = false;
+            return;
           }
           if (!cfRes.ready && !state.stopRequested) {
             state.statusText = 'Proceeding with page capture...';
