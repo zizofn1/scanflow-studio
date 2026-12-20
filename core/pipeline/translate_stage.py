@@ -97,6 +97,11 @@ def run_translate_sync(
                 if not is_eligible:
                     flat_texts.append(txt)
                     continue
+            elif bubble.get("reused_from_prev") and (
+                str(bubble.get("translation") or "").strip() or bool(bubble.get("skip"))
+            ):
+                flat_texts.append(txt)
+                continue
             elif not req.overwrite_manual_edits and bubble.get("edited_by") == "user":
                 flat_texts.append(txt)
                 continue

@@ -20,6 +20,7 @@ from core.config import (
     CAPTURES_DIR,
     CHAPTERS_INDEX_PATH,
     DISCOVER_SOURCES_PATH,
+    VALID_IMG_EXTS,
 )
 
 logger = logging.getLogger(__name__)
@@ -260,3 +261,54 @@ def load_custom_discover_sources() -> List[dict]:
     except Exception:
         pass
     return []
+
+
+def verify_chapter_images_integrity(
+    target_dir: Path,
+    requested_count: Optional[int] = None,
+    failed_count: int = 0,
+) -> Dict[str, Any]:
+    """Verify loose root chapter images (excluding cover.*) for size, Pillow decode, and dimensions."""
+    from PIL import Image
+
+    img_files = sorted(
+        (
+            p
+            for p in target_dir.iterdir()
+            if p.is_file()
+            and p.suffix.lower() in VALID_IMG_EXTS
+            and p.stem.lower() != "cover"
+        ),
+        key=natural_sort_key,
+    ) if target_dir.exists() and target_dir.is_dir() else []
+
+    corrupt = 0
+    for p in img_files:
+        try:
+            if p.stat().st_size <= 1024:
+                corrupt += 1
+                continue
+            with Image.open(p) as img:
+                w, h = img.size
+                img.verify()
+            if w < 100 or h < 100:
+                corrupt += 1
+        except Exception:
+            corrupt += 1
+
+    saved = len(img_files)
+    if requested_count is not None and requested_count > 0:
+        requested = int(requested_count)
+    else:
+        requested = saved + max(0, int(failed_count))
+    failed = max(int(failed_count), max(0, requested - saved))
+    complete = failed == 0 and saved >= requested and corrupt == 0 and saved > 0
+    checked_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return {
+        "complete": complete,
+        "requested": requested,
+        "saved": saved,
+        "failed": failed,
+        "corrupt": corrupt,
+        "checked_at": checked_at,
+    }

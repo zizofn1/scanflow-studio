@@ -16,6 +16,7 @@ import {
   Sparkles,
   Square,
   Type,
+  Wrench,
   X,
 } from 'lucide-react';
 import type {
@@ -34,6 +35,9 @@ import {
 } from '../../services/api';
 import { formatEta } from '../../utils/bubbleCanvas';
 import { formatChapterLabel } from '../../utils/grouping';
+import { useExtensionVersion } from '../../hooks/useExtensionVersion';
+import { isWebtoonSnapInstalled, reimportChapterImagesWithFallback } from '../../utils/extensionBridge';
+import { ConfirmDialog } from '../ConfirmDialog';
 
 export interface PipelineRunOptions {
   run_ocr: boolean;
@@ -42,6 +46,7 @@ export interface PipelineRunOptions {
   resume?: boolean;
   flagged_only?: boolean;
   bypass_tm_cache?: boolean;
+  repair_from_prev?: boolean;
   skipDirtyConfirm?: boolean;
   label: string;
 }
@@ -113,9 +118,64 @@ export function PipelineBar({
   onNotify,
   onLog,
 }: PipelineBarProps) {
+  const extVersion = useExtensionVersion();
   const [autoGlossaryBusy, setAutoGlossaryBusy] = useState(false);
+  const [repairBusy, setRepairBusy] = useState(false);
+  const [confirmRepairOpen, setConfirmRepairOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const integrity = detail?.images_integrity ?? chapter.images_integrity ?? null;
+  const isImagesIncomplete = Boolean(chapter.images_incomplete || detail?.images_incomplete);
+  const chapterSourceUrl = (chapter.url || detail?.url || '').trim();
+
+  const handleConfirmRepair = async () => {
+    setConfirmRepairOpen(false);
+    if (!chapterSourceUrl) return;
+    setRepairBusy(true);
+    try {
+      onLog('Repair', `Re-téléchargement en place pour ${chapter.folder}...`, 'info');
+      const res = await reimportChapterImagesWithFallback({
+        folder: chapter.folder,
+        chapterUrl: chapterSourceUrl,
+        title: chapter.title,
+        series: chapter.series,
+        chapter: chapter.chapter,
+        lang: pipelineLang === 'auto' ? (chapter.lang || 'kr') : pipelineLang,
+        coverUrl: chapter.cover_url || undefined,
+        extensionInstalled: extVersion.installed || isWebtoonSnapInstalled(),
+        onProgress: (st) => {
+          onLog('Repair', st.statusText, 'info');
+        },
+      });
+      if (!res.ok) {
+        onNotify('Échec de la réparation', res.error, res.blocked ? 'warning' : 'error');
+        return;
+      }
+      await onRefreshCaptures();
+      onNotify(
+        'Images re-téléchargées',
+        `${res.savedCount}/${res.requestedCount} images prêtes — lancement de la réparation auto…`,
+        res.imagesIntegrity.complete ? 'info' : 'warning'
+      );
+      onRunPipeline({
+        run_ocr: true,
+        run_translate: true,
+        run_typeset: true,
+        repair_from_prev: true,
+        skipDirtyConfirm: true,
+        label: 'Réparation Auto',
+      });
+    } catch (err) {
+      onNotify(
+        'Erreur réparation',
+        err instanceof Error ? err.message : 'Erreur lors du re-téléchargement.',
+        'error'
+      );
+    } finally {
+      setRepairBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!exportOpen) return;
@@ -201,8 +261,21 @@ export function PipelineBar({
               <ArrowLeft className="h-4 w-4" />
             </button>
             <div className="min-w-0">
-              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
-                {chapter.series} · {formatChapterLabel(chapter)}
+              <div className="flex items-center gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                <span className="truncate">
+                  {chapter.series} · {formatChapterLabel(chapter)}
+                </span>
+                {isImagesIncomplete && (
+                  <span
+                    title="Certaines images manquent ou sont corrompues — utilisez Réparer images + Auto."
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[10px] font-bold shrink-0"
+                  >
+                    <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                    <span>
+                      Incomplet{integrity ? ` (${integrity.saved}/${integrity.requested})` : ''}
+                    </span>
+                  </span>
+                )}
               </div>
               <h1 className="text-sm font-bold text-slate-900 dark:text-white truncate max-w-xs sm:max-w-md">
                 {chapter.title}
@@ -437,6 +510,23 @@ export function PipelineBar({
               <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
               <span>Resume</span>
             </button>
+
+            {chapterSourceUrl && (
+              <button
+                type="button"
+                disabled={activeJob?.status === 'running' || repairBusy}
+                onClick={() => setConfirmRepairOpen(true)}
+                title="Re-télécharger les images manquantes, réutiliser les traductions existantes et récupérer les bulles OCR manquées"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold disabled:opacity-50 transition-all whitespace-nowrap ${
+                  isImagesIncomplete
+                    ? 'border-amber-500/60 bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200'
+                    : 'border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] hover:bg-slate-100 dark:hover:bg-[#1a2030] text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{repairBusy ? 'Réparation...' : 'Réparer images + Auto'}</span>
+              </button>
+            )}
 
             <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-[#23293a] overflow-hidden">
               <button
@@ -676,6 +766,17 @@ export function PipelineBar({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={confirmRepairOpen}
+        title="Réparer les images et relancer Auto ?"
+        description="Les images du chapitre seront re-téléchargées en place (cover.* préservée). Les traductions existantes seront réutilisées automatiquement, seules les nouvelles bulles seront traduites, et les bulles OCR manquées entre deux voisines seront récupérées."
+        confirmLabel="Réparer & Lancer"
+        variant="warning"
+        onConfirm={() => {
+          void handleConfirmRepair();
+        }}
+        onCancel={() => setConfirmRepairOpen(false)}
+      />
     </>
   );
 }

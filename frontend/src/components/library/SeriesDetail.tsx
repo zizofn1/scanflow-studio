@@ -15,6 +15,7 @@ import {
   Play,
   Sparkles,
   Trash2,
+  Wrench,
   Zap,
 } from 'lucide-react';
 import type {
@@ -32,14 +33,19 @@ import {
   fetchSeriesFlagged,
   getChapterExportUrl,
   getSeriesExportUrl,
+  startPipelineJob,
+  subscribeToPipelineJob,
   syncCaptureToDrive,
 } from '../../services/api';
 import { useExtensionVersion } from '../../hooks/useExtensionVersion';
 import {
   fetchRemoteChaptersWithFallback,
   isWebtoonSnapInstalled,
+  reimportChapterImagesWithFallback,
   type ExtChaptersPhase,
 } from '../../utils/extensionBridge';
+import { toConcretePipelineLang } from '../../utils/lang';
+import { ConfirmDialog } from '../ConfirmDialog';
 import { RemoteChapters } from './RemoteChapters';
 
 export const SERIES_TAGS = ['En cours', 'Préféré', 'Terminé', 'À lire', 'En pause'] as const;
@@ -102,6 +108,9 @@ export function SeriesDetail({
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [removeBusy, setRemoveBusy] = useState(false);
   const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<string | null>(null);
+  const [confirmRepairChapter, setConfirmRepairChapter] = useState<CaptureSummary | null>(null);
+  const [repairBusyFolder, setRepairBusyFolder] = useState<string | null>(null);
+  const repairUnsubRef = useRef<(() => void) | null>(null);
   const [driveSyncFolder, setDriveSyncFolder] = useState<string | null>(null);
   const [driveMsg, setDriveMsg] = useState<Record<string, string>>({});
   const [flaggedInfo, setFlaggedInfo] = useState<SeriesFlaggedResponse | null>(null);
@@ -117,8 +126,90 @@ export function SeriesDetail({
   useEffect(() => {
     return () => {
       remoteAbortRef.current?.abort();
+      repairUnsubRef.current?.();
     };
   }, []);
+
+  const handleConfirmRepairChapter = async () => {
+    const target = confirmRepairChapter;
+    setConfirmRepairChapter(null);
+    if (!target || !target.url) return;
+    setRepairBusyFolder(target.folder);
+    try {
+      const lang = toConcretePipelineLang(target.lang || series.lang);
+      const res = await reimportChapterImagesWithFallback({
+        folder: target.folder,
+        chapterUrl: target.url,
+        title: target.title,
+        series: target.series || series.name,
+        chapter: target.chapter,
+        lang,
+        coverUrl: target.cover_url || series.coverUrl || undefined,
+        extensionInstalled: extVersion.installed || isWebtoonSnapInstalled(),
+      });
+      if (!res.ok) {
+        onNotify?.('Échec de la réparation', res.error, res.blocked ? 'warning' : 'error');
+        return;
+      }
+      await onRefreshCaptures?.();
+      const req = {
+        folder: target.folder,
+        lang,
+        series: target.series || series.name,
+        auto_stitch: true,
+        run_ocr: true,
+        run_translate: true,
+        run_typeset: true,
+        stream_pages: true,
+        ctx_window: 1,
+        repair_from_prev: true,
+      };
+      const started = await startPipelineJob(req);
+      onNotify?.(
+        'Réparation lancée',
+        `${res.savedCount}/${res.requestedCount} images téléchargées — réutilisation des traductions & OCR en cours…`,
+        'info'
+      );
+      repairUnsubRef.current?.();
+      repairUnsubRef.current = subscribeToPipelineJob(
+        started.job_id,
+        req,
+        (event) => {
+          if (event.status === 'done') {
+            repairUnsubRef.current = null;
+            if (event.repair_stats) {
+              const rs = event.repair_stats;
+              onNotify?.(
+                'Réparation terminée',
+                `Réparé : ${rs.reused_count} réutilisées, ${rs.newly_translated_needed} nouvelles traduites, ${rs.recovered_ocr_count} récupérées par OCR`,
+                'success'
+              );
+            } else {
+              onNotify?.('Réparation terminée', event.message, 'success');
+            }
+            void onRefreshCaptures?.();
+          } else if (event.status === 'error') {
+            repairUnsubRef.current = null;
+            onNotify?.('Erreur réparation', event.error || event.message, 'error');
+          } else if (event.status === 'cancelled') {
+            repairUnsubRef.current = null;
+          }
+        },
+        (errMsg) => {
+          repairUnsubRef.current = null;
+          onNotify?.('Stream error', errMsg, 'error');
+        }
+      );
+    } catch (err) {
+      onNotify?.(
+        'Erreur réparation',
+        err instanceof Error ? err.message : 'Erreur lors de la réparation du chapitre.',
+        'error'
+      );
+    } finally {
+      setRepairBusyFolder(null);
+    }
+  };
 
   const chapterFoldersKey = series.chapters.map((c) => c.folder).join(',');
 
@@ -751,6 +842,20 @@ export function SeriesDetail({
                             ☁️ Drive Raw
                           </span>
                         )}
+                        {chapter.images_incomplete && (
+                          <span
+                            title="Images manquantes ou corrompues — cliquez sur Réparer pour re-télécharger et récupérer les traductions."
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[10px] font-bold"
+                          >
+                            <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                            <span>
+                              Incomplet
+                              {chapter.images_integrity
+                                ? ` (${chapter.images_integrity.saved}/${chapter.images_integrity.requested})`
+                                : ''}
+                            </span>
+                          </span>
+                        )}
                         {chapter.drive_status === 'verify_failed' && (
                           <span
                             title={chapter.drive_verify_reason || 'Vérification OCR échouée — non envoyé sur Drive'}
@@ -832,6 +937,24 @@ export function SeriesDetail({
                       <Play className="h-3 w-3 fill-current" aria-hidden="true" />
                       <span>Auto All</span>
                     </button>
+
+                    {chapter.url && (
+                      <button
+                        type="button"
+                        disabled={repairBusyFolder === chapter.folder}
+                        onClick={() => setConfirmRepairChapter(chapter)}
+                        title="Re-télécharger les images manquantes, réutiliser les traductions et récupérer les bulles OCR manquées"
+                        aria-label={`Réparer ${chapter.title}`}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-45 whitespace-nowrap ${
+                          chapter.images_incomplete
+                            ? 'border-amber-500/50 bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200'
+                            : 'border-slate-200 dark:border-[#23293a] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1e2436]'
+                        }`}
+                      >
+                        <Wrench className="h-3 w-3" aria-hidden="true" />
+                        <span>{repairBusyFolder === chapter.folder ? '...' : 'Réparer'}</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -959,6 +1082,18 @@ export function SeriesDetail({
           </div>
         )}
       </section>
+
+      <ConfirmDialog
+        open={confirmRepairChapter !== null}
+        title="Réparer les images et relancer Auto ?"
+        description="Les images manquantes seront re-téléchargées en place (cover.* préservée). Les traductions existantes seront réutilisées automatiquement, seules les nouvelles bulles seront traduites, et les bulles OCR manquées entre deux voisines seront récupérées."
+        confirmLabel="Réparer & Lancer"
+        variant="warning"
+        onConfirm={() => {
+          void handleConfirmRepairChapter();
+        }}
+        onCancel={() => setConfirmRepairChapter(null)}
+      />
     </div>
   );
 }

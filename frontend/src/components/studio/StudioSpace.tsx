@@ -370,6 +370,7 @@ export function StudioSpace({
         overwrite_manual_edits: overwriteManualEdits,
         flagged_only: Boolean(opts.flagged_only),
         bypass_tm_cache: Boolean(opts.bypass_tm_cache || opts.flagged_only),
+        repair_from_prev: Boolean(opts.repair_from_prev),
       };
 
       try {
@@ -435,7 +436,16 @@ export function StudioSpace({
             if (event.status === 'done') {
               unsubscribeRef.current = null;
               onLog('Pipeline', `${opts.label} terminé en ${event.elapsed_sec}s.`, 'success');
-              onNotify(`${opts.label} terminé`, event.message, 'success');
+              if (event.repair_stats) {
+                const rs = event.repair_stats;
+                onNotify(
+                  'Réparation terminée',
+                  `Réparé : ${rs.reused_count} réutilisées, ${rs.newly_translated_needed} nouvelles traduites, ${rs.recovered_ocr_count} récupérées par OCR`,
+                  'success'
+                );
+              } else {
+                onNotify(`${opts.label} terminé`, event.message, 'success');
+              }
               const touchedSet = new Set((event.completed_pages || []).map((cp) => cp.page_idx));
               const doneStamp = Date.now();
               const reqSeq = ++detailFetchSeqRef.current;

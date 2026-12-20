@@ -48,6 +48,22 @@ export interface ReadingState {
   recent_reads: RecentReadItem[];
 }
 
+export interface ImagesIntegrity {
+  complete: boolean;
+  requested: number;
+  saved: number;
+  failed: number;
+  corrupt: number;
+  checked_at: string;
+}
+
+export interface RepairStats {
+  reused_count: number;
+  newly_translated_needed: number;
+  recovered_ocr_count: number;
+  unrecovered_prev_count: number;
+}
+
 export interface CaptureSummary {
   folder: string;
   title: string;
@@ -69,6 +85,8 @@ export interface CaptureSummary {
   drive_synced_at?: string;
   read_confirmed_at?: number | null;
   local_images_purged?: boolean;
+  images_incomplete?: boolean;
+  images_integrity?: ImagesIntegrity | null;
 }
 
 export interface PersistedLibrarySeries {
@@ -141,6 +159,8 @@ export interface CaptureDetail {
   url: string;
   lang: string;
   using_prepared: boolean;
+  images_incomplete?: boolean;
+  images_integrity?: ImagesIntegrity | null;
   images: CaptureImageItem[];
   ocr_pages: CapturePageData[];
   translated_pages: CapturePageData[];
@@ -232,6 +252,7 @@ export interface PipelineJobEvent {
   elapsed_sec: number;
   eta_sec: number | null;
   completed_pages: CompletedStreamPage[];
+  repair_stats?: RepairStats | null;
   error?: string | null;
 }
 
@@ -250,6 +271,7 @@ export interface PipelineRequest {
   overwrite_manual_edits?: boolean;
   flagged_only?: boolean;
   bypass_tm_cache?: boolean;
+  repair_from_prev?: boolean;
 }
 
 export type GlossaryGender = 'male' | 'female' | 'neutral';

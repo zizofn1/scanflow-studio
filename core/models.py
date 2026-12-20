@@ -94,6 +94,8 @@ class CapturePayload(BaseModel):
     filename: str
     width: Optional[int] = None
     height: Optional[int] = None
+    expected_count: Optional[int] = None
+    total_images: Optional[int] = None
     image_data_url: str
 
     @field_validator("lang", mode="before")
@@ -121,6 +123,30 @@ class ImportChapterRequest(BaseModel):
     @classmethod
     def _validate_lang(cls, v: object) -> LangEnum:
         return resolve_lang(v, allow_auto=False)
+
+
+class ReimportChapterImagesRequest(BaseModel):
+    images: List[ImportImageItem]
+    referer: str = ""
+    chapter_url: str = ""
+    cover_url: str = ""
+
+    @field_validator("images", mode="before")
+    @classmethod
+    def _coerce_images(cls, v: object) -> object:
+        if isinstance(v, list):
+            coerced = []
+            for item in v:
+                if isinstance(item, str):
+                    s = item.strip()
+                    if s.startswith("data:"):
+                        coerced.append({"data_url": s})
+                    else:
+                        coerced.append({"url": s})
+                else:
+                    coerced.append(item)
+            return coerced
+        return v
 
 
 class OCRRequest(BaseModel):
@@ -162,6 +188,7 @@ class TranslateRequest(BaseModel):
     overwrite_manual_edits: bool = False
     flagged_only: bool = False
     bypass_tm_cache: bool = False
+    repair_from_prev: bool = False
 
     @field_validator("lang", mode="before")
     @classmethod
@@ -230,6 +257,7 @@ class PipelineJobRequest(BaseModel):
     overwrite_manual_edits: bool = False
     flagged_only: bool = False
     bypass_tm_cache: bool = False
+    repair_from_prev: bool = False
 
     @field_validator("lang", mode="before")
     @classmethod

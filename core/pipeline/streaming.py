@@ -23,6 +23,11 @@ from core.pipeline.ocr_stage import (
     get_ocr_engine,
 )
 from core.pipeline.progress import _jobs_lock, get_job_cancel_event, update_job_progress
+from core.pipeline.repair_merge import (
+    make_engine_crop_ocr_fn,
+    match_and_reuse_translations,
+    recover_missed_ocr_bubbles,
+)
 from core.pipeline.typeset_stage import sync_chapter_to_drive_sync
 from core.settings import load_settings
 from core.storage import atomic_write_json, folder_lock, natural_sort_key, read_capture_json
@@ -68,7 +73,11 @@ def run_streaming_pipeline_sync(
         key=natural_sort_key,
     ) if prep_dir.exists() else []
 
-    if req.resume and existing_prep:
+    prev_tr_path = target_dir / "prev_translated_bubbles.json"
+    is_repair_mode = bool(req.repair_from_prev and prev_tr_path.exists())
+    repair_stats: Optional[dict] = None
+
+    if req.resume and existing_prep and not is_repair_mode:
         ocr_input_dir = prep_dir
         pct_offset = 6
     elif req.auto_stitch:
@@ -123,17 +132,76 @@ def run_streaming_pipeline_sync(
     tm_cache = tr.load_json_dict(tm_cache_path)
     tm_lock = threading.Lock()
 
-    existing_ocr = read_capture_json(target_dir / "ocr_bubbles.json", None) if req.resume else None
-    has_resumed_ocr = bool(req.resume and isinstance(existing_ocr, list) and len(existing_ocr) == total_pages)
-    existing_tr = read_capture_json(target_dir / "translated_bubbles.json", None)
+    existing_ocr = read_capture_json(target_dir / "ocr_bubbles.json", None) if (req.resume and not is_repair_mode) else None
+    has_resumed_ocr = bool(req.resume and not is_repair_mode and isinstance(existing_ocr, list) and len(existing_ocr) == total_pages)
+    existing_tr = read_capture_json(target_dir / "translated_bubbles.json", None) if not is_repair_mode else None
     prev_manual_pages = (
         existing_tr
         if isinstance(existing_tr, list)
-        else read_capture_json(target_dir / "ocr_bubbles.json", None)
+        else (read_capture_json(prev_tr_path, None) if is_repair_mode else read_capture_json(target_dir / "ocr_bubbles.json", None))
     )
 
     stream_t0 = time.time()
     pct_span = 100 - pct_offset
+
+    if is_repair_mode and not _cancelled():
+        from ocr_engine import load_image_safe
+
+        repair_engines = [eng0]
+        if total_pages >= 2:
+            repair_engines.append(get_ocr_engine(ocr_lang, 2500, 200, 0.65, slot_id=1, num_threads=per_slot_threads))
+        rep_q: queue.Queue = queue.Queue()
+        for e in repair_engines:
+            rep_q.put(e)
+
+        def _rep_ocr_one(path_str: str) -> dict:
+            if _cancelled():
+                raise RuntimeError("Job cancelled by user")
+            eng_item = rep_q.get()
+            try:
+                if _cancelled():
+                    raise RuntimeError("Job cancelled by user")
+                return eng_item.process_image(path_str, None)
+            finally:
+                rep_q.put(eng_item)
+
+        all_ocr_pages: List[Optional[dict]] = [None] * total_pages
+        with ThreadPoolExecutor(max_workers=len(repair_engines)) as rep_ex:
+            rep_futs = [rep_ex.submit(_rep_ocr_one, str(f_path)) for f_path in files]
+            for i, rf in enumerate(rep_futs):
+                if _cancelled():
+                    break
+                update_job_progress(
+                    job, "ocr", i, total_pages,
+                    f"Réparation OCR Page {i + 1}/{total_pages}...",
+                    stream_t0, pct_offset, max(10, pct_span // 2),
+                )
+                p_res = rf.result()
+                p_res["image"] = str(files[i])
+                all_ocr_pages[i] = p_res
+
+        if not _cancelled() and all(p is not None for p in all_ocr_pages):
+            prev_pages = read_capture_json(prev_tr_path, []) or []
+            update_job_progress(
+                job, "repair", total_pages, total_pages,
+                "Alignement & récupération OCR des bulles manquantes...",
+                stream_t0, pct_offset, max(10, pct_span // 2),
+            )
+            alignment = match_and_reuse_translations(prev_pages, all_ocr_pages)  # type: ignore[arg-type]
+            repair_stats = recover_missed_ocr_bubbles(
+                prev_pages,
+                all_ocr_pages,  # type: ignore[arg-type]
+                alignment,
+                lambda p_idx: load_image_safe(str(files[p_idx])),
+                make_engine_crop_ocr_fn(eng0),
+            )
+            atomic_write_json(target_dir / "ocr_bubbles.json", all_ocr_pages)
+            if ocr_input_dir != target_dir:
+                cleanup_redundant_raw_images(target_dir)
+            existing_ocr = all_ocr_pages
+            has_resumed_ocr = True
+            with _jobs_lock:
+                job["repair_stats"] = repair_stats
 
     ocr_pages_snapshot: List[Optional[dict]] = [None] * total_pages
     ocr_saved_to_disk = has_resumed_ocr
@@ -226,6 +294,10 @@ def run_streaming_pipeline_sync(
                 g_idx = len(flat_texts)
                 flat_texts.append(txt)
 
+                if bubble.get("reused_from_prev") and (
+                    str(bubble.get("translation") or "").strip() or bool(bubble.get("skip"))
+                ):
+                    continue
                 if not req.overwrite_manual_edits and bubble.get("edited_by") == "user":
                     continue
 
@@ -403,6 +475,11 @@ def run_streaming_pipeline_sync(
         gc.collect()
 
     tr.save_json_dict(tm_cache_path, tm_cache)
+    if is_repair_mode and not _cancelled() and len(translated_pages) == total_pages:
+        try:
+            prev_tr_path.unlink(missing_ok=True)
+        except OSError:
+            pass
     vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
     invalidate_captures_cache(target_dir.name)
     if not _cancelled() and len(translated_pages) == total_pages and gdrive_sync.is_authorized():
@@ -419,4 +496,5 @@ def run_streaming_pipeline_sync(
         "ok": True,
         "total_pages": len(translated_pages),
         "total_bubbles": sum(p.get("num_bubbles", 0) for p in translated_pages),
+        **({"repair_stats": repair_stats} if repair_stats is not None else {}),
     }

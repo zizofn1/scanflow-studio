@@ -415,16 +415,28 @@ async def start_pipeline_job(req: PipelineJobRequest):
             if req.stream_pages and req.run_ocr and req.run_translate and req.run_typeset and not req.flagged_only:
                 async with ocr_lock:
                     async with translate_lock:
-                        await asyncio.to_thread(
+                        stream_res = await asyncio.to_thread(
                             run_streaming_pipeline_sync,
                             target_dir,
                             req,
                             job,
                             get_job_cancel_event(job),
                         )
+                if isinstance(stream_res, dict) and stream_res.get("repair_stats"):
+                    rs = stream_res["repair_stats"]
+                    with _jobs_lock:
+                        job["repair_stats"] = rs
+                    done_message = (
+                        f"Réparé : {rs['reused_count']} réutilisées, "
+                        f"{rs['newly_translated_needed']} nouvelles traduites, "
+                        f"{rs['recovered_ocr_count']} récupérées par OCR"
+                    )
             else:
                 modified_page_indices: Optional[List[int]] = None
                 retranslated_bubbles = 0
+                prev_tr_path = target_dir / "prev_translated_bubbles.json"
+                is_repair_nonstream = bool(req.repair_from_prev and prev_tr_path.exists())
+                repair_stats_ns: Optional[dict] = None
 
                 if req.run_ocr and not req.flagged_only and not job["cancelled"]:
                     t0 = time.time()
@@ -436,7 +448,7 @@ async def start_pipeline_job(req: PipelineJobRequest):
                         update_job_progress(job, phase, cur, tot, label, t0)
 
                     async with ocr_lock:
-                        await asyncio.to_thread(
+                        ocr_res = await asyncio.to_thread(
                             run_ocr_sync,
                             target_dir,
                             OCRRequest(
@@ -449,6 +461,34 @@ async def start_pipeline_job(req: PipelineJobRequest):
                             0,
                             get_job_cancel_event(job),
                         )
+                        if is_repair_nonstream and not job["cancelled"]:
+                            from core.pipeline.ocr_stage import get_ocr_engine
+                            from core.pipeline.repair_merge import (
+                                make_engine_crop_ocr_fn,
+                                match_and_reuse_translations,
+                                recover_missed_ocr_bubbles,
+                            )
+                            from ocr_engine import load_image_safe
+
+                            def _apply_repair_merge():
+                                prev_pages = read_capture_json(prev_tr_path, []) or []
+                                new_pages = ocr_res.get("pages") or read_capture_json(target_dir / "ocr_bubbles.json", []) or []
+                                alignment = match_and_reuse_translations(prev_pages, new_pages)
+                                ocr_lang_code = "korean" if str(ocr_res.get("lang") or "kr").lower() in ("kr", "ko", "korean") else "ch"
+                                eng = get_ocr_engine(ocr_lang_code, slot_id=0)
+                                rs = recover_missed_ocr_bubbles(
+                                    prev_pages,
+                                    new_pages,
+                                    alignment,
+                                    lambda p_idx: load_image_safe(str(new_pages[p_idx]["image"])),
+                                    make_engine_crop_ocr_fn(eng),
+                                )
+                                atomic_write_json(target_dir / "ocr_bubbles.json", new_pages)
+                                return rs
+
+                            repair_stats_ns = await asyncio.to_thread(_apply_repair_merge)
+                            with _jobs_lock:
+                                job["repair_stats"] = repair_stats_ns
 
                 if req.run_translate and not job["cancelled"]:
                     t0 = time.time()
@@ -475,6 +515,7 @@ async def start_pipeline_job(req: PipelineJobRequest):
                                 overwrite_manual_edits=req.overwrite_manual_edits,
                                 flagged_only=req.flagged_only,
                                 bypass_tm_cache=bool(req.bypass_tm_cache or req.flagged_only),
+                                repair_from_prev=is_repair_nonstream,
                             ),
                             tr_cb,
                             lambda: job["cancelled"],
@@ -516,6 +557,16 @@ async def start_pipeline_job(req: PipelineJobRequest):
                             done_message = (
                                 f"Retraduit {retranslated_bubbles} bulle(s) signalée(s) "
                                 f"sur {len(modified_page_indices or [])} page(s) !"
+                            )
+                        elif repair_stats_ns is not None:
+                            try:
+                                prev_tr_path.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                            done_message = (
+                                f"Réparé : {repair_stats_ns['reused_count']} réutilisées, "
+                                f"{repair_stats_ns['newly_translated_needed']} nouvelles traduites, "
+                                f"{repair_stats_ns['recovered_ocr_count']} récupérées par OCR"
                             )
 
             with _jobs_lock:

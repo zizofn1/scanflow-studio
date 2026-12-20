@@ -3,6 +3,7 @@ import type {
   CapturePageData,
   CaptureSummary,
   DatasetStats,
+  ImagesIntegrity,
   SeriesFlaggedResponse,
   SyncManualEditsResponse,
 } from '../types/scanflow';
@@ -65,7 +66,15 @@ export async function importChapterToWorkspace(payload: {
   cover_url?: string;
   referer?: string;
   images: Array<{ url?: string; data_url?: string }>;
-}): Promise<{ ok: boolean; folder: string; saved_count?: number; capture: CaptureSummary }> {
+}): Promise<{
+  ok: boolean;
+  folder: string;
+  requested_count?: number;
+  saved_count?: number;
+  failed_count?: number;
+  images_integrity?: ImagesIntegrity;
+  capture: CaptureSummary;
+}> {
   const res = await apiRequest('/api/chapters/import', jsonInit('POST', payload));
   if (!res.ok) {
     const headerCode = (res.headers?.get('X-Import-Error-Code') || '').trim();
@@ -86,6 +95,48 @@ export async function importChapterToWorkspace(payload: {
   }
   const data = await res.json();
   return data;
+}
+
+export async function reimportChapterImages(
+  folder: string,
+  payload: {
+    images: string[];
+    referer?: string;
+    chapter_url?: string;
+    cover_url?: string;
+  }
+): Promise<{
+  ok: boolean;
+  folder: string;
+  requested_count: number;
+  saved_count: number;
+  failed_count: number;
+  images_integrity: ImagesIntegrity;
+  has_prev_translations: boolean;
+}> {
+  const res = await apiRequest(
+    `/api/captures/${encodeURIComponent(folder)}/reimport-images`,
+    jsonInit('POST', payload),
+    120000
+  );
+  if (!res.ok) {
+    const headerCode = (res.headers?.get('X-Import-Error-Code') || '').trim();
+    const err = await readJsonDetailError(res, `Re-import failed (${res.status})`) as Error & {
+      status?: number;
+      code?: string;
+    };
+    err.status = res.status;
+    if (
+      headerCode === 'cdn_blocked' ||
+      res.status === 502 ||
+      res.status === 403 ||
+      /cdn_blocked|failed to download/i.test(err.message)
+    ) {
+      err.code = headerCode || 'cdn_blocked';
+    }
+    throw err;
+  }
+  return res.json();
 }
 
 export async function saveBubbles(folder: string, pages: CapturePageData[]): Promise<{ ok: boolean }> {

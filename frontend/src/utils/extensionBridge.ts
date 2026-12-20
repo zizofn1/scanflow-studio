@@ -1,5 +1,6 @@
 import type {
   CaptureSummary,
+  ImagesIntegrity,
   MangaChapterListing,
   MangaChaptersResponse,
 } from '../types/scanflow';
@@ -8,6 +9,7 @@ import {
   fetchCachedMangaChapters,
   fetchRemoteSeriesChapters,
   importChapterToWorkspace,
+  reimportChapterImages,
   saveCachedMangaChapters,
 } from '../services/api';
 
@@ -337,6 +339,9 @@ export type ExtractAndImportResult =
       folder: string;
       capture: CaptureSummary;
       imageCount: number;
+      requestedCount?: number;
+      failedCount?: number;
+      imagesIntegrity?: ImagesIntegrity;
       via: 'backend' | 'extension';
     }
   | {
@@ -424,6 +429,9 @@ export async function extractAndImportChapter(
       folder: imported.folder,
       capture,
       imageCount: imported.saved_count ?? imageUrls.length,
+      requestedCount: imported.requested_count ?? imageUrls.length,
+      failedCount: imported.failed_count ?? 0,
+      imagesIntegrity: imported.images_integrity,
       via: 'backend',
     };
   };
@@ -541,6 +549,149 @@ export async function extractAndImportChapter(
 
   // Step 3 — Automatic blob fallback (e.g., canvas/DRM reader or 0 extracted URLs)
   return runFullBlobFallback();
+}
+
+export interface ReimportChapterImagesParams {
+  folder: string;
+  chapterUrl: string;
+  title?: string;
+  series?: string;
+  chapter?: string;
+  lang: string;
+  coverUrl?: string;
+  extensionInstalled: boolean;
+  onProgress?: (status: ExtExtractProgress & { via: 'backend' | 'extension' }) => void;
+}
+
+export type ReimportChapterImagesResult =
+  | {
+      ok: true;
+      folder: string;
+      requestedCount: number;
+      savedCount: number;
+      failedCount: number;
+      imagesIntegrity: ImagesIntegrity;
+      hasPrevTranslations: boolean;
+      via: 'backend' | 'extension';
+    }
+  | {
+      ok: false;
+      blocked: boolean;
+      error: string;
+      via?: 'backend' | 'extension';
+    };
+
+/**
+ * Re-downloads all images for an existing chapter in-place using the Hybrid Mode:
+ * 1. Backend fast path: `extractChapterUrl` -> `POST /api/captures/{folder}/reimport-images`.
+ * 2. Extension URL extraction fallback (`urlsOnly: true`) -> `POST /api/captures/{folder}/reimport-images`.
+ */
+export async function reimportChapterImagesWithFallback(
+  params: ReimportChapterImagesParams
+): Promise<ReimportChapterImagesResult> {
+  const canUseExt = params.extensionInstalled || isWebtoonSnapInstalled();
+
+  const submitToBackend = async (
+    images: string[],
+    referer: string,
+    via: 'backend' | 'extension'
+  ): Promise<ReimportChapterImagesResult> => {
+    const res = await reimportChapterImages(params.folder, {
+      images,
+      referer,
+      chapter_url: params.chapterUrl,
+      cover_url: params.coverUrl || undefined,
+    });
+    return {
+      ok: true,
+      folder: res.folder,
+      requestedCount: res.requested_count,
+      savedCount: res.saved_count,
+      failedCount: res.failed_count,
+      imagesIntegrity: res.images_integrity,
+      hasPrevTranslations: res.has_prev_translations,
+      via,
+    };
+  };
+
+  params.onProgress?.({
+    progress: 15,
+    statusText: 'Extraction des URLs du chapitre…',
+    via: 'backend',
+  });
+
+  const ext = await extractChapterUrl(params.chapterUrl);
+  if (!ext.cloudflare_blocked && ext.images.length > 0) {
+    params.onProgress?.({
+      progress: 45,
+      statusText: 'Re-téléchargement des images en cours…',
+      via: 'backend',
+    });
+    try {
+      return await submitToBackend(ext.images, params.chapterUrl, 'backend');
+    } catch (err) {
+      if (!canUseExt || !isCdnBlockedError(err)) {
+        return {
+          ok: false,
+          blocked: isCdnBlockedError(err),
+          error: err instanceof Error ? err.message : 'Échec du re-téléchargement.',
+          via: 'backend',
+        };
+      }
+    }
+  }
+
+  if (!canUseExt) {
+    return {
+      ok: false,
+      blocked: true,
+      error: 'Cloudflare ou 0 images trouvées — installe/ouvre WebtoonSnap pour réparer ce chapitre.',
+      via: 'backend',
+    };
+  }
+
+  params.onProgress?.({
+    progress: 30,
+    statusText: 'Extraction des URLs via WebtoonSnap…',
+    via: 'extension',
+  });
+
+  const urlsRes = await extractChapterViaExtension({
+    url: params.chapterUrl,
+    title: params.title,
+    series: params.series,
+    chapter: params.chapter,
+    coverUrl: params.coverUrl,
+    lang: params.lang,
+    urlsOnly: true,
+    autoSendLocal: false,
+    onProgress: (st) => params.onProgress?.({ ...st, via: 'extension' }),
+  });
+
+  if (urlsRes.ok && urlsRes.images && urlsRes.images.length > 0) {
+    params.onProgress?.({
+      progress: 65,
+      statusText: 'Re-téléchargement des images via serveur Python…',
+      via: 'backend',
+    });
+    try {
+      return await submitToBackend(urlsRes.images, urlsRes.referer || params.chapterUrl, 'extension');
+    } catch (err) {
+      return {
+        ok: false,
+        blocked: isCdnBlockedError(err),
+        error: err instanceof Error ? err.message : 'Échec du re-téléchargement.',
+        via: 'extension',
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    blocked: Boolean(urlsRes.captchaDetected),
+    error: urlsRes.error || 'Aucune URL extraite par WebtoonSnap.',
+    via: 'extension',
+  };
 }
 
 export interface ExtChaptersPhase {

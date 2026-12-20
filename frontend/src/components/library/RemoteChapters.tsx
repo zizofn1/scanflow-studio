@@ -535,6 +535,16 @@ export function RemoteChapters({
                         if (res.ok) {
                           importedCount += 1;
                           markImported(ch.url, ch.chapter);
+                          if (
+                            (res.failedCount ?? 0) > 0 ||
+                            (res.imagesIntegrity && !res.imagesIntegrity.complete)
+                          ) {
+                            onNotify?.(
+                              'Import incomplet',
+                              `${ch.title}: ${res.imageCount}/${res.requestedCount ?? res.imageCount} images (${res.failedCount ?? 0} échouées${res.imagesIntegrity?.corrupt ? `, ${res.imagesIntegrity.corrupt} corrompues` : ''})`,
+                              'warning'
+                            );
+                          }
                           if (res.folder) {
                             await startPipelineJob({
                               folder: res.folder,
@@ -669,11 +679,22 @@ export function RemoteChapters({
                           if (res.ok) {
                             markImported(ch.url, ch.chapter);
                             await onRefreshCaptures?.();
-                            onNotify?.(
-                              'Chapitre importé',
-                              `${ch.title}${res.via === 'extension' ? ' (via WebtoonSnap)' : ''}`,
-                              'success'
-                            );
+                            if (
+                              (res.failedCount ?? 0) > 0 ||
+                              (res.imagesIntegrity && !res.imagesIntegrity.complete)
+                            ) {
+                              onNotify?.(
+                                'Import incomplet',
+                                `${ch.title}: ${res.imageCount}/${res.requestedCount ?? res.imageCount} images téléchargées (${res.failedCount ?? 0} échouées${res.imagesIntegrity?.corrupt ? `, ${res.imagesIntegrity.corrupt} corrompues` : ''})`,
+                                'warning'
+                              );
+                            } else {
+                              onNotify?.(
+                                'Chapitre importé',
+                                `${ch.title}${res.via === 'extension' ? ' (via WebtoonSnap)' : ''}`,
+                                'success'
+                              );
+                            }
                           } else {
                             onNotify?.(
                               res.blocked ? 'Extraction bloquée' : 'WebtoonSnap',

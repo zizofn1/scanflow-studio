@@ -32,7 +32,13 @@ from core.captures_cache import get_captures_list, invalidate_captures_cache
 from core.config import CAPTURES_DIR, DEFAULT_UA, THUMBS_CACHE_DIR, VALID_IMG_EXTS
 from core.http_images import fetch_image_bytes_smart, infer_referer
 from core.library_series import resolve_series_cover_path, upsert_series_from_chapter_dir
-from core.models import BubblesUpdateRequest, CapturePayload, ImportChapterRequest, ImportImageItem
+from core.models import (
+    BubblesUpdateRequest,
+    CapturePayload,
+    ImportChapterRequest,
+    ImportImageItem,
+    ReimportChapterImagesRequest,
+)
 from core.pipeline_runtime import (
     archive_jsons_and_purge_images,
     parse_ch_num_simple,
@@ -55,6 +61,7 @@ from core.storage import (
     record_discover_source,
     resolve_capture_dir,
     safe_segment,
+    verify_chapter_images_integrity,
 )
 
 logger = logging.getLogger(__name__)
@@ -191,6 +198,11 @@ def receive_capture(payload: CapturePayload):
                 "width": payload.width,
                 "height": payload.height,
             })
+        expected = payload.expected_count or payload.total_images
+        if expected and expected > 0:
+            meta["images_integrity"] = verify_chapter_images_integrity(
+                target_dir, requested_count=expected
+            )
         atomic_write_json(meta_path, meta)
 
     if should_fetch_cover:
@@ -213,62 +225,34 @@ def _prepare_import_sync(req: ImportChapterRequest, folder: str) -> Path:
     return target_dir
 
 
-def _finalize_import_sync(
+def _unwrap_proxy_url(raw_u: str) -> tuple[str, str]:
+    if not raw_u:
+        return "", ""
+    if "/proxy-img?" in raw_u:
+        qs = parse_qs(urlparse(raw_u).query)
+        real_u = (qs.get("url") or [""])[0]
+        real_ref = (qs.get("referer") or [""])[0]
+        return real_u, real_ref
+    return raw_u, ""
+
+
+async def _download_images_to_dir(
     target_dir: Path,
-    folder: str,
-    req: ImportChapterRequest,
-    saved_files: list,
-) -> tuple[str | None, bool, bool]:
-    meta_out = {
-        "title": req.title,
-        "url": req.url,
-        "lang": req.lang,
-        "series": req.series,
-        "chapter": req.chapter,
-        "files": saved_files,
-    }
-    atomic_write_json(target_dir / "chapter_info.json", meta_out)
-    vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
-    try:
-        upsert_series_from_chapter_dir(target_dir, meta_out, fallback_cover_url=req.cover_url or "")
-    except Exception as exc:
-        logger.warning("Failed to upsert library series for %s: %s", folder, exc)
-    all_files = vault.list_vault_files(target_dir)
-    custom_cover = next((c for c in ("cover.webp", "cover.jpg", "cover.png") if c in all_files), None)
-    cover_url_out = f"/captures/{folder}/{custom_cover}" if custom_cover else (
-        f"/captures/{folder}/{saved_files[0]['file']}" if saved_files else None
-    )
-    is_locked = (target_dir / vault.VAULT_FILENAME).exists()
-    gdrive_ok = gdrive_sync.is_authorized()
-    invalidate_captures_cache(folder, CAPTURES_DIR)
-    return cover_url_out, is_locked, gdrive_ok
+    images: List[ImportImageItem],
+    *,
+    req_referer: str = "",
+    page_url: str = "",
+    cover_url: str = "",
+) -> tuple[list, int, int, int, int]:
+    """Download chapter images in parallel with retries into target_dir.
 
-
-@router.post("/api/chapters/import")
-async def import_chapter(req: ImportChapterRequest):
-    """Imports images from URL/HTML/Local into data/captures/<folder>/ so any source can run OCR/Translate/Typeset."""
-    if not req.images:
-        raise HTTPException(status_code=400, detail="No images provided")
-
-    ts = time.strftime("%Y-%m-%d_%H-%M")
-    folder = f"{safe_segment(req.title, 'chapter')}_{ts}_{uuid.uuid4().hex[:6]}"
-    target_dir = await asyncio.to_thread(_prepare_import_sync, req, folder)
-
-    def _unwrap_proxy_url(raw_u: str) -> tuple[str, str]:
-        if not raw_u:
-            return "", ""
-        if "/proxy-img?" in raw_u:
-            qs = parse_qs(urlparse(raw_u).query)
-            real_u = (qs.get("url") or [""])[0]
-            real_ref = (qs.get("referer") or [""])[0]
-            return real_u, real_ref
-        return raw_u, ""
-
-    req_ref = (req.referer or "").strip()
-    first_url, first_ref = _unwrap_proxy_url(req.images[0].url or "")
-    eff_referer = first_ref or req_ref or (infer_referer(first_url, req.url) if first_url else "")
+    Returns (saved_files, requested_count, saved_count, failed_count, url_items_count).
+    """
+    req_ref = (req_referer or "").strip()
+    first_url, first_ref = _unwrap_proxy_url(images[0].url or "")
+    eff_referer = first_ref or req_ref or (infer_referer(first_url, page_url) if first_url else "")
     url_items_count = sum(
-        1 for item in req.images if item.url and not (item.data_url and "," in item.data_url)
+        1 for item in images if item.url and not (item.data_url and "," in item.data_url)
     )
     sem = asyncio.Semaphore(6)
     retry_delays = (0.5, 1.2)
@@ -299,7 +283,7 @@ async def import_chapter(req: ImportChapterRequest):
             target_url, item_ref = _unwrap_proxy_url(item.url)
             if not target_url:
                 return None
-            ref = item_ref or req_ref or eff_referer or infer_referer(target_url, req.url)
+            ref = item_ref or req_ref or eff_referer or infer_referer(target_url, page_url)
             async with sem:
                 fetched = await _fetch_with_retry(client, target_url, ref)
                 if fetched:
@@ -311,10 +295,10 @@ async def import_chapter(req: ImportChapterRequest):
         return None
 
     async with httpx.AsyncClient(follow_redirects=True, timeout=25.0) as client:
-        results = await asyncio.gather(*(_fetch_one(client, idx, item) for idx, item in enumerate(req.images, 1)))
-        if req.cover_url:
+        results = await asyncio.gather(*(_fetch_one(client, idx, item) for idx, item in enumerate(images, 1)))
+        if cover_url:
             try:
-                c_url, c_ref = _unwrap_proxy_url(req.cover_url)
+                c_url, c_ref = _unwrap_proxy_url(cover_url)
                 if c_url and c_url.startswith("http"):
                     fetched_cov = await fetch_image_bytes_smart(
                         client, c_url, referer=c_ref or req_ref or eff_referer, min_bytes=500
@@ -324,10 +308,64 @@ async def import_chapter(req: ImportChapterRequest):
                         await asyncio.to_thread((target_dir / f"cover{c_ext}").write_bytes, c_bytes)
             except Exception:
                 pass
+
     saved_files = [r for r in results if r is not None]
-    requested_count = len(req.images)
+    requested_count = len(images)
     saved_count = len(saved_files)
     failed_count = requested_count - saved_count
+    return saved_files, requested_count, saved_count, failed_count, url_items_count
+
+
+def _finalize_import_sync(
+    target_dir: Path,
+    folder: str,
+    req: ImportChapterRequest,
+    saved_files: list,
+    images_integrity: dict,
+) -> tuple[str | None, bool, bool]:
+    meta_out = {
+        "title": req.title,
+        "url": req.url,
+        "lang": req.lang,
+        "series": req.series,
+        "chapter": req.chapter,
+        "files": saved_files,
+        "images_integrity": images_integrity,
+    }
+    atomic_write_json(target_dir / "chapter_info.json", meta_out)
+    vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
+    try:
+        upsert_series_from_chapter_dir(target_dir, meta_out, fallback_cover_url=req.cover_url or "")
+    except Exception as exc:
+        logger.warning("Failed to upsert library series for %s: %s", folder, exc)
+    all_files = vault.list_vault_files(target_dir)
+    custom_cover = next((c for c in ("cover.webp", "cover.jpg", "cover.png") if c in all_files), None)
+    cover_url_out = f"/captures/{folder}/{custom_cover}" if custom_cover else (
+        f"/captures/{folder}/{saved_files[0]['file']}" if saved_files else None
+    )
+    is_locked = (target_dir / vault.VAULT_FILENAME).exists()
+    gdrive_ok = gdrive_sync.is_authorized()
+    invalidate_captures_cache(folder, CAPTURES_DIR)
+    return cover_url_out, is_locked, gdrive_ok
+
+
+@router.post("/api/chapters/import")
+async def import_chapter(req: ImportChapterRequest):
+    """Imports images from URL/HTML/Local into data/captures/<folder>/ so any source can run OCR/Translate/Typeset."""
+    if not req.images:
+        raise HTTPException(status_code=400, detail="No images provided")
+
+    ts = time.strftime("%Y-%m-%d_%H-%M")
+    folder = f"{safe_segment(req.title, 'chapter')}_{ts}_{uuid.uuid4().hex[:6]}"
+    target_dir = await asyncio.to_thread(_prepare_import_sync, req, folder)
+
+    saved_files, requested_count, saved_count, failed_count, url_items_count = await _download_images_to_dir(
+        target_dir,
+        req.images,
+        req_referer=req.referer,
+        page_url=req.url,
+        cover_url=req.cover_url,
+    )
 
     if failed_count > 0:
         logger.warning(
@@ -343,8 +381,12 @@ async def import_chapter(req: ImportChapterRequest):
             headers={"X-Import-Error-Code": "cdn_blocked"},
         )
 
+    images_integrity = await asyncio.to_thread(
+        verify_chapter_images_integrity, target_dir, requested_count, failed_count
+    )
+
     cover_url_out, is_locked, gdrive_ok = await asyncio.to_thread(
-        _finalize_import_sync, target_dir, folder, req, saved_files
+        _finalize_import_sync, target_dir, folder, req, saved_files, images_integrity
     )
 
     if gdrive_ok:
@@ -371,6 +413,8 @@ async def import_chapter(req: ImportChapterRequest):
         "in_dataset": False,
         "cover_url": cover_url_out,
         "drive_status": "uploading" if gdrive_ok else "",
+        "images_integrity": images_integrity,
+        "images_incomplete": not images_integrity["complete"],
     }
     return {
         "ok": True,
@@ -378,7 +422,163 @@ async def import_chapter(req: ImportChapterRequest):
         "requested_count": requested_count,
         "saved_count": saved_count,
         "failed_count": failed_count,
+        "images_integrity": images_integrity,
         "capture": capture_summary,
+    }
+
+
+def _snapshot_prev_bubbles_sync(target_dir: Path) -> tuple[dict, bool]:
+    with folder_lock(target_dir.name):
+        meta = read_capture_json(target_dir / "chapter_info.json", {}, raise_on_error=False) or {}
+        tr_path = target_dir / "translated_bubbles.json"
+        ocr_path = target_dir / "ocr_bubbles.json"
+        snapshot_pages = None
+        if tr_path.exists():
+            prev_tr = vault.read_json_locked(tr_path, None)
+            if isinstance(prev_tr, list) and prev_tr:
+                snapshot_pages = prev_tr
+        if snapshot_pages is None and ocr_path.exists():
+            prev_ocr = vault.read_json_locked(ocr_path, None)
+            if isinstance(prev_ocr, list) and prev_ocr:
+                snapshot_pages = prev_ocr
+        has_prev = False
+        if snapshot_pages is not None:
+            vault.write_json_locked(target_dir / "prev_translated_bubbles.json", snapshot_pages)
+            has_prev = True
+        return meta, has_prev
+
+
+def _replace_chapter_images_inplace_sync(
+    target_dir: Path,
+    staging_dir: Path,
+    saved_files: list,
+    images_integrity: dict,
+    chapter_url: str = "",
+) -> None:
+    with folder_lock(target_dir.name):
+        # 1. Preserve any existing cover.* (loose or inside vault) before deleting old vault
+        has_loose_cover = any(
+            p.is_file() and p.stem.lower() == "cover" and p.suffix.lower() in VALID_IMG_EXTS
+            for p in target_dir.iterdir()
+        )
+        if not has_loose_cover and (target_dir / vault.VAULT_FILENAME).exists():
+            try:
+                with vault.open_chapter_vault(target_dir) as cv:
+                    for rel in cv.list_files():
+                        if "/" not in rel and Path(rel).stem.lower() == "cover" and Path(rel).suffix.lower() in VALID_IMG_EXTS:
+                            raw = cv.read_file(rel)
+                            if raw:
+                                (target_dir / rel).write_bytes(raw)
+                                has_loose_cover = True
+                                break
+            except Exception as exc:
+                logger.warning("Failed extracting cover.* from vault %s: %s", target_dir.name, exc)
+
+        # 2. Remove old loose root chapter images (strictly excluding cover.*)
+        for p in list(target_dir.iterdir()):
+            if (
+                p.is_file()
+                and p.suffix.lower() in VALID_IMG_EXTS
+                and p.stem.lower() != "cover"
+            ):
+                p.unlink(missing_ok=True)
+
+        # 3. Remove stale prepared/, translated/, debug_ocr/ directories
+        for sub in ("prepared", "translated", "debug_ocr"):
+            sub_dir = target_dir / sub
+            if sub_dir.exists():
+                shutil.rmtree(sub_dir, ignore_errors=True)
+
+        # 4. Remove old vault so stale prepared/ and translated/ entries are not preserved
+        vault_path = target_dir / vault.VAULT_FILENAME
+        if vault_path.exists():
+            vault_path.unlink(missing_ok=True)
+
+        # 5. Move staged images into target_dir (never overwriting existing preserved cover.*)
+        for staged in sorted(staging_dir.iterdir(), key=natural_sort_key):
+            if not staged.is_file():
+                continue
+            dest = target_dir / staged.name
+            if staged.stem.lower() == "cover" and has_loose_cover:
+                continue
+            shutil.move(str(staged), str(dest))
+
+        # 6. Update chapter_info.json while strictly preserving existing metadata fields
+        meta_path = target_dir / "chapter_info.json"
+        meta = read_capture_json(meta_path, {}, raise_on_error=False) or {}
+        meta["files"] = saved_files
+        meta["images_integrity"] = images_integrity
+        if chapter_url and not meta.get("url"):
+            meta["url"] = chapter_url
+        atomic_write_json(meta_path, meta)
+
+        # 7. Repack clean vault with fresh images + preserved cover.*
+        vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
+        invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
+
+
+@router.post("/api/captures/{folder}/reimport-images")
+async def reimport_chapter_images(folder: str, req: ReimportChapterImagesRequest):
+    """In-place re-download of chapter images while snapshotting previous bubbles and preserving cover.*."""
+    if not req.images:
+        raise HTTPException(status_code=400, detail="No images provided")
+
+    target_dir = await asyncio.to_thread(resolve_capture_dir, folder)
+    meta, has_prev_translations = await asyncio.to_thread(_snapshot_prev_bubbles_sync, target_dir)
+
+    eff_chapter_url = (req.chapter_url or meta.get("url") or "").strip()
+    staging_dir = Path(
+        await asyncio.to_thread(
+            tempfile.mkdtemp,
+            prefix=f"reimport_{target_dir.name}_",
+            dir=str(target_dir.parent),
+        )
+    )
+    try:
+        saved_files, requested_count, saved_count, failed_count, url_items_count = await _download_images_to_dir(
+            staging_dir,
+            req.images,
+            req_referer=req.referer,
+            page_url=eff_chapter_url,
+            cover_url=req.cover_url,
+        )
+
+        if failed_count > 0:
+            logger.warning(
+                "Chapter reimport %s partial failure: %d/%d saved (%d failed)",
+                target_dir.name, saved_count, requested_count, failed_count,
+            )
+
+        if not saved_files or (url_items_count >= 2 and saved_count < url_items_count * 0.5):
+            raise HTTPException(
+                status_code=502,
+                detail=f"CDN_BLOCKED: Failed to download/decode images ({saved_count}/{requested_count} saved)",
+                headers={"X-Import-Error-Code": "cdn_blocked"},
+            )
+
+        images_integrity = await asyncio.to_thread(
+            verify_chapter_images_integrity, staging_dir, requested_count, failed_count
+        )
+
+        await asyncio.to_thread(
+            _replace_chapter_images_inplace_sync,
+            target_dir,
+            staging_dir,
+            saved_files,
+            images_integrity,
+            eff_chapter_url,
+        )
+    finally:
+        await asyncio.to_thread(shutil.rmtree, staging_dir, True)
+
+    return {
+        "ok": True,
+        "folder": target_dir.name,
+        "requested_count": requested_count,
+        "saved_count": saved_count,
+        "failed_count": failed_count,
+        "images_integrity": images_integrity,
+        "has_prev_translations": has_prev_translations,
     }
 
 
@@ -407,6 +607,8 @@ def _build_capture_summary(d: Path) -> dict:
         cover_url = f"/captures/{d.name}/{pick}"
     else:
         cover_url = None
+    images_integrity = meta.get("images_integrity")
+    images_incomplete = bool(isinstance(images_integrity, dict) and images_integrity.get("complete") is False)
     return {
         "folder": d.name,
         "path": str(d),
@@ -428,6 +630,8 @@ def _build_capture_summary(d: Path) -> dict:
         "drive_verify_reason": meta.get("drive_verify_reason", ""),
         "local_images_purged": bool(meta.get("local_images_purged")),
         "read_confirmed_at": meta.get("read_confirmed_at"),
+        "images_integrity": images_integrity,
+        "images_incomplete": images_incomplete,
         **({"storage_error": storage_error} if storage_error else {}),
     }
 
@@ -518,6 +722,8 @@ def get_capture_detail(folder: str):
             "translated_url": f"/captures/{target_dir.name}/{tr_rel}" if tr_rel else None,
         })
 
+    images_integrity = meta.get("images_integrity")
+    images_incomplete = bool(isinstance(images_integrity, dict) and images_integrity.get("complete") is False)
     return {
         "ok": True,
         "folder": target_dir.name,
@@ -526,6 +732,8 @@ def get_capture_detail(folder: str):
         "lang": meta.get("lang", "korean"),
         "using_prepared": use_prep,
         "is_locked": (target_dir / vault.VAULT_FILENAME).exists(),
+        "images_integrity": images_integrity,
+        "images_incomplete": images_incomplete,
         "images": images_out,
         "ocr_pages": ocr_pages,
         "translated_pages": translated_pages,
