@@ -14,9 +14,11 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import threading
 import time
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -42,8 +44,12 @@ DET_DIR = DATASET_ROOT / "ocr_det"
 DET_IMGS_DIR = DET_DIR / "images"
 TR_DIR = DATASET_ROOT / "translation"
 SAMPLES_INDEX = DATASET_ROOT / "samples.json"
+DATASET_CATEGORIES_MAP_PATH = Path("data") / "dataset_categories_map.json"
+MIN_VALID_ARCHIVE_BYTES = 10 * 1024
 
 _INDEX_LOCK = threading.RLock()
+_CATEGORIES_MAP_LOCK = threading.RLock()
+_LANG_PREFIX_RE = re.compile(r"^(?:en|kr|cn|zh)[_\s-]+", re.I)
 
 
 def ensure_dataset_dirs() -> None:
@@ -242,6 +248,144 @@ def _lang_to_quota_key(raw: object) -> str:
         return to_translator_lang(resolve_lang(raw, allow_auto=False))
     except Exception:
         return "kr"
+
+
+def strip_series_lang_prefix(name: str) -> str:
+    """Strip leading legacy language prefixes (en_, kr_, cn_, zh_) from a series name or folder."""
+    s = (name or "").strip()
+    while True:
+        nxt = _LANG_PREFIX_RE.sub("", s, count=1).strip()
+        if nxt == s:
+            return s
+        s = nxt
+
+
+def normalize_auto_series_key(name: str) -> str:
+    """Normalize an auto-dataset series key with legacy language prefixes stripped."""
+    stripped = strip_series_lang_prefix(name)
+    if not stripped:
+        return ""
+    try:
+        from core.library_series import normalize_series_key
+
+        norm = normalize_series_key(stripped)
+        if norm and norm != "untitled series":
+            return norm
+    except Exception:
+        pass
+    return _slugify(stripped, "")
+
+
+def _infer_archive_lang(dir_name: str, meta: dict) -> str:
+    """Infer quota language ('kr'|'cn'|'en') for an auto_dataset ZIP archive.
+
+    Historical auto-collector runs stored PaddleOCR's model code ('ch') for English too,
+    so we check legacy folder prefixes and '/en/' URLs when meta['lang'] == 'ch'.
+    """
+    low_dir = (dir_name or "").strip().lower()
+    if low_dir.startswith(("en_", "en-")):
+        return "en"
+    if low_dir.startswith(("kr_", "kr-")):
+        return "kr"
+    if low_dir.startswith(("cn_", "cn-", "zh_", "zh-")):
+        return "cn"
+    raw_lang = str((meta or {}).get("lang") or "").strip()
+    if not raw_lang:
+        return "kr"
+    q_lang = _lang_to_quota_key(raw_lang)
+    if q_lang == "cn":
+        url = str((meta or {}).get("url") or "").lower()
+        if "/en/" in url or "webtoons.com/en" in url:
+            return "en"
+    return q_lang
+
+
+def load_dataset_categories_map(map_path: Optional[Path] = None) -> dict:
+    """Load the external read-only-v1 sidecar category map."""
+    target = map_path if map_path is not None else DATASET_CATEGORIES_MAP_PATH
+    with _CATEGORIES_MAP_LOCK:
+        if not target.exists():
+            return {"version": 1, "entries": {}}
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                entries = data.get("entries")
+                if not isinstance(entries, dict):
+                    entries = {}
+                return {"version": int(data.get("version") or 1), "entries": dict(entries)}
+        except Exception:
+            pass
+        return {"version": 1, "entries": {}}
+
+
+def save_dataset_categories_map(data: dict, map_path: Optional[Path] = None) -> None:
+    """Atomically write the external dataset categories sidecar map."""
+    target = map_path if map_path is not None else DATASET_CATEGORIES_MAP_PATH
+    payload = {
+        "version": int(data.get("version") or 1),
+        "entries": data.get("entries") if isinstance(data.get("entries"), dict) else {},
+    }
+    with _CATEGORIES_MAP_LOCK:
+        _atomic_write_json(target, payload)
+
+
+def set_sidecar_series_category(
+    key: str,
+    category: str,
+    *,
+    source: str = "manual",
+    series_key: str = "",
+    overwrite_manual: bool = True,
+    map_path: Optional[Path] = None,
+) -> bool:
+    """Set a sidecar category entry, respecting manual override precedence over auto tags."""
+    norm_cat = normalize_category(category, strict=True)
+    clean_key = (key or "").strip().replace("\\", "/")
+    if not clean_key:
+        return False
+    eff_source = "manual" if source == "manual" else "auto"
+    eff_skey = series_key or normalize_auto_series_key(Path(clean_key).name)
+    target = map_path if map_path is not None else DATASET_CATEGORIES_MAP_PATH
+    with _CATEGORIES_MAP_LOCK:
+        data = load_dataset_categories_map(target)
+        entries = data.setdefault("entries", {})
+        existing = entries.get(clean_key)
+        if (
+            eff_source == "auto"
+            and isinstance(existing, dict)
+            and existing.get("source") == "manual"
+            and not overwrite_manual
+        ):
+            return False
+        entries[clean_key] = {
+            "category": norm_cat,
+            "source": eff_source,
+            "series_key": eff_skey,
+            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        save_dataset_categories_map(data, target)
+        return True
+
+
+def _resolve_sidecar_category(entries: dict, dir_rel: str, series_key: str) -> tuple:
+    """Return (manual_cat_or_None, auto_cat_or_None) checking dir_rel before series_key."""
+    manual_cat: Optional[str] = None
+    auto_cat: Optional[str] = None
+    for k in (dir_rel, series_key):
+        if not k:
+            continue
+        rec = entries.get(k)
+        if not isinstance(rec, dict):
+            continue
+        cat = normalize_category(rec.get("category"), strict=False)
+        src = str(rec.get("source") or "auto").strip().lower()
+        if src == "manual":
+            if manual_cat is None:
+                manual_cat = cat
+        else:
+            if auto_cat is None and cat:
+                auto_cat = cat
+    return manual_cat, auto_cat
 
 
 def _resolve_chapter_meta(capture_dir: Path, pages: List[dict]) -> tuple:
@@ -967,6 +1111,7 @@ def get_category_progress(
     from core.library_series import get_series_category_map, normalize_series_key
 
     series_cat_map = get_series_category_map()
+    sidecar_entries = load_dataset_categories_map().get("entries", {})
 
     def _new_matrix() -> Dict[str, dict]:
         return {
@@ -984,6 +1129,7 @@ def get_category_progress(
     lib_series = _new_series_sets()
     lib_all_series: Dict[str, set] = {"kr": set(), "cn": set(), "en": set(), "all": set()}
     lib_ch_totals = {"kr": 0, "cn": 0, "en": 0, "total": 0}
+    lib_series_items: Dict[str, Dict[str, dict]] = {ck: {} for ck in all_cat_keys}
 
     if captures_root and captures_root.exists():
         for d in sorted(captures_root.iterdir()):
@@ -1015,11 +1161,29 @@ def get_category_progress(
             lib_all_series[lg].add(s_key)
             lib_all_series["all"].add(s_key)
 
+            item_id = f"{s_key}::{lg}"
+            existing_item = lib_series_items[ck].get(item_id)
+            if existing_item is None:
+                lib_series_items[ck][item_id] = {
+                    "series": raw_series,
+                    "series_key": s_key,
+                    "dir_rel": s_key,
+                    "lang": lg,
+                    "chapters": 1,
+                    "from_v1": False,
+                    "source_type": "library",
+                    "category": cat_raw,
+                }
+            else:
+                existing_item["chapters"] += 1
+
     ds_matrix = _new_matrix()
     ds_series = _new_series_sets()
     ds_all_series: Dict[str, set] = {"kr": set(), "cn": set(), "en": set(), "all": set()}
     ds_ch_totals = {"kr": 0, "cn": 0, "en": 0, "total": 0}
+    ds_series_items: Dict[str, Dict[str, dict]] = {ck: {} for ck in all_cat_keys}
     seen_ds_keys: set = set()
+    skipped_invalid_zips = 0
 
     # 1. Count unique chapters indexed in samples.json
     idx = _load_index()
@@ -1045,58 +1209,122 @@ def get_category_progress(
                     meta = {}
         series_slug, ch_tag = extract_series_and_chapter(folder, meta)
         raw_series = str(meta.get("series") or s.get("series") or meta.get("title") or folder).strip()
-        cat_raw = (
-            normalize_category(s.get("category"), strict=False)
-            or normalize_category(meta.get("category"), strict=False)
-            or series_cat_map.get(normalize_series_key(raw_series), "")
-        )
+        s_key = normalize_auto_series_key(raw_series) or normalize_series_key(raw_series) or series_slug
+        manual_cat, auto_cat = _resolve_sidecar_category(sidecar_entries, "", s_key)
+        if manual_cat is not None:
+            cat_raw = manual_cat
+        else:
+            cat_raw = (
+                normalize_category(s.get("category"), strict=False)
+                or normalize_category(meta.get("category"), strict=False)
+                or series_cat_map.get(s_key, "")
+                or (auto_cat or "")
+            )
         ck = category_key_for_stats(cat_raw)
         lg = _lang_to_quota_key(s.get("script") or meta.get("lang") or "kr")
-        dedupe_key = (normalize_series_key(raw_series) or series_slug, ch_tag)
+        dedupe_key = (s_key, ch_tag)
         seen_ds_keys.add(dedupe_key)
         ds_matrix[ck]["chapters"][lg] += 1
         ds_matrix[ck]["chapters"]["total"] += 1
         ds_ch_totals[lg] += 1
         ds_ch_totals["total"] += 1
-        s_key = dedupe_key[0]
         ds_series[ck][lg].add(s_key)
         ds_series[ck]["all"].add(s_key)
         ds_all_series[lg].add(s_key)
         ds_all_series["all"].add(s_key)
 
-    # 2. Count auto-collector ZIP archives (avoiding double-counting same series+chapter)
+        item_id = f"samples::{s_key}::{lg}"
+        existing_item = ds_series_items[ck].get(item_id)
+        if existing_item is None:
+            ds_series_items[ck][item_id] = {
+                "series": raw_series,
+                "series_key": s_key,
+                "dir_rel": "",
+                "lang": lg,
+                "chapters": 1,
+                "from_v1": False,
+                "source_type": "samples",
+                "category": cat_raw,
+            }
+        else:
+            existing_item["chapters"] += 1
+
+    # 2. Recursively scan auto-collector ZIP archives (direct root wins over v1/)
     if auto_dataset_dir and auto_dataset_dir.exists():
-        for s_dir in sorted(auto_dataset_dir.iterdir()):
-            if not s_dir.is_dir():
-                continue
-            for zf_path in sorted(s_dir.glob("*.zip")):
-                meta = {}
-                try:
-                    with zipfile.ZipFile(zf_path, "r") as zf:
-                        if "chapter_info.json" in zf.namelist():
-                            loaded = json.loads(zf.read("chapter_info.json").decode("utf-8"))
-                            if isinstance(loaded, dict):
-                                meta = loaded
-                except Exception:
-                    meta = {}
-                raw_series = str(meta.get("series") or s_dir.name).strip()
-                series_slug, ch_tag = extract_series_and_chapter(zf_path.stem, meta)
-                s_key = normalize_series_key(raw_series) or series_slug
-                dedupe_key = (s_key, ch_tag)
-                if dedupe_key in seen_ds_keys:
+        direct_zips: List[Path] = []
+        v1_zips: List[Path] = []
+        for zp in sorted(auto_dataset_dir.rglob("*.zip"), key=lambda p: p.relative_to(auto_dataset_dir).as_posix()):
+            rel_posix = zp.relative_to(auto_dataset_dir).as_posix()
+            if rel_posix.startswith("v1/"):
+                v1_zips.append(zp)
+            else:
+                direct_zips.append(zp)
+
+        for zf_path in (*direct_zips, *v1_zips):
+            try:
+                if zf_path.stat().st_size < MIN_VALID_ARCHIVE_BYTES:
+                    skipped_invalid_zips += 1
                     continue
-                seen_ds_keys.add(dedupe_key)
-                cat_raw = normalize_category(meta.get("category"), strict=False) or series_cat_map.get(s_key, "")
-                ck = category_key_for_stats(cat_raw)
-                lg = _lang_to_quota_key(meta.get("lang") or "kr")
-                ds_matrix[ck]["chapters"][lg] += 1
-                ds_matrix[ck]["chapters"]["total"] += 1
-                ds_ch_totals[lg] += 1
-                ds_ch_totals["total"] += 1
-                ds_series[ck][lg].add(s_key)
-                ds_series[ck]["all"].add(s_key)
-                ds_all_series[lg].add(s_key)
-                ds_all_series["all"].add(s_key)
+                meta = {}
+                with zipfile.ZipFile(zf_path, "r") as zf:
+                    if "chapter_info.json" in zf.namelist():
+                        loaded = json.loads(zf.read("chapter_info.json").decode("utf-8"))
+                        if isinstance(loaded, dict):
+                            meta = loaded
+            except (zipfile.BadZipFile, OSError):
+                skipped_invalid_zips += 1
+                continue
+            except Exception:
+                meta = {}
+
+            dir_rel = zf_path.parent.relative_to(auto_dataset_dir).as_posix()
+            from_v1 = dir_rel == "v1" or dir_rel.startswith("v1/")
+            raw_series = str(meta.get("series") or zf_path.parent.name).strip()
+            s_key = normalize_auto_series_key(raw_series) or normalize_auto_series_key(zf_path.parent.name)
+            _, ch_tag = extract_series_and_chapter(zf_path.stem, meta)
+            dedupe_key = (s_key, ch_tag)
+            if dedupe_key in seen_ds_keys:
+                continue
+            seen_ds_keys.add(dedupe_key)
+
+            # Resolution priority: sidecar manual > chapter_info > library_series > sidecar auto > ""
+            manual_cat, auto_cat = _resolve_sidecar_category(sidecar_entries, dir_rel, s_key)
+            if manual_cat is not None:
+                cat_raw = manual_cat
+            else:
+                cat_raw = (
+                    normalize_category(meta.get("category"), strict=False)
+                    or series_cat_map.get(s_key, "")
+                    or (auto_cat or "")
+                )
+
+            ck = category_key_for_stats(cat_raw)
+            lg = _infer_archive_lang(zf_path.parent.name, meta)
+            ds_matrix[ck]["chapters"][lg] += 1
+            ds_matrix[ck]["chapters"]["total"] += 1
+            ds_ch_totals[lg] += 1
+            ds_ch_totals["total"] += 1
+            ds_series[ck][lg].add(s_key)
+            ds_series[ck]["all"].add(s_key)
+            ds_all_series[lg].add(s_key)
+            ds_all_series["all"].add(s_key)
+
+            item_id = dir_rel
+            existing_item = ds_series_items[ck].get(item_id)
+            if existing_item is None:
+                display_series = strip_series_lang_prefix(raw_series) or raw_series
+                ds_series_items[ck][item_id] = {
+                    "series": display_series,
+                    "series_key": s_key,
+                    "dir_rel": dir_rel,
+                    "lang": lg,
+                    "chapters": 1,
+                    "from_v1": from_v1,
+                    "source_type": "auto_v1" if from_v1 else "auto_direct",
+                    "category": cat_raw,
+                }
+            else:
+                existing_item["chapters"] += 1
 
     for ck in all_cat_keys:
         lib_matrix[ck]["series"] = {
@@ -1113,11 +1341,28 @@ def get_category_progress(
         }
 
     total_target = max(1, targets["total"])
+    lib_uncat = lib_matrix[UNCATEGORIZED_ID]["chapters"]["total"]
+    lib_classified = max(0, lib_ch_totals["total"] - lib_uncat)
+    ds_uncat = ds_matrix[UNCATEGORIZED_ID]["chapters"]["total"]
+    ds_classified = max(0, ds_ch_totals["total"] - ds_uncat)
+
+    lib_series_by_cat = {
+        ck: sorted(items.values(), key=lambda x: (x["series"].lower(), x["lang"]))
+        for ck, items in lib_series_items.items()
+    }
+    ds_series_by_cat = {
+        ck: sorted(items.values(), key=lambda x: (x["series"].lower(), x["dir_rel"]))
+        for ck, items in ds_series_items.items()
+    }
+
     return {
         "ok": True,
         "categories": categories,
         "library_matrix": lib_matrix,
         "dataset_matrix": ds_matrix,
+        "library_series_by_category": lib_series_by_cat,
+        "dataset_series_by_category": ds_series_by_cat,
+        "skipped_invalid_zips": skipped_invalid_zips,
         "totals": {
             "targets": targets,
             "library": {
@@ -1128,7 +1373,11 @@ def get_category_progress(
                     "en": len(lib_all_series["en"]),
                     "total": len(lib_all_series["all"]),
                 },
-                "uncategorized_chapters": lib_matrix[UNCATEGORIZED_ID]["chapters"]["total"],
+                "uncategorized_chapters": lib_uncat,
+                "classified_chapters": lib_classified,
+                "classified_pct": round((lib_classified / total_target) * 100, 1),
+                "uncategorized_pct": round((lib_uncat / total_target) * 100, 1),
+                "total_pct": round((lib_ch_totals["total"] / total_target) * 100, 1),
                 "pct": round((lib_ch_totals["total"] / total_target) * 100, 1),
             },
             "dataset": {
@@ -1139,10 +1388,232 @@ def get_category_progress(
                     "en": len(ds_all_series["en"]),
                     "total": len(ds_all_series["all"]),
                 },
-                "uncategorized_chapters": ds_matrix[UNCATEGORIZED_ID]["chapters"]["total"],
+                "uncategorized_chapters": ds_uncat,
+                "classified_chapters": ds_classified,
+                "classified_pct": round((ds_classified / total_target) * 100, 1),
+                "uncategorized_pct": round((ds_uncat / total_target) * 100, 1),
+                "total_pct": round((ds_ch_totals["total"] / total_target) * 100, 1),
                 "pct": round((ds_ch_totals["total"] / total_target) * 100, 1),
+                "skipped_invalid_zips": skipped_invalid_zips,
             },
         },
+    }
+
+
+def _is_under_v1(rel_posix: str) -> bool:
+    norm = (rel_posix or "").replace("\\", "/").strip("/")
+    return norm == "v1" or norm.startswith("v1/")
+
+
+def _update_zip_chapter_info_category(zip_path: Path, category: str, auto_dataset_dir: Path) -> bool:
+    """Atomically update chapter_info.json['category'] inside a direct auto_dataset ZIP.
+
+    STRICTLY refuses to touch any archive inside v1/.
+    """
+    try:
+        rel_posix = zip_path.resolve().relative_to(auto_dataset_dir.resolve()).as_posix()
+    except Exception:
+        return False
+    if _is_under_v1(rel_posix):
+        raise ValueError(f"Refusing to modify read-only v1 archive: {rel_posix}")
+
+    try:
+        if not zip_path.is_file() or zip_path.stat().st_size < MIN_VALID_ARCHIVE_BYTES:
+            return False
+    except OSError:
+        return False
+
+    tmp_zip = zip_path.with_name(f"{zip_path.stem}.{os.getpid()}.{uuid.uuid4().hex[:8]}.zip.tmp")
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zin:
+            names = zin.namelist()
+            if "chapter_info.json" in names:
+                try:
+                    meta = json.loads(zin.read("chapter_info.json").decode("utf-8"))
+                    if not isinstance(meta, dict):
+                        meta = {}
+                except Exception:
+                    meta = {}
+            else:
+                meta = {}
+            meta["category"] = category
+
+            with zipfile.ZipFile(tmp_zip, "w") as zout:
+                for item in zin.infolist():
+                    if item.filename == "chapter_info.json":
+                        continue
+                    data = zin.read(item.filename)
+                    zout.writestr(item, data, compress_type=item.compress_type)
+                zout.writestr(
+                    "chapter_info.json",
+                    json.dumps(meta, ensure_ascii=False, indent=2),
+                    compress_type=zipfile.ZIP_DEFLATED,
+                )
+
+        for _attempt in range(6):
+            try:
+                os.replace(tmp_zip, zip_path)
+                break
+            except PermissionError:
+                if _attempt == 5:
+                    raise
+                time.sleep(0.25)
+        return True
+    except (zipfile.BadZipFile, OSError):
+        return False
+    finally:
+        try:
+            if tmp_zip.exists():
+                tmp_zip.unlink()
+        except OSError:
+            pass
+
+
+def update_auto_series_category(
+    auto_dataset_dir: Path,
+    captures_root: Path,
+    dir_rels: List[str],
+    series_keys: List[str],
+    category: str,
+    *,
+    source: str = "manual",
+) -> dict:
+    """Assign a canonical category (or '' to clear) to auto_dataset series.
+
+    - v1/ entries: written ONLY to DATASET_CATEGORIES_MAP_PATH (never touches v1/ ZIPs).
+    - Direct auto_dataset/ entries: atomically updates chapter_info.json inside matching ZIPs.
+    - Also syncs matching entries in samples.json and updates library_series.json if present.
+    """
+    norm_cat = normalize_category(category, strict=True)
+    eff_source = "manual" if source == "manual" else "auto"
+
+    clean_dir_rels: List[str] = []
+    for raw in dir_rels or []:
+        d = str(raw or "").replace("\\", "/").strip("/")
+        if not d:
+            continue
+        if ".." in d.split("/"):
+            raise ValueError(f"Invalid dir_rel: {raw!r}")
+        if d not in clean_dir_rels:
+            clean_dir_rels.append(d)
+
+    target_series_keys = set()
+    for raw in series_keys or []:
+        sk = normalize_auto_series_key(str(raw or ""))
+        if sk:
+            target_series_keys.add(sk)
+
+    if not clean_dir_rels and not target_series_keys:
+        raise ValueError("At least one dir_rel or series_key is required")
+
+    auto_resolved = auto_dataset_dir.resolve() if auto_dataset_dir else None
+    matched_v1_dirs: set = set()
+    matched_direct_dirs: set = set()
+
+    for d_rel in clean_dir_rels:
+        if _is_under_v1(d_rel):
+            matched_v1_dirs.add(d_rel)
+        else:
+            matched_direct_dirs.add(d_rel)
+        skey = normalize_auto_series_key(Path(d_rel).name)
+        if skey:
+            target_series_keys.add(skey)
+
+    # Expand series_keys to matching directories under auto_dataset_dir
+    if auto_dataset_dir and auto_dataset_dir.exists() and target_series_keys:
+        for p in sorted(auto_dataset_dir.rglob("*.zip"), key=lambda x: x.relative_to(auto_dataset_dir).as_posix()):
+            d_rel = p.parent.relative_to(auto_dataset_dir).as_posix()
+            skey = normalize_auto_series_key(p.parent.name)
+            if skey not in target_series_keys:
+                continue
+            if _is_under_v1(d_rel):
+                matched_v1_dirs.add(d_rel)
+            else:
+                matched_direct_dirs.add(d_rel)
+
+    updated_v1_series = 0
+    for d_rel in sorted(matched_v1_dirs):
+        skey = normalize_auto_series_key(Path(d_rel).name)
+        if set_sidecar_series_category(d_rel, norm_cat, source=eff_source, series_key=skey):
+            updated_v1_series += 1
+
+    updated_direct_series = 0
+    updated_zips = 0
+    skipped_corrupt_zips: List[str] = []
+
+    if auto_dataset_dir and auto_dataset_dir.exists() and auto_resolved is not None:
+        for d_rel in sorted(matched_direct_dirs):
+            target_dir = (auto_dataset_dir / d_rel).resolve()
+            if auto_resolved not in target_dir.parents or not target_dir.is_dir():
+                continue
+            dir_had_update = False
+            for zp in sorted(target_dir.glob("*.zip")):
+                ok = _update_zip_chapter_info_category(zp, norm_cat, auto_dataset_dir)
+                if ok:
+                    updated_zips += 1
+                    dir_had_update = True
+                else:
+                    skipped_corrupt_zips.append(zp.relative_to(auto_dataset_dir).as_posix())
+            if dir_had_update:
+                updated_direct_series += 1
+                # Remove any stale sidecar override for this direct dir when manually updated
+                if eff_source == "manual":
+                    with _CATEGORIES_MAP_LOCK:
+                        smap = load_dataset_categories_map()
+                        entries = smap.get("entries", {})
+                        if d_rel in entries:
+                            del entries[d_rel]
+                            save_dataset_categories_map(smap)
+
+    # Sync matching entries in samples.json
+    updated_samples = 0
+    if target_series_keys:
+        with _INDEX_LOCK:
+            if SAMPLES_INDEX.exists():
+                idx = _load_index()
+                changed_samples = False
+                for s in idx.get("samples", []):
+                    raw_s = str(s.get("series") or "").strip()
+                    if not raw_s:
+                        continue
+                    if normalize_auto_series_key(raw_s) in target_series_keys:
+                        if normalize_category(s.get("category"), strict=False) != norm_cat:
+                            s["category"] = norm_cat
+                            updated_samples += 1
+                            changed_samples = True
+                if changed_samples:
+                    _atomic_write_json(SAMPLES_INDEX, idx)
+                    rebuild_export_manifests(idx)
+
+    # Update library_series.json ONLY if the series already exists there
+    updated_library_series = 0
+    if target_series_keys:
+        from core.library_series import _library_series_lock, _read_registry_unlocked, normalize_series_key, set_series_category
+
+        existing_names: List[str] = []
+        with _library_series_lock:
+            reg = _read_registry_unlocked()
+            for k, entry in reg.items():
+                if not isinstance(entry, dict):
+                    continue
+                ename = str(entry.get("name") or k).strip()
+                if normalize_series_key(ename) in target_series_keys or normalize_auto_series_key(ename) in target_series_keys:
+                    existing_names.append(ename)
+        for ename in existing_names:
+            set_series_category(ename, norm_cat)
+            updated_library_series += 1
+
+    progress = get_category_progress(captures_root, auto_dataset_dir)
+    return {
+        "ok": True,
+        "category": norm_cat,
+        "updated_v1_series": updated_v1_series,
+        "updated_direct_series": updated_direct_series,
+        "updated_zips": updated_zips,
+        "updated_samples": updated_samples,
+        "updated_library_series": updated_library_series,
+        "skipped_corrupt_zips": skipped_corrupt_zips,
+        "progress": progress,
     }
 
 

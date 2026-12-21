@@ -1,4 +1,5 @@
 import type {
+  AutoSeriesCategoryUpdateResponse,
   CaptureDetail,
   CapturePageData,
   CaptureSummary,
@@ -274,6 +275,26 @@ export async function fetchDatasetCategoryProgress(): Promise<DatasetCategoryPro
   const res = await apiRequest('/api/dataset/category-progress', {}, 10000);
   if (!res.ok) {
     throw await readJsonDetailError(res, `Category progress failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function updateAutoSeriesCategory(payload: {
+  dir_rels?: string[];
+  series_keys?: string[];
+  category: string;
+}): Promise<AutoSeriesCategoryUpdateResponse> {
+  const res = await apiRequest(
+    '/api/dataset/auto-series/category',
+    jsonInit('PUT', {
+      dir_rels: payload.dir_rels ?? [],
+      series_keys: payload.series_keys ?? [],
+      category: payload.category,
+    }),
+    30000
+  );
+  if (!res.ok) {
+    throw await readJsonDetailError(res, `Auto series category update failed (${res.status})`);
   }
   return res.json();
 }

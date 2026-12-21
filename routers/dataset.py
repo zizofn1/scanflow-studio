@@ -23,6 +23,7 @@ from core.config import AUTO_DATASET_DIR, CAPTURES_DIR, DEFAULT_UA, VALID_IMG_EX
 from core.http_images import fetch_image_bytes_smart, infer_referer
 from core.models import (
     AutoCollectChapterRequest,
+    AutoSeriesCategoryUpdateRequest,
     DatasetCollectRequest,
     DatasetSampleUpdateRequest,
     OCRRequest,
@@ -371,6 +372,23 @@ async def dataset_stats(
 @router.get("/api/dataset/category-progress")
 async def dataset_category_progress():
     return await asyncio.to_thread(dm.get_category_progress, CAPTURES_DIR, AUTO_DATASET_DIR)
+
+
+@router.put("/api/dataset/auto-series/category")
+async def dataset_update_auto_series_category(req: AutoSeriesCategoryUpdateRequest):
+    if not req.dir_rels and not req.series_keys:
+        raise HTTPException(status_code=400, detail="dir_rels or series_keys is required")
+    try:
+        return await asyncio.to_thread(
+            dm.update_auto_series_category,
+            AUTO_DATASET_DIR,
+            CAPTURES_DIR,
+            req.dir_rels,
+            req.series_keys,
+            req.category,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 def _write_collect_pages_sync(target_dir: Path, save_target: Path, pages: list) -> None:

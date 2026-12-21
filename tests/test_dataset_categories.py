@@ -46,9 +46,11 @@ def cat_env(tmp_path: Path, monkeypatch):
     for mod in (core_config, core_storage, captures_router, dataset_router, vault):
         monkeypatch.setattr(mod, "CAPTURES_DIR", captures_dir)
     monkeypatch.setattr(core_config, "LIBRARY_SERIES_PATH", lib_path)
+    monkeypatch.setattr(core_config, "DATASET_CATEGORIES_MAP_PATH", tmp_path / "dataset_categories_map.json")
     monkeypatch.setattr(core_config, "SERIES_COVERS_DIR", covers_dir)
     monkeypatch.setattr(core_config, "AUTO_DATASET_DIR", auto_dir)
     monkeypatch.setattr(dataset_router, "AUTO_DATASET_DIR", auto_dir)
+    monkeypatch.setattr(dm, "DATASET_CATEGORIES_MAP_PATH", tmp_path / "dataset_categories_map.json")
     monkeypatch.setattr(vault, "VAULT_KEY_PATH", vault_key)
     monkeypatch.setattr(vault, "_CACHED_KEY", None)
     real_has_locked = vault._has_locked_vault_data
@@ -172,7 +174,9 @@ def test_auto_collector_persists_category_and_progress_counts(cat_env, monkeypat
 
     work_dir = auto_dir / "test_series" / "_work_ch01"
     work_dir.mkdir(parents=True)
-    img = np.full((32, 32, 3), 255, dtype=np.uint8)
+    # Use random noise so WebP output exceeds MIN_VALID_ARCHIVE_BYTES (10 KB)
+    rng = np.random.default_rng(42)
+    img = rng.integers(0, 256, size=(256, 256, 3), dtype=np.uint8)
     ok, buf = cv2.imencode(".png", img)
     assert ok
     (work_dir / "001.png").write_bytes(buf.tobytes())
@@ -373,3 +377,131 @@ def test_auto_collector_prevents_generic_series_folder_collisions(cat_env, monke
     assert slug4.startswith("example_")
     assert slug4 != "index"
     assert (auto_dir / slug4 / "ch01.zip").is_file()
+
+
+def _make_valid_zip(zip_path: Path, meta: dict, extra_files: dict | None = None) -> bytes:
+    """Create a valid ZIP >= 10 KB with chapter_info.json and a padded image payload."""
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    pad_bytes = b"\x00" * (12 * 1024)
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("images/001.webp", pad_bytes)
+        zf.writestr("chapter_info.json", json.dumps(meta, ensure_ascii=False))
+        for fname, content in (extra_files or {}).items():
+            zf.writestr(fname, content)
+    return zip_path.read_bytes()
+
+
+def test_recursive_scan_dedupe_lang_inference_and_skip_junk(cat_env):
+    client = cat_env["client"]
+    auto_dir = cat_env["auto_dir"]
+
+    # Direct root demo/ch01.zip (should win dedupe over v1/en_demo/ch01.zip)
+    _make_valid_zip(
+        auto_dir / "demo" / "ch01.zip",
+        {"series": "Demo", "chapter": "1", "lang": "korean", "category": "action_fantasy"},
+    )
+    # v1/en_demo/ch01.zip (duplicate of direct demo/ch01.zip -> dropped)
+    _make_valid_zip(
+        auto_dir / "v1" / "en_demo" / "ch01.zip",
+        {"series": "en_demo", "chapter": "1", "lang": "ch", "category": ""},
+    )
+    # v1/en_demo/ch02.zip (unique chapter -> included as EN, uncategorized)
+    _make_valid_zip(
+        auto_dir / "v1" / "en_demo" / "ch02.zip",
+        {"series": "en_demo", "chapter": "2", "lang": "ch", "category": ""},
+    )
+    # Junk tiny ZIP (< 10 KB) -> skipped
+    junk_dir = auto_dir / "junk_series"
+    junk_dir.mkdir(parents=True)
+    with zipfile.ZipFile(junk_dir / "ch01.zip", "w") as zf:
+        zf.writestr("chapter_info.json", json.dumps({"series": "Junk", "chapter": "1"}))
+    # Corrupt BadZipFile (>= 10 KB) -> skipped
+    bad_zip = junk_dir / "ch02.zip"
+    bad_zip.write_bytes(b"NOT_A_ZIP" * 2000)
+
+    res = client.get("/api/dataset/category-progress")
+    assert res.status_code == 200
+    data = res.json()
+    ds = data["totals"]["dataset"]
+    assert data["skipped_invalid_zips"] == 2
+    assert ds["skipped_invalid_zips"] == 2
+    assert ds["chapters"]["total"] == 2
+    assert ds["chapters"]["kr"] == 1
+    assert ds["chapters"]["en"] == 1
+    assert ds["classified_chapters"] == 1
+    assert ds["uncategorized_chapters"] == 1
+    # Ensure direct root won dedupe for ch01
+    action_items = data["dataset_series_by_category"]["action_fantasy"]
+    assert len(action_items) == 1
+    assert action_items[0]["dir_rel"] == "demo"
+    assert action_items[0]["from_v1"] is False
+    # Ensure v1/en_demo/ch02 is grouped under uncategorized with from_v1=True & lang='en'
+    uncat_items = data["dataset_series_by_category"]["uncategorized"]
+    assert len(uncat_items) == 1
+    assert uncat_items[0]["dir_rel"] == "v1/en_demo"
+    assert uncat_items[0]["from_v1"] is True
+    assert uncat_items[0]["lang"] == "en"
+
+
+def test_tag_v1_writes_sidecar_only_and_never_touches_zip(cat_env):
+    client = cat_env["client"]
+    auto_dir = cat_env["auto_dir"]
+    v1_zip = auto_dir / "v1" / "en_alpha" / "ch01.zip"
+    orig_bytes = _make_valid_zip(
+        v1_zip,
+        {"series": "en_alpha", "chapter": "1", "lang": "ch", "category": ""},
+    )
+    orig_stat = v1_zip.stat()
+
+    res = client.put(
+        "/api/dataset/auto-series/category",
+        json={"dir_rels": ["v1/en_alpha"], "category": "thriller_scifi"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["updated_v1_series"] == 1
+    assert body["updated_zips"] == 0
+    assert body["progress"]["dataset_matrix"]["thriller_scifi"]["chapters"]["en"] == 1
+    assert body["progress"]["totals"]["dataset"]["classified_chapters"] == 1
+    assert body["progress"]["totals"]["dataset"]["uncategorized_chapters"] == 0
+
+    # Sidecar written as manual override
+    smap = json.loads(dm.DATASET_CATEGORIES_MAP_PATH.read_text(encoding="utf-8"))
+    assert smap["entries"]["v1/en_alpha"]["category"] == "thriller_scifi"
+    assert smap["entries"]["v1/en_alpha"]["source"] == "manual"
+
+    # v1/ ZIP MUST be byte-for-byte unchanged
+    after_stat = v1_zip.stat()
+    assert after_stat.st_size == orig_stat.st_size
+    assert after_stat.st_mtime_ns == orig_stat.st_mtime_ns
+    assert v1_zip.read_bytes() == orig_bytes
+
+
+def test_tag_direct_series_updates_zip_atomically_and_preserves_images(cat_env):
+    client = cat_env["client"]
+    auto_dir = cat_env["auto_dir"]
+    direct_zip = auto_dir / "beta_series" / "ch01.zip"
+    _make_valid_zip(
+        direct_zip,
+        {"series": "Beta Series", "chapter": "1", "lang": "korean", "total_bubbles": 42, "category": ""},
+        extra_files={"ocr_bubbles.json": "[]"},
+    )
+    with zipfile.ZipFile(direct_zip, "r") as zf:
+        orig_img = zf.read("images/001.webp")
+
+    res = client.put(
+        "/api/dataset/auto-series/category",
+        json={"dir_rels": ["beta_series"], "category": "murim_cultivation"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["updated_direct_series"] == 1
+    assert body["updated_zips"] == 1
+    assert body["progress"]["dataset_matrix"]["murim_cultivation"]["chapters"]["kr"] == 1
+
+    with zipfile.ZipFile(direct_zip, "r") as zf:
+        meta = json.loads(zf.read("chapter_info.json").decode("utf-8"))
+        assert meta["category"] == "murim_cultivation"
+        assert meta["total_bubbles"] == 42
+        assert zf.read("images/001.webp") == orig_img
+        assert zf.read("ocr_bubbles.json") == b"[]"

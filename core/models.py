@@ -282,6 +282,17 @@ class SeriesCategoryUpdateRequest(BaseModel):
         return normalize_category(v, strict=True)
 
 
+class AutoSeriesCategoryUpdateRequest(BaseModel):
+    dir_rels: List[str] = []
+    series_keys: List[str] = []
+    category: str = ""
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _validate_category(cls, v: object) -> str:
+        return normalize_category(v, strict=True)
+
+
 class PipelineJobRequest(BaseModel):
     folder: str
     lang: LangEnum = LangEnum.KR

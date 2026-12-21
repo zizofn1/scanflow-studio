@@ -364,6 +364,17 @@ export interface CategoryMatrixEntry {
   series: CategoryLangCounts;
 }
 
+export interface CategorySeriesItem {
+  series: string;
+  series_key: string;
+  dir_rel: string;
+  lang: 'kr' | 'cn' | 'en' | string;
+  chapters: number;
+  from_v1: boolean;
+  source_type: 'auto_v1' | 'auto_direct' | 'samples' | 'library' | string;
+  category: string;
+}
+
 export interface DatasetCategoryProgressResponse {
   ok: boolean;
   categories: Array<{
@@ -373,21 +384,45 @@ export interface DatasetCategoryProgressResponse {
   }>;
   library_matrix: Record<string, CategoryMatrixEntry>;
   dataset_matrix: Record<string, CategoryMatrixEntry>;
+  library_series_by_category?: Record<string, CategorySeriesItem[]>;
+  dataset_series_by_category?: Record<string, CategorySeriesItem[]>;
+  skipped_invalid_zips?: number;
   totals: {
     targets: CategoryLangCounts;
     library: {
       chapters: CategoryLangCounts;
       series: CategoryLangCounts;
       uncategorized_chapters: number;
+      classified_chapters?: number;
+      classified_pct?: number;
+      uncategorized_pct?: number;
+      total_pct?: number;
       pct: number;
     };
     dataset: {
       chapters: CategoryLangCounts;
       series: CategoryLangCounts;
       uncategorized_chapters: number;
+      classified_chapters?: number;
+      classified_pct?: number;
+      uncategorized_pct?: number;
+      total_pct?: number;
+      skipped_invalid_zips?: number;
       pct: number;
     };
   };
+}
+
+export interface AutoSeriesCategoryUpdateResponse {
+  ok: boolean;
+  category: string;
+  updated_v1_series: number;
+  updated_direct_series: number;
+  updated_zips: number;
+  updated_samples: number;
+  updated_library_series: number;
+  skipped_corrupt_zips: string[];
+  progress: DatasetCategoryProgressResponse;
 }
 
 export interface SeriesFlaggedChapterInfo {

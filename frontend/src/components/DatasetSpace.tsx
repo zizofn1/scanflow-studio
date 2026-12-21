@@ -1,6 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, CheckCircle2, Database, Download, Loader2, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Database,
+  Download,
+  Loader2,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type {
+  CategorySeriesItem,
   DatasetCategoryProgressResponse,
   DatasetSample,
   DatasetStats,
@@ -21,7 +35,9 @@ import {
   fetchDatasetStats,
   getDatasetExportUrl,
   syncManualEditsToDataset,
+  updateAutoSeriesCategory,
   updateDatasetSample,
+  updateSeriesCategory,
 } from '../services/api';
 import { AutoCollectorTab } from './AutoCollectorTab';
 import { useAutoCollector } from '../hooks/useAutoCollector';
@@ -46,6 +62,12 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
   const [quotaData, setQuotaData] = useState<DatasetCategoryProgressResponse | null>(null);
   const [quotaLoading, setQuotaLoading] = useState(false);
   const [quotaSource, setQuotaSource] = useState<'library' | 'dataset'>('dataset');
+  const [expandedCategory, setExpandedCategory] = useState<string | null>(null);
+  const [drawerSearch, setDrawerSearch] = useState('');
+  const [drawerLangFilter, setDrawerLangFilter] = useState<'ALL' | 'kr' | 'cn' | 'en'>('ALL');
+  const [selectedSeriesIds, setSelectedSeriesIds] = useState<Record<string, boolean>>({});
+  const [bulkCategory, setBulkCategory] = useState<string>('action_fantasy');
+  const [assigningCategory, setAssigningCategory] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [draftTexts, setDraftTexts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -201,6 +223,67 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
     window.location.href = getDatasetExportUrl();
   };
 
+  const getSeriesItemId = (item: CategorySeriesItem) =>
+    `${item.source_type}::${item.dir_rel || item.series_key}::${item.lang}`;
+
+  const handleToggleCategoryRow = (catId: string) => {
+    setExpandedCategory((prev) => (prev === catId ? null : catId));
+    setSelectedSeriesIds({});
+    setDrawerSearch('');
+    setDrawerLangFilter('ALL');
+  };
+
+  const handleAssignSeriesItems = async (items: CategorySeriesItem[], targetCategory: string) => {
+    if (items.length === 0) return;
+    setAssigningCategory(true);
+    try {
+      if (quotaSource === 'dataset') {
+        const dirRels = items.filter((i) => Boolean(i.dir_rel)).map((i) => i.dir_rel);
+        const seriesKeys = items.filter((i) => !i.dir_rel).map((i) => i.series_key);
+        const res = await updateAutoSeriesCategory({
+          dir_rels: dirRels,
+          series_keys: seriesKeys,
+          category: targetCategory,
+        });
+        if (res.progress) {
+          setQuotaData(res.progress);
+        } else {
+          await loadQuotaProgress();
+        }
+        const catLabel = targetCategory ? (getCategoryMeta(targetCategory)?.shortLabel ?? targetCategory) : UNCATEGORIZED_LABEL;
+        const skippedNote = res.skipped_corrupt_zips.length > 0 ? ` (${res.skipped_corrupt_zips.length} ZIP ignoré(s))` : '';
+        onNotify(
+          'Catégorie assignée',
+          `${items.length} série(s) → ${catLabel}${skippedNote}.`,
+          'success'
+        );
+        onLog('Dataset', `Assignation catégorie (${quotaSource}): ${items.length} série(s) → ${catLabel}${skippedNote}`, 'success');
+      } else {
+        const uniqueNames = Array.from(new Set(items.map((i) => i.series)));
+        let updatedCh = 0;
+        for (const name of uniqueNames) {
+          const r = await updateSeriesCategory(name, targetCategory, true);
+          updatedCh += r.updated_chapters ?? 0;
+        }
+        await loadQuotaProgress();
+        const catLabel = targetCategory ? (getCategoryMeta(targetCategory)?.shortLabel ?? targetCategory) : UNCATEGORIZED_LABEL;
+        onNotify(
+          'Catégorie assignée',
+          `${uniqueNames.length} série(s) (${updatedCh} ch) → ${catLabel}.`,
+          'success'
+        );
+        onLog('Dataset', `Assignation catégorie (Bibliothèque): ${uniqueNames.length} série(s) → ${catLabel}`, 'success');
+      }
+      setSelectedSeriesIds({});
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur lors de la mise à jour de catégorie.';
+      onLog('Dataset', msg, 'error');
+      onNotify('Échec assignation', msg, 'error');
+    } finally {
+      setAssigningCategory(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -339,10 +422,45 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
 
           {quotaData && (() => {
             const matrix = quotaSource === 'library' ? quotaData.library_matrix : quotaData.dataset_matrix;
+            const seriesByCat =
+              quotaSource === 'library'
+                ? (quotaData.library_series_by_category ?? {})
+                : (quotaData.dataset_series_by_category ?? {});
             const srcTotals = quotaSource === 'library' ? quotaData.totals.library : quotaData.totals.dataset;
             const targets = quotaData.totals.targets;
             const uncatCount = srcTotals.uncategorized_chapters;
-            const overallPct = Math.min(100, srcTotals.pct);
+            const classifiedCount =
+              srcTotals.classified_chapters ?? Math.max(0, srcTotals.chapters.total - uncatCount);
+            const classifiedPct = Math.min(
+              100,
+              Math.round((classifiedCount / Math.max(1, targets.total)) * 1000) / 10
+            );
+            const uncatPct = Math.min(
+              Math.max(0, 100 - classifiedPct),
+              Math.round((uncatCount / Math.max(1, targets.total)) * 1000) / 10
+            );
+            const skippedZips = quotaSource === 'dataset' ? (quotaData.skipped_invalid_zips ?? 0) : 0;
+
+            const activeItems = expandedCategory ? (seriesByCat[expandedCategory] ?? []) : [];
+            const searchLow = drawerSearch.trim().toLowerCase();
+            const filteredItems = activeItems.filter((item) => {
+              if (drawerLangFilter !== 'ALL' && item.lang.toLowerCase() !== drawerLangFilter) return false;
+              if (
+                searchLow &&
+                !item.series.toLowerCase().includes(searchLow) &&
+                !item.dir_rel.toLowerCase().includes(searchLow)
+              ) {
+                return false;
+              }
+              return true;
+            });
+            const selectedFilteredItems = filteredItems.filter((i) => selectedSeriesIds[getSeriesItemId(i)]);
+            const allFilteredSelected =
+              filteredItems.length > 0 && selectedFilteredItems.length === filteredItems.length;
+            const expandedCatMeta =
+              expandedCategory && expandedCategory !== UNCATEGORIZED_ID
+                ? getCategoryMeta(expandedCategory)
+                : null;
 
             return (
               <div className="space-y-4">
@@ -350,27 +468,54 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-slate-800 dark:text-slate-100">
                       Progression globale ({quotaSource === 'library' ? 'Bibliothèque' : 'Dataset'}) :{' '}
-                      <span className="font-mono-tabular">{srcTotals.chapters.total} / {targets.total}</span> ch
+                      <span className="font-mono-tabular text-indigo-600 dark:text-indigo-400">
+                        Classé {classifiedCount} / {targets.total}
+                      </span>
+                      {uncatCount > 0 && (
+                        <>
+                          {' · '}
+                          <span className="font-mono-tabular text-amber-600 dark:text-amber-400">
+                            Non classé +{uncatCount}
+                          </span>
+                        </>
+                      )}
+                      {' · '}
+                      <span className="font-mono-tabular">
+                        Total {srcTotals.chapters.total} / {targets.total} ch
+                      </span>
                       {' · '}
                       <span className="font-mono-tabular text-slate-500 dark:text-slate-400">
                         {srcTotals.series.total} séries
                       </span>
+                      {skippedZips > 0 && (
+                        <span className="ml-2 inline-flex items-center px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-[#1a2030] text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                          {skippedZips} ZIP ignoré(s) (&lt;10 Ko / invalide)
+                        </span>
+                      )}
                     </span>
                     <span className="font-mono-tabular font-bold text-indigo-600 dark:text-indigo-400">
                       {srcTotals.pct}%
                     </span>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-[#1a2030] overflow-hidden">
+                  <div className="h-2.5 w-full rounded-full bg-slate-200 dark:bg-[#1a2030] overflow-hidden flex">
                     <div
-                      className="h-full rounded-full bg-indigo-600 transition-all"
-                      style={{ width: `${overallPct}%` }}
+                      className="h-full bg-indigo-600 transition-all"
+                      style={{ width: `${classifiedPct}%` }}
+                      title={`Classé: ${classifiedCount} ch`}
                     />
+                    {uncatCount > 0 && (
+                      <div
+                        className="h-full bg-amber-400/85 dark:bg-amber-500/75 transition-all"
+                        style={{ width: `${uncatPct}%` }}
+                        title={`Non classé: ${uncatCount} ch`}
+                      />
+                    )}
                   </div>
                   {uncatCount > 0 && (
                     <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                       <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>
-                        {uncatCount} chapitre(s) &laquo; {UNCATEGORIZED_LABEL} &raquo; — assignez une catégorie pour les comptabiliser dans le quota.
+                        {uncatCount} chapitre(s) &laquo; {UNCATEGORIZED_LABEL} &raquo; (inclus dans le total, non encore répartis par catégorie) — cliquez sur une ligne ci-dessous pour les assigner.
                       </span>
                     </div>
                   )}
@@ -397,11 +542,27 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
                         const ser = row?.series ?? { kr: 0, cn: 0, en: 0, total: 0 };
                         const pct = Math.min(100, Math.round((cur.total / Math.max(1, cat.targets.total)) * 100));
                         const rem = Math.max(0, cat.targets.total - cur.total);
+                        const isOpen = expandedCategory === cat.id;
                         return (
-                          <tr key={cat.id} className="hover:bg-slate-50/70 dark:hover:bg-[#181d2b]">
+                          <tr
+                            key={cat.id}
+                            onClick={() => handleToggleCategoryRow(cat.id)}
+                            className={`cursor-pointer transition-colors ${
+                              isOpen
+                                ? 'bg-indigo-50/70 dark:bg-indigo-500/10'
+                                : 'hover:bg-slate-50/80 dark:hover:bg-[#181d2b]'
+                            }`}
+                          >
                             <td className="py-2.5 pr-3 font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">
-                              <span className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-semibold ${cat.badgeClass}`}>
-                                {cat.label}
+                              <span className="inline-flex items-center gap-1.5">
+                                {isOpen ? (
+                                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                                ) : (
+                                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                                )}
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-semibold ${cat.badgeClass}`}>
+                                  {cat.label}
+                                </span>
                               </span>
                             </td>
                             <td className="py-2.5 px-2 text-center font-mono-tabular text-slate-700 dark:text-slate-200">
@@ -442,10 +603,25 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
                         const row = matrix[UNCATEGORIZED_ID];
                         const cur = row?.chapters ?? { kr: 0, cn: 0, en: 0, total: 0 };
                         const ser = row?.series ?? { kr: 0, cn: 0, en: 0, total: 0 };
+                        const isOpen = expandedCategory === UNCATEGORIZED_ID;
                         return (
-                          <tr className="bg-amber-500/5">
+                          <tr
+                            onClick={() => handleToggleCategoryRow(UNCATEGORIZED_ID)}
+                            className={`cursor-pointer transition-colors ${
+                              isOpen
+                                ? 'bg-amber-500/15'
+                                : 'bg-amber-500/5 hover:bg-amber-500/10'
+                            }`}
+                          >
                             <td className="py-2.5 pr-3 font-semibold text-amber-700 dark:text-amber-300">
-                              {UNCATEGORIZED_LABEL}
+                              <span className="inline-flex items-center gap-1.5">
+                                {isOpen ? (
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ChevronRight className="h-3.5 w-3.5" />
+                                )}
+                                <span>{UNCATEGORIZED_LABEL}</span>
+                              </span>
                             </td>
                             <td className="py-2.5 px-2 text-center font-mono-tabular">{cur.kr}</td>
                             <td className="py-2.5 px-2 text-center font-mono-tabular">{cur.cn}</td>
@@ -482,6 +658,179 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
                     </tfoot>
                   </table>
                 </div>
+
+                {expandedCategory && (
+                  <div className="rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50/70 dark:bg-[#0b0d14] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+                          Séries dans :
+                        </span>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-semibold ${
+                            expandedCatMeta
+                              ? expandedCatMeta.badgeClass
+                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                          }`}
+                        >
+                          {expandedCatMeta ? expandedCatMeta.label : UNCATEGORIZED_LABEL}
+                        </span>
+                        <span className="text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                          {filteredItems.length} / {activeItems.length} série(s)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedCategory(null)}
+                        aria-label="Fermer le panneau"
+                        className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-[#1a2030]"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative flex-1 min-w-[200px]">
+                        <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={drawerSearch}
+                          onChange={(e) => setDrawerSearch(e.target.value)}
+                          placeholder="Rechercher une série..."
+                          className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                        />
+                      </div>
+
+                      <div className="inline-flex p-0.5 rounded-lg bg-slate-200/70 dark:bg-[#131722] border border-slate-200 dark:border-[#23293a]">
+                        {(['ALL', 'kr', 'cn', 'en'] as const).map((lf) => (
+                          <button
+                            key={lf}
+                            type="button"
+                            onClick={() => setDrawerLangFilter(lf)}
+                            className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors ${
+                              drawerLangFilter === lf
+                                ? 'bg-white dark:bg-[#22293e] text-slate-900 dark:text-white shadow-xs'
+                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                          >
+                            {lf === 'ALL' ? 'Tous' : lf.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 ml-auto">
+                        <select
+                          aria-label="Catégorie pour assignation en masse"
+                          value={bulkCategory}
+                          onChange={(e) => setBulkCategory(e.target.value)}
+                          className="px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] text-slate-800 dark:text-slate-100"
+                        >
+                          {DATASET_CATEGORIES.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.shortLabel}
+                            </option>
+                          ))}
+                          <option value="">{UNCATEGORIZED_LABEL}</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={assigningCategory || selectedFilteredItems.length === 0}
+                          onClick={() => void handleAssignSeriesItems(selectedFilteredItems, bulkCategory)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {assigningCategory && <Loader2 className="h-3 w-3 animate-spin" />}
+                          <span>Assigner catégorie ({selectedFilteredItems.length})</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {filteredItems.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                        Aucune série trouvée pour ce filtre.
+                      </div>
+                    ) : (
+                      <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] divide-y divide-slate-200/70 dark:divide-[#1f2536]">
+                        <div className="px-3 py-1.5 bg-slate-50 dark:bg-[#181d2b] flex items-center gap-3 text-[11px] font-semibold text-slate-500 dark:text-slate-400 sticky top-0">
+                          <input
+                            type="checkbox"
+                            checked={allFilteredSelected}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setSelectedSeriesIds((prev) => {
+                                const next = { ...prev };
+                                filteredItems.forEach((item) => {
+                                  next[getSeriesItemId(item)] = checked;
+                                });
+                                return next;
+                              });
+                            }}
+                            aria-label="Tout sélectionner"
+                          />
+                          <span className="flex-1">Série</span>
+                          <span className="w-12 text-center">Langue</span>
+                          <span className="w-14 text-center">Ch.</span>
+                          <span className="w-44 text-right">Catégorie</span>
+                        </div>
+                        {filteredItems.map((item) => {
+                          const sid = getSeriesItemId(item);
+                          const isChecked = Boolean(selectedSeriesIds[sid]);
+                          return (
+                            <div
+                              key={sid}
+                              className="px-3 py-2 flex items-center gap-3 text-xs hover:bg-slate-50/70 dark:hover:bg-[#181d2b]"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={(e) =>
+                                  setSelectedSeriesIds((prev) => ({ ...prev, [sid]: e.target.checked }))
+                                }
+                                aria-label={`Sélectionner ${item.series}`}
+                              />
+                              <div className="flex-1 min-w-0 flex items-center gap-1.5">
+                                <span className="truncate font-medium text-slate-800 dark:text-slate-100">
+                                  {item.series}
+                                </span>
+                                {item.from_v1 && (
+                                  <span
+                                    title="Lecture seule : étiquette stockée dans dataset_categories_map.json"
+                                    className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-[#23293a] text-[10px] font-mono-tabular font-semibold text-slate-600 dark:text-slate-300"
+                                  >
+                                    v1
+                                  </span>
+                                )}
+                              </div>
+                              <span className="w-12 text-center">
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#1a2030] text-[10px] font-mono-tabular font-bold text-slate-700 dark:text-slate-200">
+                                  {item.lang.toUpperCase()}
+                                </span>
+                              </span>
+                              <span className="w-14 text-center font-mono-tabular text-slate-600 dark:text-slate-300">
+                                {item.chapters}
+                              </span>
+                              <div className="w-44 flex justify-end">
+                                <select
+                                  aria-label={`Catégorie pour ${item.series}`}
+                                  disabled={assigningCategory}
+                                  value={normalizeCategoryId(item.category)}
+                                  onChange={(e) => void handleAssignSeriesItems([item], e.target.value)}
+                                  className="w-full px-2 py-1 text-[11px] rounded-md border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-slate-800 dark:text-slate-100 disabled:opacity-50"
+                                >
+                                  <option value="">{UNCATEGORIZED_LABEL}</option>
+                                  {DATASET_CATEGORIES.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.shortLabel}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })()}
