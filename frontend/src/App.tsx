@@ -33,6 +33,7 @@ import { useHealth } from './hooks/useHealth';
 import { useJobs } from './hooks/useJobs';
 import { useReadingState } from './hooks/useReadingState';
 import { useToasts } from './hooks/useToasts';
+import { AutoCollectorContext, useAutoCollectorRunner } from './hooks/useAutoCollector';
 import { LibrarySpace } from './components/library/LibrarySpace';
 import type { DatasetTab } from './components/DatasetSpace';
 
@@ -215,6 +216,7 @@ export default function App() {
 
   // Extracted state hooks
   const { toasts, notify, logs, addLog } = useToasts();
+  const autoCollector = useAutoCollectorRunner({ onNotify: notify, onLog: addLog });
   const { jobs: bgJobs, runningJobsCount, refreshJobs, cancelJob } = useJobs();
   const { health, refreshHealth } = useHealth({
     onInitialCheck: (h) => {
@@ -284,15 +286,18 @@ export default function App() {
     };
   }, [refreshReadingState, refreshCaptures]);
 
+  const shouldWarnBeforeUnload =
+    studioHasUnsavedEdits || autoCollector.isRunning || autoCollector.isSampling;
+
   useEffect(() => {
-    if (!studioHasUnsavedEdits) return;
+    if (!shouldWarnBeforeUnload) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [studioHasUnsavedEdits]);
+  }, [shouldWarnBeforeUnload]);
 
   const commitSpaceChange = useCallback((space: SpaceId, folder?: string | null, seriesId?: string | null) => {
     setActiveSpaceState(space);
@@ -406,6 +411,7 @@ export default function App() {
           : NAV_ITEMS.find((n) => n.id === activeSpace)?.label;
 
   return (
+    <AutoCollectorContext.Provider value={autoCollector}>
     <div className="min-h-screen flex bg-slate-50 dark:bg-[#0b0d14] text-slate-900 dark:text-[#eef2f9]">
       {/* Desktop Left Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-60 shrink-0 border-r border-slate-200 dark:border-[#1e2436] bg-white dark:bg-[#0f131f] sticky top-0 h-screen">
@@ -461,6 +467,16 @@ export default function App() {
                 {item.id === 'jobs' && runningJobsCount > 0 && (
                   <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-mono-tabular text-[10px] font-bold">
                     {runningJobsCount}
+                  </span>
+                )}
+                {item.id === 'dataset' && (autoCollector.isRunning || autoCollector.isSampling) && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-mono-tabular text-[10px] font-bold">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
+                    <span>
+                      {autoCollector.isRunning && autoCollector.currentProgress.total > 0
+                        ? `${autoCollector.currentProgress.done}/${autoCollector.currentProgress.total}`
+                        : '…'}
+                    </span>
                   </span>
                 )}
               </button>
@@ -534,6 +550,16 @@ export default function App() {
                   >
                     <Icon className="h-4 w-4" />
                     <span>{item.label}</span>
+                    {item.id === 'dataset' && (autoCollector.isRunning || autoCollector.isSampling) && (
+                      <span className="ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-mono-tabular text-[10px] font-bold">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
+                        <span>
+                          {autoCollector.isRunning && autoCollector.currentProgress.total > 0
+                            ? `${autoCollector.currentProgress.done}/${autoCollector.currentProgress.total}`
+                            : '…'}
+                        </span>
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1078,5 +1104,6 @@ export default function App() {
         </Suspense>
       )}
     </div>
+    </AutoCollectorContext.Provider>
   );
 }

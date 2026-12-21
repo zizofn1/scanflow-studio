@@ -21,23 +21,16 @@ import {
   getCategoryMeta,
   normalizeCategoryId,
   UNCATEGORIZED_LABEL,
-  type CategoryOrEmpty,
 } from '../utils/categories';
 import { parseChapterRange } from '../utils/grouping';
 import {
   detectSeriesAndChapterFromUrl,
   parseAutoCollectorLine,
-  pickSmart6Chapters,
   resolveAutoCollectorSeriesName,
-  resolveChapterUrlFromTemplate,
+  type AutoCollectorQueueJob,
 } from '../utils/autoCollector';
-import {
-  deleteAutoCollectorArchive,
-  extractAutoCollectorChapterImages,
-  fetchAutoCollectorArchives,
-  fetchChaptersForAutoCollector,
-  processAutoCollectorChapter,
-} from '../services/api';
+import { fetchChaptersForAutoCollector } from '../services/api';
+import { useAutoCollector } from '../hooks/useAutoCollector';
 
 interface AutoCollectorTabProps {
   onNotify: (
@@ -52,33 +45,38 @@ interface AutoCollectorTabProps {
   ) => void;
 }
 
-interface QueueJob {
-  id: string;
-  series: string;
-  url: string;
-  chapters: AutoCollectorChapterRef[];
-  lang: ConcretePipelineLang;
-  category: CategoryOrEmpty;
-  autoStitch: boolean;
-  status: 'pending' | 'running' | 'done' | 'stopped';
-  statusText: string;
-}
+export function AutoCollectorTab({ onNotify }: AutoCollectorTabProps) {
+  const {
+    queue,
+    logs,
+    isRunning: running,
+    isSampling: sampling,
+    ocrLang: selectedLang,
+    setOcrLang: setSelectedLang,
+    category: selectedCategory,
+    setCategory: setSelectedCategory,
+    autoStitch,
+    setAutoStitch,
+    archives,
+    totalArchives,
+    totalMb,
+    loadingArchives,
+    loadArchives,
+    appendLog,
+    addJob,
+    removeJob,
+    clearQueue,
+    clearLogs,
+    smartSample6,
+    startQueue,
+    stopQueue,
+    deleteArchive,
+  } = useAutoCollector();
 
-interface LogEntry {
-  id: string;
-  time: string;
-  level: 'info' | 'ok' | 'warn' | 'err';
-  message: string;
-}
-
-export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
   const [inputUrl, setInputUrl] = useState('');
   const [customSeriesName, setCustomSeriesName] = useState('');
   const [loadedApiTitle, setLoadedApiTitle] = useState('');
   const [chapterSpec, setChapterSpec] = useState('1-3');
-  const [selectedLang, setSelectedLang] = useState<ConcretePipelineLang>('kr');
-  const [selectedCategory, setSelectedCategory] = useState<CategoryOrEmpty>('');
-  const [autoStitch, setAutoStitch] = useState(true);
 
   const [loadingChapters, setLoadingChapters] = useState(false);
   const [pickerVisible, setPickerVisible] = useState(false);
@@ -86,29 +84,8 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
   const [pickedIndices, setPickedIndices] = useState<Set<number>>(new Set());
 
   const [multiUrls, setMultiUrls] = useState('');
-  const [sampling, setSampling] = useState(false);
-
-  const [queue, setQueue] = useState<QueueJob[]>([]);
-  const [running, setRunning] = useState(false);
-  const stopRequestedRef = useRef(false);
-  const mountedRef = useRef(true);
   const [confirmDeleteArchiveKey, setConfirmDeleteArchiveKey] = useState<string | null>(null);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      stopRequestedRef.current = true;
-    };
-  }, []);
-
-  const [logs, setLogs] = useState<LogEntry[]>([]);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
-
-  const [archives, setArchives] = useState<AutoCollectorArchiveItem[]>([]);
-  const [totalArchives, setTotalArchives] = useState(0);
-  const [totalMb, setTotalMb] = useState(0);
-  const [loadingArchives, setLoadingArchives] = useState(true);
 
   const parsedInput = useMemo(() => parseAutoCollectorLine(inputUrl), [inputUrl]);
   const effectiveInputUrl = parsedInput.url;
@@ -125,20 +102,10 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
     [effectiveCustomName, loadedApiTitle, effectiveInputUrl]
   );
 
-  const appendLog = (message: string, level: LogEntry['level'] = 'info') => {
-    if (!mountedRef.current) return;
-    setLogs((prev) => [
-      ...prev.slice(-299),
-      {
-        id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        time: new Date().toLocaleTimeString(),
-        level,
-        message,
-      },
-    ]);
-    const mappedLevel = level === 'ok' ? 'success' : level === 'err' ? 'error' : level;
-    onLog('AutoCollector', message, mappedLevel);
-  };
+  const hasResumableJob = useMemo(
+    () => queue.some((j) => j.status === 'stopped' || j.statusText.includes('Interrupted')),
+    [queue]
+  );
 
   useEffect(() => {
     if (logContainerRef.current) {
@@ -146,24 +113,9 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
     }
   }, [logs]);
 
-  const loadArchives = async () => {
-    setLoadingArchives(true);
-    try {
-      const data = await fetchAutoCollectorArchives();
-      setArchives(data.items || []);
-      setTotalArchives(data.total_archives || 0);
-      setTotalMb(data.total_mb || 0);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to load archives';
-      appendLog(`Archive list error: ${msg}`, 'err');
-    } finally {
-      setLoadingArchives(false);
-    }
-  };
-
   useEffect(() => {
-    loadArchives();
-  }, []);
+    void loadArchives();
+  }, [loadArchives]);
 
   const handleLoadChapters = async () => {
     const trimmed = effectiveInputUrl;
@@ -201,7 +153,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
       chapter: String(n),
       title: `Ch.${n}`,
     }));
-    const job: QueueJob = {
+    const job: AutoCollectorQueueJob = {
       id: `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       series: resolveAutoCollectorSeriesName(effectiveCustomName, loadedApiTitle, trimmed),
       url: trimmed,
@@ -212,7 +164,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
       status: 'pending',
       statusText: 'Pending',
     };
-    setQueue((prev) => [...prev, job]);
+    addJob(job);
     setInputUrl('');
     setCustomSeriesName('');
     setLoadedApiTitle('');
@@ -223,7 +175,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
     const trimmed = effectiveInputUrl;
     const picked = pickerChapters.filter((_, idx) => pickedIndices.has(idx));
     if (picked.length === 0) return;
-    const job: QueueJob = {
+    const job: AutoCollectorQueueJob = {
       id: `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       series: resolveAutoCollectorSeriesName(effectiveCustomName, loadedApiTitle, trimmed),
       url: trimmed,
@@ -234,7 +186,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
       status: 'pending',
       statusText: `${picked.length} chapters selected`,
     };
-    setQueue((prev) => [...prev, job]);
+    addJob(job);
     setPickerVisible(false);
     setInputUrl('');
     setCustomSeriesName('');
@@ -243,150 +195,19 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
   };
 
   const handleSmartSample6 = async () => {
-    const entries = multiUrls
-      .split(/[\r\n]+/)
-      .map((line) => parseAutoCollectorLine(line))
-      .filter((entry) => /^https?:\/\//i.test(entry.url));
-    if (entries.length === 0) return;
-
-    setSampling(true);
-    try {
-      const added: QueueJob[] = [];
-      for (const entry of entries) {
-        const preliminarySeries = resolveAutoCollectorSeriesName(entry.customName, '', entry.url);
-        appendLog(`[Smart-6] Reading chapters for ${preliminarySeries}...`, 'info');
-        try {
-          const { chapters: allChs, title: apiTitle } = await fetchChaptersForAutoCollector(
-            entry.url
-          );
-          const series = resolveAutoCollectorSeriesName(entry.customName, apiTitle, entry.url);
-          const picked = pickSmart6Chapters(allChs);
-          if (picked.length === 0) {
-            appendLog(`[Smart-6] ${series}: no chapters found`, 'warn');
-            continue;
-          }
-          added.push({
-            id: `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            series,
-            url: entry.url,
-            chapters: picked,
-            lang: selectedLang,
-            category: selectedCategory,
-            autoStitch,
-            status: 'pending',
-            statusText: `Smart-6 (${picked.map((c) => c.chapter).join(', ')}) / ${allChs.length} total`,
-          });
-          appendLog(
-            `[Smart-6] ${series}: ${picked.map((c) => `Ch.${c.chapter}`).join(', ')} (of ${allChs.length})`,
-            'ok'
-          );
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Sampling failed';
-          appendLog(`[Smart-6] ${preliminarySeries} error: ${msg}`, 'err');
-        }
-      }
-      if (added.length > 0) {
-        setQueue((prev) => [...prev, ...added]);
-        setMultiUrls('');
-      }
-    } finally {
-      setSampling(false);
+    const ok = await smartSample6(multiUrls);
+    if (ok) {
+      setMultiUrls('');
     }
   };
 
-  const updateJob = (jobId: string, patch: Partial<QueueJob>) => {
-    if (!mountedRef.current) return;
-    setQueue((prev) => prev.map((j) => (j.id === jobId ? { ...j, ...patch } : j)));
-  };
-
-  const handleStartQueue = async () => {
-    if (running || queue.length === 0) return;
-    setRunning(true);
-    stopRequestedRef.current = false;
-
-    const snapshot = [...queue];
-    for (const job of snapshot) {
-      if (stopRequestedRef.current) break;
-      if (job.status === 'done') continue;
-
-      updateJob(job.id, { status: 'running', statusText: 'Starting...' });
-      let okCount = 0;
-
-      for (let i = 0; i < job.chapters.length; i++) {
-        if (stopRequestedRef.current) break;
-        const chItem = job.chapters[i];
-        const chLabel = chItem.chapter;
-        updateJob(job.id, {
-          status: 'running',
-          statusText: `Ch.${chLabel} (${i + 1}/${job.chapters.length}) — Extract & OCR...`,
-        });
-        appendLog(`[${job.series}] Extracting Ch.${chLabel}...`, 'info');
-
-        try {
-          const targetUrl = chItem.url || resolveChapterUrlFromTemplate(job.url, chLabel);
-          const { title, urls, targetUrl: finalUrl } = await extractAutoCollectorChapterImages(
-            targetUrl,
-            chItem.mdId
-          );
-          if (urls.length === 0) {
-            appendLog(`[${job.series}] Ch.${chLabel}: 0 images found`, 'warn');
-            continue;
-          }
-
-          appendLog(
-            `[${job.series}] Ch.${chLabel}: ${urls.length} imgs → OCR (${job.lang.toUpperCase()}) + WebP ZIP...`,
-            'info'
-          );
-          const res = await processAutoCollectorChapter({
-            title,
-            url: finalUrl,
-            series: job.series,
-            chapter: chLabel,
-            lang: job.lang,
-            category: job.category || undefined,
-            auto_stitch: job.autoStitch,
-            images: urls.map((u) => ({ url: u })),
-          });
-          okCount += 1;
-          const mb = (res.zip_bytes / (1024 * 1024)).toFixed(2);
-          appendLog(
-            `[${job.series}] Ch.${chLabel} ✓ ${res.total_bubbles} bubbles → ${res.filename} (${mb} MB)`,
-            'ok'
-          );
-          await loadArchives();
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Processing failed';
-          appendLog(`[${job.series}] Ch.${chLabel} ERROR: ${msg}`, 'err');
-        }
-      }
-
-      updateJob(job.id, {
-        status: stopRequestedRef.current ? 'stopped' : 'done',
-        statusText: `${okCount}/${job.chapters.length} chapters compressed`,
-      });
-    }
-
-    if (!mountedRef.current) return;
-    setRunning(false);
-    if (stopRequestedRef.current) {
-      onNotify('Auto-Collector stopped', 'Queue halted after the current chapter.', 'warning');
-    } else {
-      onNotify('Auto-Collector finished', 'Queue processing completed.', 'success');
-    }
+  const handleStartQueue = () => {
+    void startQueue();
   };
 
   const handleDeleteArchive = async (item: AutoCollectorArchiveItem) => {
-    try {
-      await deleteAutoCollectorArchive(item.series, item.filename);
-      setConfirmDeleteArchiveKey(null);
-      appendLog(`Deleted archive ${item.series}/${item.filename}`, 'info');
-      onNotify('Archive deleted', `Removed ${item.series}/${item.filename}.`, 'info');
-      await loadArchives();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Delete failed';
-      appendLog(`Delete error: ${msg}`, 'err');
-      onNotify('Delete failed', msg, 'error');
-    }
+    setConfirmDeleteArchiveKey(null);
+    await deleteArchive(item);
   };
 
   const togglePickedIndex = (idx: number) => {
@@ -655,15 +476,16 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-50"
               >
                 <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Start Queue (Extract → OCR → ZIP)</span>
+                <span>
+                  {hasResumableJob
+                    ? 'Resume Queue (Extract → OCR → ZIP)'
+                    : 'Start Queue (Extract → OCR → ZIP)'}
+                </span>
               </button>
             ) : (
               <button
                 type="button"
-                onClick={() => {
-                  stopRequestedRef.current = true;
-                  appendLog('Stop requested — halting after current chapter...', 'warn');
-                }}
+                onClick={stopQueue}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white"
               >
                 <Square className="h-3.5 w-3.5" aria-hidden="true" />
@@ -684,7 +506,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
             <button
               type="button"
               disabled={running || queue.length === 0}
-              onClick={() => setQueue([])}
+              onClick={clearQueue}
               className="text-xs font-medium text-rose-500 hover:underline disabled:opacity-40"
             >
               Clear
@@ -739,7 +561,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
                   {!running && (
                     <button
                       type="button"
-                      onClick={() => setQueue((prev) => prev.filter((q) => q.id !== job.id))}
+                      onClick={() => removeJob(job.id)}
                       aria-label={`Remove ${job.series} from queue`}
                       className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 shrink-0"
                     >
@@ -753,7 +575,17 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
         </div>
 
         <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-5 space-y-3">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white">Live Log</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Live Log</h2>
+            <button
+              type="button"
+              disabled={logs.length === 0}
+              onClick={clearLogs}
+              className="text-xs font-medium text-rose-500 hover:underline disabled:opacity-40"
+            >
+              Clear
+            </button>
+          </div>
           <div
             ref={logContainerRef}
             className="h-64 overflow-y-auto rounded-lg bg-slate-950 border border-slate-800 p-3 font-mono text-[11px] space-y-1 text-slate-300"

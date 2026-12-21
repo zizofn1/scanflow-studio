@@ -248,7 +248,8 @@ class AutoCollectChapterRequest(BaseModel):
     category: str = ""
     auto_stitch: bool = True
     webp_quality: int = 80
-    images: List[ImportImageItem]
+    skip_existing: bool = True
+    images: List[ImportImageItem] = []
 
     @field_validator("lang", mode="before")
     @classmethod

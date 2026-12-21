@@ -750,11 +750,13 @@ export interface AutoCollectorProcessRequest {
   category?: string;
   auto_stitch: boolean;
   webp_quality?: number;
+  skip_existing?: boolean;
   images: Array<{ url: string }>;
 }
 
 export interface AutoCollectorProcessResponse {
   ok: boolean;
+  skipped?: boolean;
   series: string;
   filename: string;
   category?: string;

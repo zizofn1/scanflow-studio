@@ -24,6 +24,7 @@ import {
   updateDatasetSample,
 } from '../services/api';
 import { AutoCollectorTab } from './AutoCollectorTab';
+import { useAutoCollector } from '../hooks/useAutoCollector';
 
 export type DatasetTab = 'crops' | 'quotas' | 'auto-collector';
 
@@ -36,6 +37,7 @@ interface DatasetSpaceProps {
 }
 
 export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetSpaceProps) {
+  const { isRunning: acRunning, isSampling: acSampling } = useAutoCollector();
   const [activeTab, setActiveTab] = useState<DatasetTab>(initialTab);
   const [stats, setStats] = useState<DatasetStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -243,13 +245,16 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
             <button
               type="button"
               onClick={() => setActiveTab('auto-collector')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                 activeTab === 'auto-collector'
                   ? 'bg-white dark:bg-[#22293e] text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              Auto-Collector
+              {(acRunning || acSampling) && (
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
+              )}
+              <span>Auto-Collector</span>
             </button>
           </div>
 

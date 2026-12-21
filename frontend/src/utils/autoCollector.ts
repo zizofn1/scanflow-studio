@@ -1,3 +1,48 @@
+import type {
+  AutoCollectorArchiveItem,
+  AutoCollectorChapterRef,
+} from '../types/scanflow';
+import type { ConcretePipelineLang } from './lang';
+import type { CategoryOrEmpty } from './categories';
+
+export const AUTO_COLLECTOR_QUEUE_STORAGE_KEY = 'scanflow_autocollector_queue_v1';
+export const AUTO_COLLECTOR_LOGS_STORAGE_KEY = 'scanflow_autocollector_logs_v1';
+export const AUTO_COLLECTOR_MAX_LOGS = 300;
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export interface AutoCollectorQueueJob {
+  id: string;
+  series: string;
+  url: string;
+  chapters: AutoCollectorChapterRef[];
+  lang: ConcretePipelineLang;
+  category: CategoryOrEmpty;
+  autoStitch: boolean;
+  status: 'pending' | 'running' | 'done' | 'stopped';
+  statusText: string;
+  completedChapters?: number;
+  skippedChapters?: number;
+}
+
+export interface AutoCollectorLogEntry {
+  id: string;
+  time: string;
+  level: 'info' | 'ok' | 'warn' | 'err';
+  message: string;
+}
+
+export interface AutoCollectorProgress {
+  done: number;
+  total: number;
+  currentSeries: string;
+  currentChapter: string;
+}
+
 export interface DetectedSeriesInfo {
   series: string;
   chapter: string;
@@ -275,4 +320,202 @@ export function pickSmart6Chapters<T extends { chapter: string }>(rawChapters: T
   }
 
   return picked.slice(0, 6);
+}
+
+function getDefaultStorage(storage?: StorageLike | null): StorageLike | null {
+  if (storage !== undefined) return storage;
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function hydrateAutoCollectorQueue(raw: unknown): AutoCollectorQueueJob[] {
+  if (!Array.isArray(raw)) return [];
+  const validStatuses = new Set(['pending', 'running', 'done', 'stopped']);
+  const result: AutoCollectorQueueJob[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<AutoCollectorQueueJob>;
+    if (typeof obj.id !== 'string' || typeof obj.series !== 'string' || !Array.isArray(obj.chapters)) {
+      continue;
+    }
+    const rawStatus = typeof obj.status === 'string' && validStatuses.has(obj.status)
+      ? (obj.status as AutoCollectorQueueJob['status'])
+      : 'pending';
+    const wasRunning = rawStatus === 'running';
+    result.push({
+      id: obj.id,
+      series: obj.series,
+      url: typeof obj.url === 'string' ? obj.url : '',
+      chapters: obj.chapters,
+      lang: obj.lang || 'kr',
+      category: typeof obj.category === 'string' ? (obj.category as CategoryOrEmpty) : '',
+      autoStitch: obj.autoStitch !== false,
+      status: wasRunning ? 'pending' : rawStatus,
+      statusText: wasRunning
+        ? 'Interrupted — ready to resume'
+        : typeof obj.statusText === 'string'
+          ? obj.statusText
+          : 'Pending',
+      completedChapters: typeof obj.completedChapters === 'number' ? obj.completedChapters : undefined,
+      skippedChapters: typeof obj.skippedChapters === 'number' ? obj.skippedChapters : undefined,
+    });
+  }
+  return result;
+}
+
+export function loadPersistedQueue(storage?: StorageLike | null): AutoCollectorQueueJob[] {
+  const store = getDefaultStorage(storage);
+  if (!store) return [];
+  try {
+    const raw = store.getItem(AUTO_COLLECTOR_QUEUE_STORAGE_KEY);
+    if (!raw) return [];
+    return hydrateAutoCollectorQueue(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+export function savePersistedQueue(
+  queue: AutoCollectorQueueJob[],
+  storage?: StorageLike | null
+): void {
+  const store = getDefaultStorage(storage);
+  if (!store) return;
+  try {
+    if (queue.length === 0) {
+      store.removeItem(AUTO_COLLECTOR_QUEUE_STORAGE_KEY);
+    } else {
+      store.setItem(AUTO_COLLECTOR_QUEUE_STORAGE_KEY, JSON.stringify(queue));
+    }
+  } catch {
+    // Ignore quota or private-mode errors
+  }
+}
+
+export function clearPersistedQueue(storage?: StorageLike | null): void {
+  const store = getDefaultStorage(storage);
+  if (!store) return;
+  try {
+    store.removeItem(AUTO_COLLECTOR_QUEUE_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadPersistedLogs(storage?: StorageLike | null): AutoCollectorLogEntry[] {
+  const store = getDefaultStorage(storage);
+  if (!store) return [];
+  try {
+    const raw = store.getItem(AUTO_COLLECTOR_LOGS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const validLevels = new Set(['info', 'ok', 'warn', 'err']);
+    const result: AutoCollectorLogEntry[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Partial<AutoCollectorLogEntry>;
+      if (typeof obj.id !== 'string' || typeof obj.message !== 'string') continue;
+      result.push({
+        id: obj.id,
+        time: typeof obj.time === 'string' ? obj.time : '',
+        level:
+          typeof obj.level === 'string' && validLevels.has(obj.level)
+            ? (obj.level as AutoCollectorLogEntry['level'])
+            : 'info',
+        message: obj.message,
+      });
+    }
+    return result.slice(-AUTO_COLLECTOR_MAX_LOGS);
+  } catch {
+    return [];
+  }
+}
+
+export function savePersistedLogs(
+  logs: AutoCollectorLogEntry[],
+  storage?: StorageLike | null
+): void {
+  const store = getDefaultStorage(storage);
+  if (!store) return;
+  try {
+    if (logs.length === 0) {
+      store.removeItem(AUTO_COLLECTOR_LOGS_STORAGE_KEY);
+    } else {
+      store.setItem(
+        AUTO_COLLECTOR_LOGS_STORAGE_KEY,
+        JSON.stringify(logs.slice(-AUTO_COLLECTOR_MAX_LOGS))
+      );
+    }
+  } catch {
+    // Ignore quota or private-mode errors
+  }
+}
+
+export function clearPersistedLogs(storage?: StorageLike | null): void {
+  const store = getDefaultStorage(storage);
+  if (!store) return;
+  try {
+    store.removeItem(AUTO_COLLECTOR_LOGS_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function safeSegment(name: string, fallback = 'chapter'): string {
+  const cleaned = (name || '')
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1F]+/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/^[._]+|[._]+$/g, '');
+  return cleaned.slice(0, 80) || fallback;
+}
+
+export function resolveAutoCollectorSeriesSlug(series: string, url = ''): string {
+  const cand = safeSegment((series || '').trim().toLowerCase().replace(/\s+/g, '_'), '');
+  if (cand && !isGenericSeriesName(cand)) {
+    return cand;
+  }
+  const detected = detectSeriesAndChapterFromUrl(url).series;
+  const fromUrl = safeSegment((detected || '').trim().toLowerCase().replace(/\s+/g, '_'), '');
+  if (fromUrl && !isGenericSeriesName(fromUrl)) {
+    return fromUrl;
+  }
+  return 'manga';
+}
+
+export function formatAutoCollectorChapterFilename(chapter: string): string {
+  const chClean = (chapter || '').trim();
+  if (/^\d+$/.test(chClean)) {
+    return `ch${String(parseInt(chClean, 10)).padStart(2, '0')}.zip`;
+  }
+  return `${safeSegment(chClean, 'ch01')}.zip`;
+}
+
+export function findExistingAutoCollectorArchive(
+  archives: AutoCollectorArchiveItem[],
+  series: string,
+  chapter: string,
+  url = ''
+): AutoCollectorArchiveItem | null {
+  if (!archives || archives.length === 0) return null;
+  const expectedSlug = resolveAutoCollectorSeriesSlug(series, url).toLowerCase();
+  const expectedFilename = formatAutoCollectorChapterFilename(chapter).toLowerCase();
+  const chTrim = (chapter || '').trim();
+  const chNum = /^\d+(?:\.\d+)?$/.test(chTrim) ? parseFloat(chTrim) : NaN;
+
+  for (const item of archives) {
+    if ((item.series || '').toLowerCase() !== expectedSlug) continue;
+    if ((item.filename || '').toLowerCase() === expectedFilename) return item;
+    const itemCh = (item.chapter || '').trim();
+    if (itemCh && itemCh === chTrim) return item;
+    if (!Number.isNaN(chNum) && /^\d+(?:\.\d+)?$/.test(itemCh) && parseFloat(itemCh) === chNum) {
+      return item;
+    }
+  }
+  return null;
 }

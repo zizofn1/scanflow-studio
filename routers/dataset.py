@@ -201,6 +201,7 @@ def _auto_collect_ocr_and_compress(
     shutil.rmtree(work_dir, ignore_errors=True)
     return {
         "ok": True,
+        "skipped": False,
         "series": series_slug,
         "filename": zip_out.name,
         "category": req.category,
@@ -211,19 +212,53 @@ def _auto_collect_ocr_and_compress(
     }
 
 
+def _inspect_existing_archive(zip_out: Path, series_slug: str, fallback_category: str = "") -> dict | None:
+    if not zip_out.is_file():
+        return None
+    try:
+        sz = zip_out.stat().st_size
+    except OSError:
+        return None
+    if sz <= 0:
+        return None
+    meta: dict = {}
+    try:
+        with zipfile.ZipFile(zip_out, "r") as zf:
+            if "chapter_info.json" in zf.namelist():
+                meta = json.loads(zf.read("chapter_info.json").decode("utf-8"))
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "skipped": True,
+        "series": series_slug,
+        "filename": zip_out.name,
+        "category": meta.get("category", fallback_category),
+        "total_pages": int(meta.get("total_pages", 0) or 0),
+        "total_bubbles": int(meta.get("total_bubbles", 0) or 0),
+        "zip_bytes": sz,
+        "download_url": f"/api/auto-collector/download/{series_slug}/{zip_out.name}",
+    }
+
+
 @router.post("/api/auto-collector/process-chapter")
 async def auto_collect_process_chapter(req: AutoCollectChapterRequest):
-    if not req.images:
-        raise HTTPException(status_code=400, detail="No images provided")
-
     effective_url = req.url or (req.images[0].url if req.images else "")
     series_slug = resolve_auto_collector_series_slug(req.series, effective_url, req.title)
     ch_clean = req.chapter.strip()
     ch_tag = f"ch{int(ch_clean):02d}" if ch_clean.isdigit() else safe_segment(ch_clean, "ch01")
+    zip_out = AUTO_DATASET_DIR / series_slug / f"{ch_tag}.zip"
+
+    if req.skip_existing:
+        existing = await asyncio.to_thread(_inspect_existing_archive, zip_out, series_slug, req.category)
+        if existing is not None:
+            return existing
+
+    if not req.images:
+        raise HTTPException(status_code=400, detail="No images provided")
 
     work_dir = AUTO_DATASET_DIR / series_slug / f"_work_{ch_tag}_{uuid.uuid4().hex[:6]}"
     await asyncio.to_thread(work_dir.mkdir, parents=True, exist_ok=True)
-    zip_out = AUTO_DATASET_DIR / series_slug / f"{ch_tag}.zip"
 
     eff_referer = infer_referer(req.images[0].url, req.url) if req.images[0].url else ""
     sem = asyncio.Semaphore(8)
