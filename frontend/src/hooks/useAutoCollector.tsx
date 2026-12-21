@@ -4,8 +4,10 @@ import type { ConcretePipelineLang } from '../utils/lang';
 import type { CategoryOrEmpty } from '../utils/categories';
 import {
   AUTO_COLLECTOR_MAX_LOGS,
+  classifyEmptyExtractOutcome,
   clearPersistedLogs,
   clearPersistedQueue,
+  extractHostFromUrl,
   findExistingAutoCollectorArchive,
   loadPersistedLogs,
   loadPersistedQueue,
@@ -273,6 +275,7 @@ export function useAutoCollectorRunner({
 
     try {
       let knownArchives = await loadArchives();
+      const rateLimitedHosts = new Set<string>();
       const pendingJobs = snapshot.filter((j) => j.status !== 'done');
       const totalChapters = pendingJobs.reduce((sum, j) => sum + j.chapters.length, 0);
       let globalDone = 0;
@@ -339,6 +342,28 @@ export function useAutoCollectorRunner({
             continue;
           }
 
+          const targetUrl = chItem.url || resolveChapterUrlFromTemplate(job.url, chLabel);
+          const host = extractHostFromUrl(targetUrl || job.url);
+          if (!chItem.mdId && host && rateLimitedHosts.has(host)) {
+            globalDone += 1;
+            appendLog(`[${job.series}] Ch.${chLabel} ⏭ skipped (${host} daily_limit reached)`, 'warn');
+            updateJob(job.id, {
+              status: 'running',
+              completedChapters: okCount,
+              skippedChapters: skippedCount,
+              statusText: `Ch.${chLabel} (${i + 1}/${job.chapters.length}) — skipped (${host} daily limit)`,
+            });
+            if (mountedRef.current) {
+              setCurrentProgress({
+                done: globalDone,
+                total: totalChapters,
+                currentSeries: job.series,
+                currentChapter: chLabel,
+              });
+            }
+            continue;
+          }
+
           updateJob(job.id, {
             status: 'running',
             completedChapters: okCount,
@@ -348,14 +373,35 @@ export function useAutoCollectorRunner({
           appendLog(`[${job.series}] Extracting Ch.${chLabel}...`, 'info');
 
           try {
-            const targetUrl = chItem.url || resolveChapterUrlFromTemplate(job.url, chLabel);
-            const { title, urls, targetUrl: finalUrl } = await extractAutoCollectorChapterImages(
+            const extractRes = await extractAutoCollectorChapterImages(
               targetUrl,
               chItem.mdId
             );
+            const { title, urls, targetUrl: finalUrl } = extractRes;
             if (urls.length === 0) {
-              appendLog(`[${job.series}] Ch.${chLabel}: 0 images found`, 'warn');
+              const outcome = classifyEmptyExtractOutcome(extractRes);
+              if (outcome === 'app_exclusive') {
+                appendLog(`[${job.series}] Ch.${chLabel} 🔒 APP-exclusive (skipped)`, 'warn');
+              } else if (outcome === 'daily_limit') {
+                const limitHost = extractHostFromUrl(finalUrl || targetUrl || job.url) || host;
+                if (limitHost) rateLimitedHosts.add(limitHost);
+                const hostLabel = limitHost || 'host';
+                appendLog(
+                  `[${job.series}] Ch.${chLabel} ⏳ daily_limit reached for ${hostLabel} — halting further requests to ${hostLabel}`,
+                  'warn'
+                );
+              } else {
+                appendLog(`[${job.series}] Ch.${chLabel}: 0 images found`, 'warn');
+              }
               globalDone += 1;
+              if (mountedRef.current) {
+                setCurrentProgress({
+                  done: globalDone,
+                  total: totalChapters,
+                  currentSeries: job.series,
+                  currentChapter: chLabel,
+                });
+              }
               continue;
             }
 

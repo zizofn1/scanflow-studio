@@ -367,6 +367,30 @@ export function hydrateAutoCollectorQueue(raw: unknown): AutoCollectorQueueJob[]
   return result;
 }
 
+export function extractHostFromUrl(url: string): string {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  try {
+    return new URL(raw).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+export function classifyEmptyExtractOutcome(res: {
+  reason?: string;
+  daily_limit?: boolean;
+  app_exclusive?: boolean;
+}): 'app_exclusive' | 'daily_limit' | 'empty' {
+  if (Boolean(res.app_exclusive) || res.reason === 'app_exclusive') {
+    return 'app_exclusive';
+  }
+  if (Boolean(res.daily_limit) || res.reason === 'daily_limit') {
+    return 'daily_limit';
+  }
+  return 'empty';
+}
+
 export function loadPersistedQueue(storage?: StorageLike | null): AutoCollectorQueueJob[] {
   const store = getDefaultStorage(storage);
   if (!store) return [];

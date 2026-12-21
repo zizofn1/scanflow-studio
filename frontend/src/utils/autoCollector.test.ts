@@ -4,9 +4,11 @@ import {
   AUTO_COLLECTOR_LOGS_STORAGE_KEY,
   AUTO_COLLECTOR_MAX_LOGS,
   AUTO_COLLECTOR_QUEUE_STORAGE_KEY,
+  classifyEmptyExtractOutcome,
   clearPersistedLogs,
   clearPersistedQueue,
   detectSeriesAndChapterFromUrl,
+  extractHostFromUrl,
   findExistingAutoCollectorArchive,
   isGenericSeriesName,
   loadPersistedLogs,
@@ -230,4 +232,45 @@ test('findExistingAutoCollectorArchive matches normalized series slug and padded
 
   const missing = findExistingAutoCollectorArchive(archives, 'Solo Leveling', '6');
   assert.equal(missing, null);
+});
+
+test('extractHostFromUrl normalizes hostnames and handles invalid URLs', () => {
+  assert.equal(
+    extractHostFromUrl('https://mihumh.com/comic/836572100972549/chapter/836572101197829'),
+    'mihumh.com'
+  );
+  assert.equal(
+    extractHostFromUrl('https://www.webtoons.com/en/action/solo/list?title_no=1'),
+    'webtoons.com'
+  );
+  assert.equal(
+    extractHostFromUrl('https://comic.naver.com/webtoon/detail?titleId=758150&no=1'),
+    'comic.naver.com'
+  );
+  assert.equal(extractHostFromUrl('not-a-url'), '');
+  assert.equal(extractHostFromUrl(''), '');
+});
+
+test('classifyEmptyExtractOutcome distinguishes app_exclusive, daily_limit, and empty', () => {
+  assert.equal(classifyEmptyExtractOutcome({ app_exclusive: true }), 'app_exclusive');
+  assert.equal(classifyEmptyExtractOutcome({ reason: 'app_exclusive' }), 'app_exclusive');
+  assert.equal(classifyEmptyExtractOutcome({ daily_limit: true }), 'daily_limit');
+  assert.equal(classifyEmptyExtractOutcome({ reason: 'daily_limit' }), 'daily_limit');
+  assert.equal(classifyEmptyExtractOutcome({}), 'empty');
+  assert.equal(classifyEmptyExtractOutcome({ reason: 'unknown' }), 'empty');
+});
+
+test('rateLimitedHosts halts only the rate-limited host while allowing other hosts', () => {
+  const rateLimitedHosts = new Set<string>();
+  const mihumhUrl = 'https://mihumh.com/comic/836572100972549/chapter/836572101197829';
+  const webtoonsUrl = 'https://www.webtoons.com/en/action/demo/ep-1/viewer?title_no=1&episode_no=1';
+  const naverUrl = 'https://comic.naver.com/webtoon/detail?titleId=758150&no=1';
+
+  const limitHost = extractHostFromUrl(mihumhUrl);
+  assert.equal(limitHost, 'mihumh.com');
+  rateLimitedHosts.add(limitHost);
+
+  assert.equal(rateLimitedHosts.has(extractHostFromUrl('https://mihumh.com/comic/123/chapter/456')), true);
+  assert.equal(rateLimitedHosts.has(extractHostFromUrl(webtoonsUrl)), false);
+  assert.equal(rateLimitedHosts.has(extractHostFromUrl(naverUrl)), false);
 });

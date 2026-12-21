@@ -181,10 +181,19 @@ export async function fetchChaptersForAutoCollector(
   return fetchChaptersViaExtension(url);
 }
 
+export interface AutoCollectorExtractResult {
+  title: string;
+  urls: string[];
+  targetUrl: string;
+  reason?: string;
+  daily_limit?: boolean;
+  app_exclusive?: boolean;
+}
+
 export async function extractAutoCollectorChapterImages(
   targetUrl: string,
   mdId?: string
-): Promise<{ title: string; urls: string[]; targetUrl: string }> {
+): Promise<AutoCollectorExtractResult> {
   if (mdId) {
     const metaResp = await fetchWithTimeout(
       `https://api.mangadex.org/chapter/${encodeURIComponent(mdId)}`,
@@ -253,5 +262,8 @@ export async function extractAutoCollectorChapterImages(
     title: data.title || targetUrl,
     urls,
     targetUrl,
+    reason: typeof data.reason === 'string' && data.reason ? data.reason : undefined,
+    daily_limit: Boolean(data.daily_limit) || undefined,
+    app_exclusive: Boolean(data.app_exclusive) || undefined,
   };
 }
