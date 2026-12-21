@@ -836,7 +836,7 @@ async def playwright_extract_images(
             const started = Date.now();
             const collected = new Set();
             const attrs = ["data-url", "data-src", "data-lazy-src", "data-original", "data-cfsrc"];
-            const junkRe = /bg_transparency|spinner|loading|blank|pixel|\/covers?\/|cover\.mihumh\.top/i;
+            const junkRe = /bg_transparency|spinner|loading|blank|pixel|\/covers?\/|cover\.mihumh\.top|api\.qrserver\.com|apk\.mihumh\.top/i;
             const collect = () => {
                 for (const i of document.querySelectorAll("img")) {
                     let u = "";
@@ -886,7 +886,7 @@ async def playwright_extract_images(
                 "[class*='chapter-content'] img", "[class*='comic-content'] img", "[class*='reader'] img"
             ];
             const attrs = ["data-url", "data-src", "data-lazy-src", "data-original", "data-cfsrc"];
-            const junkRe = /bg_transparency|spinner|loading|blank|pixel|\/cover\/|cover\.mihumh\.top/i;
+            const junkRe = /bg_transparency|spinner|loading|blank|pixel|\/cover\/|cover\.mihumh\.top|api\.qrserver\.com|apk\.mihumh\.top/i;
             const getUrl = (i) => {
                 for (const a of attrs) {
                     const v = (i.getAttribute(a) || "").trim();
@@ -1010,7 +1010,7 @@ async def playwright_extract_images(
                         const started = Date.now();
                         const collected = new Set();
                         const attrs = ["data-url", "data-src", "data-lazy-src", "data-original", "data-cfsrc"];
-                        const junkRe = /bg_transparency|spinner|loading|blank|pixel|\/covers?\/|cover\.mihumh\.top/i;
+                        const junkRe = /bg_transparency|spinner|loading|blank|pixel|\/covers?\/|cover\.mihumh\.top|api\.qrserver\.com|apk\.mihumh\.top/i;
                         const collect = () => {
                             for (const i of document.querySelectorAll("img")) {
                                 let u = "";
@@ -1052,24 +1052,25 @@ async def playwright_extract_images(
                     t = pg.title()
                     u_final = pg.url
                     dom_imgs = pg.evaluate("""() => {
-                        const junkRe = /bg_transparency|spinner|loading|blank|pixel|\/covers?\/|cover\.mihumh\.top/i;
+                        const junkRe = /bg_transparency|spinner|loading|blank|pixel|\/covers?\/|cover\.mihumh\.top|api\.qrserver\.com|apk\.mihumh\.top/i;
                         return Array.from(document.querySelectorAll('img'))
                             .filter(i => (i.naturalWidth || 0) >= 280 || (i.clientWidth || 0) >= 280)
                             .map(i => i.getAttribute('data-src') || i.getAttribute('data-lazy-src') || i.src || '')
                             .filter(u => u && /^https?:/i.test(u) && !junkRe.test(u));
                     }""")
-                    junk_pat = re.compile(r"bg_transparency|spinner|loading|blank|pixel|/covers?/|cover\.mihumh\.top", re.I)
+                    junk_pat = re.compile(r"bg_transparency|spinner|loading|blank|pixel|/covers?/|cover\.mihumh\.top|api\.qrserver\.com|apk\.mihumh\.top", re.I)
                     merged = list(dict.fromkeys([
                         x for x in ((scrolled_sync or []) + dom_imgs + img_urls)
                         if x.startswith("http") and not AD_RE.search(x) and not junk_pat.search(x)
                     ]))
-                    if not merged and detect_cloudflare(body=(pg.content() or "")[:8000], title=t):
+                    html = pg.content() or ""
+                    if not merged and detect_cloudflare(body=html[:8000], title=t):
                         return _cf_result(t, u_final)
                     return {
                         "ok": True,
                         "title": t or url,
                         "url": u_final,
-                        "html": "",
+                        "html": html,
                         "images": merged,
                         "dom_images": merged,
                         "intercepted_images": merged,

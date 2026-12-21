@@ -7,7 +7,7 @@ from typing import Dict, List, Optional, Tuple
 
 import httpx
 
-from core.config import DEFAULT_UA, SITE_HEALTH_PATH
+from core.config import AD_RE, DEFAULT_UA, SITE_HEALTH_PATH
 from core.http_images import fetch_image_bytes_smart, infer_referer
 from core.storage import atomic_write_json
 from sites import BUILTIN_ADAPTERS, SiteAdapter, get_adapter_for_source
@@ -93,6 +93,43 @@ async def _probe_cloudflare(client: httpx.AsyncClient, url: str, referer: str = 
         return False, f"{type(e).__name__}: {str(e)[:80]}"
 
 
+def _filter_stage3_images(images: list, site_key: str) -> List[str]:
+    if site_key == "mihumh":
+        from sites.mihumh import filter_chapter_images
+        return filter_chapter_images(images)
+    seen = set()
+    out: List[str] = []
+    for raw in images or []:
+        u = (raw.get("url", "") if isinstance(raw, dict) else str(raw or "")).strip()
+        if not u or u in seen or not u.startswith(("http://", "https://")):
+            continue
+        if AD_RE.search(u):
+            continue
+        seen.add(u)
+        out.append(u)
+    return out
+
+
+def _select_probe_chapters(chapters: List[dict], max_candidates: int = 3) -> List[str]:
+    if not chapters:
+        return []
+    indices = [0]
+    if len(chapters) > 1:
+        indices.append(len(chapters) - 1)
+    if len(chapters) > 2:
+        indices.append(len(chapters) // 2)
+    seen = set()
+    out: List[str] = []
+    for idx in indices:
+        u = str((chapters[idx] or {}).get("url") or "").strip()
+        if u and u not in seen:
+            seen.add(u)
+            out.append(u)
+        if len(out) >= max_candidates:
+            break
+    return out
+
+
 async def audit_single_site(site_def: dict, timeout_per_stage: float = 25.0) -> dict:
     """Run 4-stage audit: Browse -> Chapters -> Extract -> Download 1 image."""
     adapter = _resolve_adapter(site_def)
@@ -101,6 +138,7 @@ async def audit_single_site(site_def: dict, timeout_per_stage: float = 25.0) -> 
 
     series_url = ""
     chapter_url = ""
+    chapters_list: List[dict] = []
     img_url = ""
 
     async with httpx.AsyncClient(
@@ -168,6 +206,7 @@ async def audit_single_site(site_def: dict, timeout_per_stage: float = 25.0) -> 
                     }
                 elif isinstance(res, dict) and res.get("chapters"):
                     chapters = res["chapters"]
+                    chapters_list = list(chapters)
                     chapter_url = str(chapters[0].get("url") or "")
                     stages["chapters"] = {
                         "status": "ok",
@@ -206,37 +245,70 @@ async def audit_single_site(site_def: dict, timeout_per_stage: float = 25.0) -> 
         # Stage 3: Extract
         if stages["chapters"]["status"] == "ok" and chapter_url:
             t0 = time.perf_counter()
+            candidate_urls = _select_probe_chapters(chapters_list) or [chapter_url]
+            last_reason = ""
             try:
-                res = await asyncio.wait_for(
-                    adapter.extract_images(chapter_url),
-                    timeout=timeout_per_stage,
-                )
-                dt = int((time.perf_counter() - t0) * 1000)
-                images = res.get("images") if isinstance(res, dict) else None
-                if isinstance(res, dict) and res.get("cloudflare_blocked"):
-                    stages["extract"] = {
-                        "status": "cf",
-                        "count": 0,
-                        "latency_ms": dt,
-                        "reason": "cloudflare_blocked",
-                    }
-                elif images and isinstance(images, list) and len(images) > 0:
-                    img_url = str(images[0])
-                    stages["extract"] = {
-                        "status": "ok",
-                        "count": len(images),
-                        "latency_ms": dt,
-                        "reason": "ok",
-                        "sample_url": img_url,
-                    }
-                else:
-                    is_cf, probe_reason = await _probe_cloudflare(client, chapter_url)
-                    stages["extract"] = {
-                        "status": "cf" if is_cf else "fail",
-                        "count": 0,
-                        "latency_ms": int((time.perf_counter() - t0) * 1000),
-                        "reason": probe_reason if is_cf else f"no_images ({probe_reason})",
-                    }
+                for cand_idx, cand_url in enumerate(candidate_urls):
+                    remaining = timeout_per_stage - (time.perf_counter() - t0)
+                    if cand_idx > 0 and remaining <= 1.0:
+                        break
+                    res = await asyncio.wait_for(
+                        adapter.extract_images(cand_url),
+                        timeout=max(1.0, remaining),
+                    )
+                    dt = int((time.perf_counter() - t0) * 1000)
+                    if isinstance(res, dict) and res.get("cloudflare_blocked"):
+                        stages["extract"] = {
+                            "status": "cf",
+                            "count": 0,
+                            "latency_ms": dt,
+                            "reason": "cloudflare_blocked",
+                        }
+                        break
+                    raw_images = res.get("images") if isinstance(res, dict) else None
+                    is_locked = isinstance(res, dict) and bool(
+                        res.get("app_exclusive") or res.get("daily_limit")
+                    )
+                    filtered_images = (
+                        _filter_stage3_images(raw_images, site_def["key"])
+                        if isinstance(raw_images, list) and not is_locked
+                        else []
+                    )
+                    if filtered_images:
+                        chapter_url = cand_url
+                        img_url = str(filtered_images[0])
+                        stages["extract"] = {
+                            "status": "ok",
+                            "count": len(filtered_images),
+                            "latency_ms": dt,
+                            "reason": "ok",
+                            "sample_url": img_url,
+                        }
+                        break
+                    if isinstance(res, dict):
+                        last_reason = str(
+                            res.get("reason")
+                            or ("app_exclusive" if res.get("app_exclusive") else "")
+                            or ("daily_limit" if res.get("daily_limit") else "")
+                            or last_reason
+                        )
+                if "extract" not in stages:
+                    dt = int((time.perf_counter() - t0) * 1000)
+                    if last_reason:
+                        stages["extract"] = {
+                            "status": "fail",
+                            "count": 0,
+                            "latency_ms": dt,
+                            "reason": last_reason,
+                        }
+                    else:
+                        is_cf, probe_reason = await _probe_cloudflare(client, chapter_url)
+                        stages["extract"] = {
+                            "status": "cf" if is_cf else "fail",
+                            "count": 0,
+                            "latency_ms": int((time.perf_counter() - t0) * 1000),
+                            "reason": probe_reason if is_cf else f"no_images ({probe_reason})",
+                        }
             except asyncio.TimeoutError:
                 is_cf, probe_reason = await _probe_cloudflare(client, chapter_url)
                 stages["extract"] = {

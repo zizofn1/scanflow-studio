@@ -16,6 +16,78 @@ _HEADERS = {
     "Referer": f"{ORIGIN}/",
 }
 
+APP_EXCLUSIVE_MARKERS = (
+    "app 专享",
+    "app专享",
+    "该章节为 app 专享",
+    "该章节为app专享",
+    "该章节请前往 app 查看",
+    "该章节请前往app查看",
+    "app-exclusive-title",
+)
+
+_DAILY_LIMIT_TEXT_MARKERS = (
+    "今日阅读次数已达上限",
+    "今日免费阅读次数已达上限",
+    "每日阅读上限",
+    "今日观看次数已达上限",
+    "每日章节上限",
+)
+
+_DAILY_LIMIT_RE = re.compile(r"今日[^<]{0,20}上限|每日[^<]{0,20}上限", re.I)
+_DAILY_LIMIT_BOX_RE = re.compile(
+    r'class=["\'][^"\']*(?:block-box|state-box)[^"\']*["\'][^>]*>[\s\S]{0,400}?(?:上限|次数|daily|limit)',
+    re.I,
+)
+_NOTICE_TITLE_RE = re.compile(r"(?:通知|公告|请假|停更|休刊|延更|致歉|声明|作者的话|活动|福利)")
+_YEAR_DATE_TITLE_RE = re.compile(r"(?:19|20)\d{2}\s*[年./-]")
+
+
+def _is_allow_read(val: object) -> bool:
+    """Return False when mihumh episode isAllowRead indicates a locked/APP-exclusive chapter."""
+    if val is False or val == 0:
+        return False
+    if isinstance(val, str) and val.strip().lower() in ("0", "false", "no"):
+        return False
+    return True
+
+
+def _extract_chapter_number(text: str, fallback_idx: int) -> str:
+    """Extract normalized chapter number while avoiding year/notice false positives."""
+    m_exp = (
+        re.search(r"第\s*(\d+(?:\.\d+)?)\s*[话話回章卷集]", text)
+        or re.search(r"(?:ch(?:apter)?|ep(?:isode)?)\s*\.?\s*(\d+(?:\.\d+)?)", text, re.I)
+    )
+    if m_exp:
+        return m_exp.group(1)
+    if _NOTICE_TITLE_RE.search(text) or _YEAR_DATE_TITLE_RE.search(text):
+        return ""
+    m_any = re.search(r"(\d+(?:\.\d+)?)", text)
+    return m_any.group(1) if m_any else str(fallback_idx)
+
+
+def detect_app_exclusive(html: str) -> bool:
+    """Return True if HTML contains mihumh APP-exclusive / locked chapter markers."""
+    low = (html or "").lower()
+    if not low:
+        return False
+    return any(m in low for m in APP_EXCLUSIVE_MARKERS)
+
+
+def detect_daily_limit(html: str) -> bool:
+    """Return True if HTML contains mihumh daily reading limit markers."""
+    raw = html or ""
+    if not raw:
+        return False
+    low = raw.lower()
+    if "chapterdailylimit" in low:
+        return True
+    if any(m in raw for m in _DAILY_LIMIT_TEXT_MARKERS):
+        return True
+    if _DAILY_LIMIT_RE.search(raw):
+        return True
+    return bool(_DAILY_LIMIT_BOX_RE.search(raw))
+
 
 def _clean_title(raw: str) -> str:
     t = re.sub(r"\s+", " ", (raw or "")).strip()
@@ -145,6 +217,7 @@ def parse_chapters_from_html(html: str, url: str) -> List[dict]:
     m_comic_id = re.search(r"/comic/(\d+)", url)
     comic_id = m_comic_id.group(1) if m_comic_id else ""
     m_nuxt = re.search(r'<script[^>]+id="__NUXT_DATA__"[^>]*>([\s\S]*?)</script>', html)
+    nuxt_has_episodes = False
     if comic_id and m_nuxt:
         try:
             import json
@@ -158,12 +231,25 @@ def parse_chapters_from_html(html: str, url: str) -> List[dict]:
                     ep_idx = item.get("episodeId")
                     nm_idx = item.get("name")
                     allow_idx = item.get("isAllowRead")
-                    if not isinstance(ep_idx, int) or not isinstance(nm_idx, int):
+                    if (
+                        not isinstance(ep_idx, int)
+                        or isinstance(ep_idx, bool)
+                        or not isinstance(nm_idx, int)
+                        or isinstance(nm_idx, bool)
+                    ):
                         continue
-                    if ep_idx >= len(nuxt) or nm_idx >= len(nuxt):
+                    if not (0 <= ep_idx < len(nuxt)) or not (0 <= nm_idx < len(nuxt)):
                         continue
-                    is_allowed = nuxt[allow_idx] if isinstance(allow_idx, int) and allow_idx < len(nuxt) else True
-                    if is_allowed is False:
+                    nuxt_has_episodes = True
+                    if isinstance(allow_idx, bool):
+                        is_allowed = allow_idx
+                    elif isinstance(allow_idx, int) and 0 <= allow_idx < len(nuxt):
+                        is_allowed = nuxt[allow_idx]
+                    elif allow_idx is None:
+                        is_allowed = True
+                    else:
+                        is_allowed = allow_idx
+                    if not _is_allow_read(is_allowed):
                         continue
                     ep_id = str(nuxt[ep_idx] or "").strip()
                     text = re.sub(r"\s+", " ", str(nuxt[nm_idx] or "")).strip()
@@ -173,8 +259,7 @@ def parse_chapters_from_html(html: str, url: str) -> List[dict]:
                     if href in seen:
                         continue
                     seen.add(href)
-                    m_ch = re.search(r"第\s*(\d+(?:\.\d+)?)\s*[话話回]", text) or re.search(r"(\d+(?:\.\d+)?)", text)
-                    ch_num = m_ch.group(1) if m_ch else str(len(chapters) + 1)
+                    ch_num = _extract_chapter_number(text, len(chapters) + 1)
                     chapters.append({
                         "url": href,
                         "title": text[:120],
@@ -187,8 +272,9 @@ def parse_chapters_from_html(html: str, url: str) -> List[dict]:
         except Exception:
             chapters = []
             seen.clear()
+            nuxt_has_episodes = False
 
-    if not chapters:
+    if not chapters and not nuxt_has_episodes:
         for m in re.finditer(
             r'<a[^>]+href=["\']((?:https?://mihumh\.com)?/comic/\d+/chapter/\d+)["\'][^>]*>([\s\S]*?)</a>',
             html,
@@ -202,8 +288,7 @@ def parse_chapters_from_html(html: str, url: str) -> List[dict]:
             if href in seen:
                 continue
             seen.add(href)
-            m_ch = re.search(r"第\s*(\d+(?:\.\d+)?)\s*[话話回]", text) or re.search(r"(\d+(?:\.\d+)?)", text)
-            ch_num = m_ch.group(1) if m_ch else str(len(chapters) + 1)
+            ch_num = _extract_chapter_number(text, len(chapters) + 1)
             chapters.append({
                 "url": href,
                 "title": text[:120],
@@ -257,11 +342,11 @@ async def list_chapters(url: str) -> Optional[dict]:
 
 
 def is_cover_image(url: str) -> bool:
-    """Return True if URL points to a cover/ad asset rather than a chapter panel."""
+    """Return True if URL points to a cover/ad/QR asset rather than a chapter panel."""
     ul = (url or "").strip().lower()
     if not ul:
         return True
-    if "/cover/" in ul or "cover.mihumh.top" in ul:
+    if "/cover/" in ul or "cover.mihumh.top" in ul or "api.qrserver.com" in ul or "apk.mihumh.top" in ul:
         return True
     return bool(AD_RE.search(ul))
 
@@ -284,6 +369,8 @@ def filter_chapter_images(urls: List[str]) -> List[str]:
 
 def extract_images_from_nuxt_html(html: str) -> List[str]:
     """Extract chapter panel image URLs from mihumh __NUXT_DATA__ or reader <img> tags."""
+    if detect_app_exclusive(html):
+        return []
     candidates: List[str] = []
     img_re = re.compile(r"^https?://[^\s\"'<>\\]+\.(?:jpg|jpeg|png|webp|avif)(?:\?.*)?$", re.I)
 
@@ -328,13 +415,38 @@ async def extract_images(url: str) -> dict:
     if res.get("cloudflare_blocked"):
         return res
 
+    html = res.get("html") or ""
+    if detect_app_exclusive(html):
+        return {
+            "ok": False,
+            "title": res.get("title") or "",
+            "url": res.get("url") or url,
+            "html": html,
+            "images": [],
+            "dom_images": [],
+            "intercepted_images": [],
+            "cloudflare_blocked": False,
+            "app_exclusive": True,
+            "reason": "app_exclusive",
+        }
+
     filtered = filter_chapter_images(res.get("images") or [])
     if not filtered:
         filtered = filter_chapter_images(res.get("dom_images") or [])
     if not filtered:
         filtered = filter_chapter_images(res.get("intercepted_images") or [])
-    if not filtered and res.get("html"):
-        filtered = extract_images_from_nuxt_html(res["html"])
+    if not filtered and html:
+        filtered = extract_images_from_nuxt_html(html)
+
+    if not filtered and detect_daily_limit(html):
+        res["images"] = []
+        res["dom_images"] = []
+        res["intercepted_images"] = []
+        res["cloudflare_blocked"] = False
+        res["daily_limit"] = True
+        res["reason"] = "daily_limit"
+        res["ok"] = False
+        return res
 
     res["images"] = filtered
     res["dom_images"] = [
