@@ -6,8 +6,10 @@ import re
 import sys
 import threading
 import time
+from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 # Fix Unicode printing on Windows CMD/PowerShell
@@ -17,12 +19,29 @@ if hasattr(sys.stdout, "reconfigure"):
 DEFAULT_SERVER = "http://127.0.0.1:8080"
 DEFAULT_TM_CACHE_PATH = os.path.join("data", "cache", "tm_cache.json")
 LEGACY_TM_CACHE_PATH = "tm_cache.json"
+DEFAULT_CTX_WINDOW = 2
+DEFAULT_MAX_CTX_CHARS = 180
 _TM_CACHE_LOCK = threading.Lock()
 NON_TRANSLATABLE_RE = re.compile(r"^[\s\d\.\,\!\?\-\—\–\…\~\*\(\)\[\]\"\'\/\\:;+=#@%©]+$")
 # Ghir l-7orof l-3arabiya (bla tachkil/tar9im) bach AR% ma t-foutch 100%
 ARABIC_CHAR_RE = re.compile(r"[\u0621-\u064A]")
 RUNAWAY_CHAR_RE = re.compile(r"(.)\1{5,}")
-PUNCT_STRIP_RE = re.compile(r"[\s\.\,\!\?\-\—\–\…\~\*\(\)\[\]\"\'“”‘’«»:;]+")
+PUNCT_STRIP_RE = re.compile(r"[\s\.\,\!\?\-\—\–\…\~\*\(\)\[\]\"\'“”‘’«»:;！？。，、：；]+")
+_HANGUL_CHAR_RE = re.compile(r"[\uAC00-\uD7AF]")
+_CJK_CHAR_RE = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF]")
+_ASCII_LETTER_RE = re.compile(r"[A-Za-z]")
+_SYSTEM_TAG_RE = re.compile(r"^\s*(?:\[[^\[\]]+\]|【[^【】]+】|<[^<>]+>)\s*$")
+_SFX_TOKEN_SPLIT_RE = re.compile(r"[\s\.\,\!\?\-\—\–\…\~\*\(\)\[\]\"\'“”‘’«»:;！？。，、：；]+")
+_ASCII_REPEAT_3_RE = re.compile(r"([A-Za-z])\1{2,}")
+_HANGUL_CJK_REPEAT_2_RE = re.compile(r"([\uAC00-\uD7AF\u3400-\u4DBF\u4E00-\u9FFF])\1+")
+_EN_CONTEXT_PRONOUN_RE = re.compile(
+    r"\b(?:he|she|him|her|his|hers|you|your|yours|they|them|their|it|its|that|this|these|those)\b",
+    re.IGNORECASE,
+)
+_KR_CONTEXT_TOKENS = ("그녀", "너", "네가", "니가", "당신", "저놈", "이놈", "그분", "그자", "그 애", "그 사람")
+_KR_CONTEXT_BOUNDED_RE = re.compile(r"(?:^|[\s\"'“”‘’(\[])그(?:$|[\s,.!?\"'”’)\]]|[은는이가을를의에게도])")
+_CN_CONTEXT_TOKENS = ("他", "她", "你", "您", "它", "那家伙", "这家伙", "那人", "这人")
+_COMMON_EN_SFX_PROSE_WORDS = {"step", "sigh", "gasp", "slam", "crash", "crack", "slash", "clang", "boom", "thud", "click", "gulp"}
 # Qamus sghir dial SFX / aswat (KR + CN + EN) li kay-loopiw wla kay-t-tarjmo f 0ms bla LLM
 SFX_MAP: Dict[str, str] = {
     "으윽": "أوغ...",
@@ -36,9 +55,24 @@ SFX_MAP: Dict[str, str] = {
     "쿵": "بوم!",
     "쾅": "بوم!",
     "콰앙": "بوووم!",
+    "쿠궁": "بوووم!",
+    "쿠구궁": "بوووم!",
+    "콰직": "تحطم!",
     "펑": "بووم!",
     "퍽": "بام!",
+    "퍼억": "بام!",
     "짝": "طاخ!",
+    "챙": "تشينغ!",
+    "카앙": "كلانغ!",
+    "스릉": "شينغ!",
+    "휘이익": "فوووش!",
+    "부르르": "ارتجاف...",
+    "덜컥": "كليك!",
+    "꿀꺽": "بلع...",
+    "피식": "هيه...",
+    "칫": "تسك...",
+    "쯧": "تسك...",
+    "흥": "همف!",
     "헉": "هاه!",
     "하아": "هاااه...",
     "후우": "هووو...",
@@ -56,14 +90,19 @@ SFX_MAP: Dict[str, str] = {
     "와": "واو!",
     "뭐": "ماذا؟!",
     "轰": "بوووم!",
+    "轰隆": "بوووم!",
     "砰": "بام!",
     "啪": "طاخ!",
     "嗖": "فووش!",
     "唰": "سلاش!",
     "咔嚓": "كليك!",
+    "咔哒": "كليك!",
+    "噗": "بفف!",
+    "嘶": "سسس...",
     "嗯": "همم...",
     "啊": "آه!",
     "呃": "أوغ...",
+    "呃啊": "آااغ!",
     "咦": "هاه؟",
     "哼": "همف!",
     "ugh": "أوغ...",
@@ -75,6 +114,13 @@ SFX_MAP: Dict[str, str] = {
     "kaboom": "كابوووم!",
     "slam": "طاخ!",
     "crash": "تحطم!",
+    "crack": "طاخ!",
+    "thwack": "طاخ!",
+    "slash": "سلاش!",
+    "clang": "كلانغ!",
+    "shatter": "تحطم!",
+    "rumble": "هدير...",
+    "kwashook": "كواشوووك!",
     "whoosh": "فووش!",
     "swish": "فووش!",
     "click": "كليك!",
@@ -257,25 +303,392 @@ def select_whole_context(prev_context: List[str], max_ctx_chars: int = 120) -> s
     return " ".join(reversed(chosen)).strip()
 
 
-def match_glossary(src_text: str, glossary: Optional[Dict[str, object]]) -> List[tuple]:
-    """Case-insensitive glossary match returning [(src_key, ar_val, gender_hint), ...]."""
-    if not glossary:
+def normalize_glossary_dict(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Unpack nested {'flat_map', 'terms', 'characters'} glossaries into a flat dict preserving gender hints."""
+    if not raw or not isinstance(raw, dict):
+        return {}
+    has_nested = (
+        not isinstance(raw.get("ar"), str)
+        and any(isinstance(raw.get(k), dict) for k in ("flat_map", "terms", "characters"))
+    )
+    if not has_nested:
+        return dict(raw)
+    out: Dict[str, Any] = {}
+    for section in ("flat_map", "terms"):
+        sec_val = raw.get(section)
+        if isinstance(sec_val, dict):
+            for k, v in sec_val.items():
+                if k:
+                    out[str(k)] = v
+    chars = raw.get("characters")
+    if isinstance(chars, dict):
+        for k, v in chars.items():
+            if not k:
+                continue
+            if isinstance(v, dict) and v.get("ar"):
+                out[str(k)] = {
+                    "ar": str(v["ar"]).strip(),
+                    "gender": str(v.get("gender", "")).strip().lower(),
+                }
+            elif isinstance(v, str) and v.strip():
+                out[str(k)] = v.strip()
+    # Preserve any non-metadata top-level flat entries when callers mix flat + nested keys
+    _META_KEYS = {"flat_map", "terms", "characters", "series", "title", "genre", "description", "notes", "version"}
+    for k, v in raw.items():
+        if k and k not in _META_KEYS:
+            out[str(k)] = v
+    return out
+
+
+def _extract_glossary_value(val: Any) -> Tuple[str, str]:
+    if isinstance(val, dict):
+        ar_val = str(val.get("ar", "")).strip()
+        gender = str(val.get("gender", "")).strip().lower()
+        return ar_val, gender
+    return str(val or "").strip(), ""
+
+
+def _format_glossary_line(key: str, ar_val: str, gender: str) -> str:
+    if gender == "female":
+        return f"{key} -> {ar_val} (أنثى)"
+    if gender == "male":
+        return f"{key} -> {ar_val} (ذكر)"
+    return f"{key} -> {ar_val}"
+
+
+def _find_glossary_spans(
+    src_text: str,
+    src_lower: str,
+    key: str,
+    ar_val: str,
+    gender: str,
+) -> List[Tuple[int, int]]:
+    """Return non-false-positive (start, end) match spans for a glossary key inside src_text."""
+    if not key or not ar_val:
+        return []
+    k_strip = key.strip()
+    if not k_strip:
+        return []
+    k_lower = k_strip.lower()
+    has_cjk = bool(_CJK_CHAR_RE.search(k_strip))
+    has_hangul = bool(_HANGUL_CHAR_RE.search(k_strip))
+    has_ascii = bool(_ASCII_LETTER_RE.search(k_strip))
+
+    # Pure ASCII/Latin key: enforce word boundaries (+ optional plural/possessive for len>=4)
+    if has_ascii and not has_cjk and not has_hangul:
+        if (
+            k_lower in _COMMON_EN_SFX_PROSE_WORDS
+            and not gender
+            and (ar_val.endswith("!") or ar_val.endswith("...") or ar_val.endswith("…"))
+            and len(src_text.strip()) > 20
+        ):
+            letters = [c for c in src_text if c.isascii() and c.isalpha()]
+            upper_ratio = (sum(1 for c in letters if c.isupper()) / len(letters)) if letters else 0.0
+            if upper_ratio < 0.80:
+                return []
+        suffix = r"(?:s|'s|’s)?" if len(k_strip) >= 4 else ""
+        pat = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(k_strip)}{suffix}(?![A-Za-z0-9_])", re.IGNORECASE)
+        return [(m.start(), m.end()) for m in pat.finditer(src_text)]
+
+    # Single-char CJK or Hangul key: avoid matching embedded inside compound words/idioms
+    if len(k_strip) == 1 and (has_cjk or has_hangul):
+        spans: List[Tuple[int, int]] = []
+        src_stripped_len = len(src_text.strip())
+        pos = 0
+        while True:
+            idx = src_text.find(k_strip, pos)
+            if idx == -1:
+                break
+            pos = idx + 1
+            if src_stripped_len <= 2:
+                spans.append((idx, idx + 1))
+                continue
+            prev_ch = src_text[idx - 1] if idx > 0 else ""
+            next_ch = src_text[idx + 1] if idx + 1 < len(src_text) else ""
+            if has_hangul:
+                left_ok = not prev_ch or not bool(_HANGUL_CHAR_RE.match(prev_ch))
+                right_ok = not next_ch or not bool(_HANGUL_CHAR_RE.match(next_ch))
+                if left_ok and right_ok:
+                    spans.append((idx, idx + 1))
+            else:
+                left_cjk = bool(prev_ch and _CJK_CHAR_RE.match(prev_ch))
+                right_cjk = bool(next_ch and _CJK_CHAR_RE.match(next_ch))
+                if not (left_cjk and right_cjk):
+                    spans.append((idx, idx + 1))
+        return spans
+
+    # General CJK/Hangul/mixed multi-character phrase match
+    spans = []
+    pos = 0
+    k_len = len(k_lower)
+    while True:
+        idx = src_lower.find(k_lower, pos)
+        if idx == -1:
+            break
+        spans.append((idx, idx + k_len))
+        pos = idx + k_len
+    return spans
+
+
+def _is_span_covered(span: Tuple[int, int], covered: List[Tuple[int, int]]) -> bool:
+    s, e = span
+    return any(cs <= s and e <= ce for cs, ce in covered)
+
+
+def match_glossary(
+    src_text: str,
+    glossary: Optional[Dict[str, object]],
+    max_matches: Optional[int] = None,
+) -> List[tuple]:
+    """Boundary-aware, span-deduplicated glossary match returning [(src_key, ar_val, gender_hint), ...]."""
+    if not glossary or not src_text:
+        return []
+    flat_glossary = normalize_glossary_dict(glossary)
+    if not flat_glossary:
         return []
     src_lower = src_text.lower()
-    matched = []
-    for k, v in glossary.items():
+
+    candidates: List[Tuple[int, int, str, str, str, List[Tuple[int, int]]]] = []
+    for k, v in flat_glossary.items():
         if not k:
             continue
-        if k.lower() in src_lower:
-            if isinstance(v, dict):
-                ar_val = str(v.get("ar", "")).strip()
-                gender = str(v.get("gender", "")).strip().lower()
-            else:
-                ar_val = str(v).strip()
-                gender = ""
-            if ar_val:
-                matched.append((k, ar_val, gender))
+        ar_val, gender = _extract_glossary_value(v)
+        if not ar_val:
+            continue
+        spans = _find_glossary_spans(src_text, src_lower, k, ar_val, gender)
+        if not spans:
+            continue
+        is_gendered = 1 if gender in ("male", "female") else 0
+        candidates.append((is_gendered, len(k), k, ar_val, gender, spans))
+
+    # Prefer gendered character entries, then longer more-specific keys first
+    candidates.sort(key=lambda item: (-item[0], -item[1], item[2].lower()))
+
+    covered: List[Tuple[int, int]] = []
+    matched: List[tuple] = []
+    for _is_g, _klen, k, ar_val, gender, spans in candidates:
+        if all(_is_span_covered(sp, covered) for sp in spans):
+            continue
+        matched.append((k, ar_val, gender))
+        covered.extend(spans)
+        if max_matches is not None and len(matched) >= max_matches:
+            break
     return matched
+
+
+def extract_glossary_ar_phrases(
+    glossary: Optional[Dict[str, object]] = None,
+    chapter_card: Optional["ChapterContextCard"] = None,
+) -> set[str]:
+    """Return normalized >=2-word Arabic target phrases from glossary/context card for bleed filtering."""
+    phrases: set[str] = set()
+    sources: List[Dict[str, Any]] = []
+    if glossary:
+        sources.append(normalize_glossary_dict(glossary))
+    if chapter_card is not None and chapter_card.entity_map:
+        sources.append(chapter_card.entity_map)
+    for src in sources:
+        for _k, v in src.items():
+            ar_val, _g = _extract_glossary_value(v)
+            if not ar_val:
+                continue
+            norm = normalize_for_overlap(ar_val)
+            if len(norm.split()) >= 2:
+                phrases.add(norm)
+    return phrases
+
+
+@dataclass
+class ChapterContextCard:
+    static_glossary_lines: Tuple[str, ...] = ()
+    static_keys_lower: frozenset[str] = field(default_factory=frozenset)
+    entity_map: Dict[str, Any] = field(default_factory=dict)
+    gender_hints: Dict[str, str] = field(default_factory=dict)
+
+    def to_metadata_dict(self) -> Dict[str, Any]:
+        entities_out: Dict[str, Any] = {}
+        for k, v in list(self.entity_map.items())[:32]:
+            ar_val, gender = _extract_glossary_value(v)
+            if not ar_val:
+                continue
+            entry: Dict[str, str] = {"ar": ar_val}
+            if gender in ("male", "female"):
+                entry["gender"] = gender
+            entities_out[k] = entry
+        return {
+            "version": 1,
+            "entities": entities_out,
+            "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+
+
+def build_chapter_context_card(
+    texts: Sequence[str],
+    glossary: Optional[Dict[str, Any]] = None,
+    prev_card_meta: Optional[Dict[str, Any]] = None,
+    existing_pairs: Optional[Sequence[Tuple[str, str]]] = None,
+    max_static_entries: int = 24,
+) -> ChapterContextCard:
+    """Build a compact, deterministic chapter-scoped glossary/gender card for KV-prefix caching."""
+    merged: Dict[str, Any] = {}
+
+    # 1. Seed from inherited sibling/previous chapter card metadata (lowest precedence)
+    if isinstance(prev_card_meta, dict):
+        prev_entities = prev_card_meta.get("entities")
+        if isinstance(prev_entities, dict):
+            for k, v in prev_entities.items():
+                if not k:
+                    continue
+                ar_val, gender = _extract_glossary_value(v)
+                if ar_val:
+                    merged[str(k)] = {"ar": ar_val, "gender": gender} if gender else ar_val
+
+    # 2. Seed short recurring exact pairs from user-edited/reused bubbles if not already mapped
+    if existing_pairs:
+        for src_p, ar_p in existing_pairs:
+            s_clean = str(src_p or "").strip()
+            a_clean = str(ar_p or "").strip()
+            if (
+                2 <= len(s_clean) <= 18
+                and s_clean not in merged
+                and not NON_TRANSLATABLE_RE.match(s_clean)
+                and match_sfx(s_clean) is None
+                and a_clean
+                and arabic_ratio(a_clean) >= 0.7
+            ):
+                merged[s_clean] = a_clean
+
+    # 3. Explicit glossary always wins over inherited metadata
+    flat_glossary = normalize_glossary_dict(glossary)
+    for k, v in flat_glossary.items():
+        if k:
+            merged[k] = v
+
+    if not merged:
+        return ChapterContextCard()
+
+    # Count occurrences across chapter texts without sub-span collapsing so aliases (e.g. 한도현 & 도현) both count
+    counts: Counter[str] = Counter()
+    info_by_key: Dict[str, Tuple[str, str]] = {}
+    for k, v in merged.items():
+        ar_val, gender = _extract_glossary_value(v)
+        if ar_val:
+            info_by_key[k] = (ar_val, gender)
+
+    prev_keys_lower = set()
+    if isinstance(prev_card_meta, dict) and isinstance(prev_card_meta.get("entities"), dict):
+        prev_keys_lower = {str(k).lower() for k in prev_card_meta["entities"].keys() if k}
+
+    for raw_txt in texts:
+        txt = (raw_txt or "").strip()
+        if not txt:
+            continue
+        txt_lower = txt.lower()
+        for k, (ar_val, gender) in info_by_key.items():
+            if _find_glossary_spans(txt, txt_lower, k, ar_val, gender):
+                counts[k] += 1
+
+    # Prioritize active chapter matches; if texts is sparse/empty (e.g. streaming start), include inherited/gendered keys
+    active_keys = [k for k, c in counts.items() if c > 0]
+    if not active_keys and prev_keys_lower:
+        active_keys = [k for k in info_by_key if k.lower() in prev_keys_lower]
+    elif len(active_keys) < min(6, max_static_entries) and prev_keys_lower:
+        seen_low = {k.lower() for k in active_keys}
+        for k in info_by_key:
+            if k.lower() in prev_keys_lower and k.lower() not in seen_low:
+                active_keys.append(k)
+                seen_low.add(k.lower())
+
+    def _sort_key(k: str) -> Tuple[int, int, int, str]:
+        _ar, gender = info_by_key[k]
+        is_gendered = 1 if gender in ("male", "female") else 0
+        return (-is_gendered, -counts.get(k, 0), -len(k), k.lower())
+
+    active_keys.sort(key=_sort_key)
+    selected = active_keys[: max(0, int(max_static_entries))]
+
+    # Deterministic order for the static prefix so KV tokens remain identical across calls
+    selected_sorted = sorted(selected, key=_sort_key)
+    static_lines: List[str] = []
+    entity_map: Dict[str, Any] = {}
+    gender_hints: Dict[str, str] = {}
+    static_lowers: set[str] = set()
+    for k in selected_sorted:
+        ar_val, gender = info_by_key[k]
+        static_lines.append(_format_glossary_line(k, ar_val, gender))
+        static_lowers.add(k.lower())
+        if gender in ("male", "female"):
+            entity_map[k] = {"ar": ar_val, "gender": gender}
+            gender_hints[k] = gender
+        else:
+            entity_map[k] = {"ar": ar_val}
+
+    return ChapterContextCard(
+        static_glossary_lines=tuple(static_lines),
+        static_keys_lower=frozenset(static_lowers),
+        entity_map=entity_map,
+        gender_hints=gender_hints,
+    )
+
+
+def resolve_effective_ctx_window(requested: int) -> int:
+    """Resolve effective context window, upgrading legacy hardcoded 1 to DEFAULT_CTX_WINDOW."""
+    env_raw = os.environ.get("SCANFLOW_CTX_WINDOW", "").strip()
+    if env_raw:
+        try:
+            return max(0, int(env_raw))
+        except ValueError:
+            pass
+    try:
+        req_val = int(requested)
+    except (TypeError, ValueError):
+        return DEFAULT_CTX_WINDOW
+    if req_val <= 0:
+        return 0
+    if req_val == 1:
+        return DEFAULT_CTX_WINDOW
+    return req_val
+
+
+def is_isolated_ocr_noise(text: str) -> bool:
+    """Return True for standalone single-letter OCR border artifacts (excluding 'I' and 'A')."""
+    core = PUNCT_STRIP_RE.sub("", (text or "").strip())
+    return len(core) == 1 and core.isascii() and core.isalpha() and core.upper() not in {"I", "A"}
+
+
+def is_dialogue_context_worthy(text: str) -> bool:
+    """Return True if a bubble carries real dialogue/narration worth keeping in prev_ctx."""
+    s = (text or "").strip()
+    if not s:
+        return False
+    if NON_TRANSLATABLE_RE.match(s):
+        return False
+    if is_isolated_ocr_noise(s):
+        return False
+    if match_sfx(s) is not None:
+        return False
+    return True
+
+
+def is_context_sensitive_utterance(src_text: str, lang: str) -> bool:
+    """Return True for short or pronoun-heavy lines whose Arabic form depends on speaker/addressee context."""
+    s = (src_text or "").strip()
+    if not s:
+        return False
+    if _SYSTEM_TAG_RE.match(s):
+        return False
+    s_len = len(s)
+    short_limit = 24 if lang == "en" else 16
+    if s_len <= short_limit:
+        return True
+    if s_len <= 36:
+        if lang == "en":
+            return bool(_EN_CONTEXT_PRONOUN_RE.search(s))
+        if lang == "kr":
+            return any(tok in s for tok in _KR_CONTEXT_TOKENS) or bool(_KR_CONTEXT_BOUNDED_RE.search(s))
+        if lang == "cn":
+            return any(tok in s for tok in _CN_CONTEXT_TOKENS)
+    return False
 
 
 _PRESERVE_ACRONYMS = {"HP", "MP", "SP", "XP", "LV", "NPC", "GM", "UI", "ID", "OK", "VIP", "SS", "SSS", "AI", "IQ", "USA", "UK"}
@@ -315,31 +728,53 @@ def normalize_english_all_caps(text: str, glossary: Optional[Dict[str, object]] 
     return out
 
 
+_UNIFIED_HY_MT_HEADER = "参考提供的上文信息，把目标文本翻译成阿拉伯语，注意不需要翻译上文，也不要额外解释。"
+_STANDALONE_HY_MT_HEADER = "将以下文本翻译为阿拉伯语，注意只需要输出翻译后的结果，不要额外解释："
+
+
 def build_hy_mt_prompt(
     text: str,
     prev_context: List[str],
-    max_ctx_chars: int = 120,
+    max_ctx_chars: int = DEFAULT_MAX_CTX_CHARS,
     glossary: Optional[Dict[str, object]] = None,
+    *,
+    chapter_card: Optional[ChapterContextCard] = None,
+    force_unified_prefix: bool = False,
 ) -> str:
     ctx_clean = select_whole_context(prev_context, max_ctx_chars)
-    matched = match_glossary(text, glossary)
+
+    # KV-friendly unified prefix mode: stable instruction + static chapter glossary card first
+    if chapter_card is not None or force_unified_prefix:
+        parts: List[str] = [_UNIFIED_HY_MT_HEADER]
+        static_keys = chapter_card.static_keys_lower if chapter_card is not None else frozenset()
+        if chapter_card is not None and chapter_card.static_glossary_lines:
+            parts.append("术语参考：\n" + "\n".join(chapter_card.static_glossary_lines))
+
+        if glossary:
+            per_bubble = match_glossary(text, glossary, max_matches=12)
+            overflow = [
+                _format_glossary_line(k, ar_val, gender)
+                for k, ar_val, gender in per_bubble
+                if k.lower() not in static_keys
+            ][:3]
+            if overflow:
+                label = "补充术语：\n" if (chapter_card is not None and chapter_card.static_glossary_lines) else "术语参考：\n"
+                parts.append(label + "\n".join(overflow))
+
+        if ctx_clean:
+            parts.append(f"上文：\n{ctx_clean}\n\n目标文本：\n{text}")
+        else:
+            parts.append(f"目标文本：\n{text}")
+        return "\n\n".join(parts)
+
+    matched = match_glossary(text, glossary, max_matches=12)
 
     # Static instruction first for KV prefix caching in llama-server
-    if ctx_clean:
-        header = "参考提供的上文信息，把目标文本翻译成阿拉伯语，注意不需要翻译上文，也不要额外解释。"
-    else:
-        header = "将以下文本翻译为阿拉伯语，注意只需要输出翻译后的结果，不要额外解释："
+    header = _UNIFIED_HY_MT_HEADER if ctx_clean else _STANDALONE_HY_MT_HEADER
 
-    parts: List[str] = [header]
+    parts = [header]
     if matched:
-        lines = []
-        for k, ar_val, gender in matched:
-            if gender == "female":
-                lines.append(f"{k} -> {ar_val} (أنثى)")
-            elif gender == "male":
-                lines.append(f"{k} -> {ar_val} (ذكر)")
-            else:
-                lines.append(f"{k} -> {ar_val}")
+        lines = [_format_glossary_line(k, ar_val, gender) for k, ar_val, gender in matched]
         parts.append("术语参考：\n" + "\n".join(lines))
 
     if ctx_clean:
@@ -409,17 +844,81 @@ def parse_numbered_batch(raw_output: str, expected_count: int) -> Dict[int, str]
     return parsed
 
 
+def _lookup_sfx_token(raw_tok: str) -> Optional[str]:
+    if not raw_tok:
+        return None
+    low = raw_tok.lower()
+    if raw_tok in SFX_MAP:
+        return SFX_MAP[raw_tok]
+    if low in SFX_MAP:
+        return SFX_MAP[low]
+
+    # Elongation normalization for ASCII (e.g. booooom -> boom, ughhh -> ugh, aaargh -> argh)
+    if _ASCII_LETTER_RE.search(low) and not _HANGUL_CHAR_RE.search(low) and not _CJK_CHAR_RE.search(low):
+        c2 = _ASCII_REPEAT_3_RE.sub(r"\1\1", low)
+        if c2 in SFX_MAP:
+            return SFX_MAP[c2]
+        c1 = _ASCII_REPEAT_3_RE.sub(r"\1", low)
+        if c1 in SFX_MAP:
+            return SFX_MAP[c1]
+        # Collapse any remaining double letters for stretched comic yells (e.g. craaack -> crack)
+        c_all = re.sub(r"([a-z])\1+", r"\1", low)
+        if c_all in SFX_MAP:
+            return SFX_MAP[c_all]
+        # Single-stretch variant keeping double 'oo' where needed
+        c_oo = re.sub(r"([a-np-z])\1+", r"\1", low)
+        c_oo = re.sub(r"o{3,}", "oo", c_oo)
+        if c_oo in SFX_MAP:
+            return SFX_MAP[c_oo]
+        return None
+
+    # Elongation normalization for Hangul / CJK (e.g. 으으으윽 -> 으윽, 콰아아앙 -> 콰앙, 轰隆隆 -> 轰隆)
+    c_kc = _HANGUL_CJK_REPEAT_2_RE.sub(r"\1", raw_tok)
+    if c_kc in SFX_MAP:
+        return SFX_MAP[c_kc]
+    # Also try keeping at most 2 repeated syllables (e.g. 쿠구구궁 -> 쿠구궁)
+    c_kc2 = re.sub(r"([\uAC00-\uD7AF\u3400-\u4DBF\u4E00-\u9FFF])\1{2,}", r"\1\1", raw_tok)
+    if c_kc2 in SFX_MAP:
+        return SFX_MAP[c_kc2]
+    # Stretch '으' / '아' inside Hangul SFX (e.g. 스으으윽 -> 스으윽, 콰아아앙 -> 콰앙, 으으으윽 -> 으윽)
+    c_eu = re.sub(r"으{2,}", "으", raw_tok)
+    if c_eu in SFX_MAP:
+        return SFX_MAP[c_eu]
+    c_a_drop = re.sub(r"아+(?=앙$)", "", raw_tok)
+    if c_a_drop in SFX_MAP:
+        return SFX_MAP[c_a_drop]
+    c_eu_drop = re.sub(r"으+(?=윽$)", "으", raw_tok)
+    if c_eu_drop in SFX_MAP:
+        return SFX_MAP[c_eu_drop]
+    c_eu_strip = re.sub(r"으+", "으", c_kc)
+    if c_eu_strip in SFX_MAP:
+        return SFX_MAP[c_eu_strip]
+    if f"{c_kc[:1]}으{c_kc[1:]}" in SFX_MAP:
+        return SFX_MAP[f"{c_kc[:1]}으{c_kc[1:]}"]
+    return None
+
+
 def match_sfx(src_text: str) -> Optional[str]:
-    """Ila kan s-segment ghir SFX ma3rouf f SFX_MAP, kay-rej3 tarjamto bla LLM."""
+    """Ila kan s-segment ghir SFX ma3rouf f SFX_MAP (aw m-mdded / m-kerrer 2-3 mrat), kay-rej3 tarjamto bla LLM."""
     stripped = src_text.strip()
     core = PUNCT_STRIP_RE.sub("", stripped)
     if not core:
         return None
-    mapped = SFX_MAP.get(core) or SFX_MAP.get(core.lower())
+    mapped = _lookup_sfx_token(core)
     if mapped:
         if stripped.startswith(("\"", "“")) and stripped.endswith(("\"", "”")):
             return f"“{mapped}”"
         return mapped
+
+    # Handle 2-3 repeated identical SFX tokens separated by punctuation/spaces (e.g. "Crack. Crack. Crack.")
+    tokens = [t for t in _SFX_TOKEN_SPLIT_RE.split(stripped) if t]
+    if 2 <= len(tokens) <= 3:
+        first_norm = _lookup_sfx_token(tokens[0])
+        if first_norm and all(_lookup_sfx_token(tok) == first_norm for tok in tokens[1:]):
+            joined = " ".join(first_norm for _ in tokens)
+            if stripped.startswith(("\"", "“")) and stripped.endswith(("\"", "”")):
+                return f"“{joined}”"
+            return joined
     return None
 
 
@@ -437,14 +936,33 @@ def normalize_for_overlap(text: str) -> str:
     return " ".join(t.split()).lower()
 
 
-def has_context_bleed(prev_ar: str, cur_ar: str, prev_src: str = "", cur_src: str = "") -> bool:
-    """Kay-checki wach cur_ar fih joz2 kbir men prev_ar (context bleed)."""
+def _scrub_phrases(norm_text: str, phrases: Optional[Collection[str]]) -> str:
+    if not phrases or not norm_text:
+        return norm_text
+    out = norm_text
+    for ph in sorted(phrases, key=len, reverse=True):
+        if len(ph) >= 4 and ph in out:
+            out = out.replace(ph, " ")
+    return " ".join(out.split())
+
+
+def has_context_bleed(
+    prev_ar: str,
+    cur_ar: str,
+    prev_src: str = "",
+    cur_src: str = "",
+    glossary_ar_phrases: Optional[Collection[str]] = None,
+) -> bool:
+    """Kay-checki wach cur_ar fih joz2 kbir men prev_ar (context bleed), excluding shared glossary phrases."""
     if not prev_ar or not cur_ar:
         return False
     if prev_src.strip() and prev_src.strip() == cur_src.strip():
         return False
     p_norm = normalize_for_overlap(prev_ar)
     c_norm = normalize_for_overlap(cur_ar)
+    if glossary_ar_phrases:
+        p_norm = _scrub_phrases(p_norm, glossary_ar_phrases)
+        c_norm = _scrub_phrases(c_norm, glossary_ar_phrases)
     p_words = p_norm.split()
     c_words = c_norm.split()
     if len(p_words) < 3 or len(c_words) < 4:
@@ -687,17 +1205,11 @@ def looks_like_leak(src: str, out: str, used_ctx: bool, lang: str) -> bool:
         return False
     s_len = max(1, len(src.strip()))
     o_len = len(out.strip())
-    if s_len <= 18:
-        mult = 6.8 if lang == "cn" else (5.2 if lang == "kr" else 4.5)
-        floor = 60 if lang == "cn" else (50 if lang == "kr" else 45)
-        if o_len > max(floor, s_len * mult):
-            return True
-        return False
-    if lang != "cn" and o_len > s_len * (4.5 if lang == "kr" else 3.2):
-        return True
-    if lang == "cn" and o_len > s_len * 7.0:
-        return True
-    return False
+    if lang == "cn":
+        return o_len > max(65, s_len * 7.0)
+    if lang == "kr":
+        return o_len > max(52, s_len * 4.8)
+    return o_len > max(45, s_len * 3.8)
 
 
 def translate_one_instrumented(
@@ -708,19 +1220,27 @@ def translate_one_instrumented(
     lang: str,
     use_context: bool,
     max_ctx_chars: int,
-    glossary: Optional[Dict[str, str]] = None,
+    glossary: Optional[Dict[str, Any]] = None,
     tm_cache: Optional[Dict[str, Any]] = None,
     tm_lock: Optional[threading.Lock] = None,
     model: str = "",
+    *,
+    chapter_card: Optional[ChapterContextCard] = None,
+    force_unified_prefix: bool = False,
 ) -> dict:
     t0 = time.perf_counter()
 
-    if not src_text.strip() or NON_TRANSLATABLE_RE.match(src_text.strip()):
+    if (
+        not src_text.strip()
+        or NON_TRANSLATABLE_RE.match(src_text.strip())
+        or is_isolated_ocr_noise(src_text)
+    ):
         return {
             "id": idx,
             "src": src_text,
             "ar": src_text,
             "bypassed": True,
+            "is_sfx": False,
             "cache_hit": False,
             "latency_ms": 0.0,
             "prompt_tokens": 0,
@@ -740,6 +1260,7 @@ def translate_one_instrumented(
             "src": src_text,
             "ar": sfx_out,
             "bypassed": True,
+            "is_sfx": True,
             "cache_hit": False,
             "latency_ms": 0.0,
             "prompt_tokens": 0,
@@ -752,7 +1273,11 @@ def translate_one_instrumented(
             "error": None,
         }
 
-    cache_k = tm_key(lang, src_text, model=model) if tm_cache is not None else None
+    norm_src = normalize_english_all_caps(src_text, glossary) if lang == "en" else src_text
+    ctx_active = bool(use_context and prev_ctx)
+    tm_contextual_skip = bool(ctx_active and is_context_sensitive_utterance(norm_src, lang))
+
+    cache_k = tm_key(lang, src_text, model=model) if (tm_cache is not None and not tm_contextual_skip) else None
     if tm_cache is not None and cache_k is not None:
         if tm_lock:
             with tm_lock:
@@ -765,6 +1290,7 @@ def translate_one_instrumented(
                 "src": src_text,
                 "ar": cached_ar,
                 "bypassed": False,
+                "is_sfx": False,
                 "cache_hit": True,
                 "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
                 "prompt_tokens": 0,
@@ -777,9 +1303,14 @@ def translate_one_instrumented(
                 "error": None,
             }
 
-    norm_src = normalize_english_all_caps(src_text, glossary) if lang == "en" else src_text
-    ctx_active = use_context and bool(prev_ctx) and len(norm_src.strip()) > 12
-    prompt = build_hy_mt_prompt(norm_src, prev_ctx if ctx_active else [], max_ctx_chars, glossary)
+    prompt = build_hy_mt_prompt(
+        norm_src,
+        prev_ctx if ctx_active else [],
+        max_ctx_chars,
+        glossary,
+        chapter_card=chapter_card,
+        force_unified_prefix=force_unified_prefix,
+    )
     tok_mult = 4.5 if lang == "cn" else 3.2
     max_tok = min(256, max(24, int(len(norm_src) * tok_mult) + 16))
 
@@ -808,7 +1339,17 @@ def translate_one_instrumented(
             or has_runaway_repetition(ar)
         ):
             leak_retried = True
-            data = call(build_hy_mt_prompt(norm_src, [], max_ctx_chars, glossary), temp=0.0)
+            data = call(
+                build_hy_mt_prompt(
+                    norm_src,
+                    [],
+                    max_ctx_chars,
+                    glossary,
+                    chapter_card=chapter_card,
+                    force_unified_prefix=force_unified_prefix,
+                ),
+                temp=0.0,
+            )
             ar = clean_output(data["choices"][0]["message"]["content"])
 
         if has_runaway_repetition(ar):
@@ -833,6 +1374,7 @@ def translate_one_instrumented(
             "src": src_text,
             "ar": ar,
             "bypassed": False,
+            "is_sfx": False,
             "cache_hit": False,
             "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
             "prompt_tokens": int(usage.get("prompt_tokens", timings.get("prompt_n", 0))),
@@ -850,6 +1392,7 @@ def translate_one_instrumented(
             "src": src_text,
             "ar": "",
             "bypassed": False,
+            "is_sfx": False,
             "cache_hit": False,
             "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
             "prompt_tokens": 0,

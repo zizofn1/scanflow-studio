@@ -1,9 +1,10 @@
 """Batch translation stage for chapter OCR bubbles."""
 
+import inspect
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import vault
 from core.captures_cache import invalidate_captures_cache
@@ -12,8 +13,66 @@ from core.llama_manager import ensure_llm_running
 from core.models import LangEnum, TranslateRequest, resolve_lang, to_translator_lang
 from core.pipeline.ocr_stage import _merge_manual_edits_into_pages
 from core.settings import load_settings
-from core.storage import atomic_write_json, read_capture_json
+from core.storage import atomic_write_json, folder_lock, read_capture_json
 from routers.glossaries import resolve_series_glossary
+
+
+def _accepts_kwarg(fn: Any, kw: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    if kw in sig.parameters:
+        return True
+    return any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+
+
+def _call_translate_one(fn: Any, *args: Any, model: str = "", chapter_card: Any = None) -> dict:
+    """Invoke translator.translate_one_instrumented safely even when monkeypatched in unit tests."""
+    kwargs: Dict[str, Any] = {"model": model}
+    if chapter_card is not None and _accepts_kwarg(fn, "chapter_card"):
+        kwargs["chapter_card"] = chapter_card
+    if chapter_card is not None and _accepts_kwarg(fn, "force_unified_prefix"):
+        kwargs["force_unified_prefix"] = True
+    return fn(*args, **kwargs)
+
+
+def load_sibling_series_context_card(target_dir: Path, series_name: Optional[str]) -> Optional[dict]:
+    """Load context_card entities from this chapter or up to 8 recent sibling chapters of the same series."""
+    merged_entities: Dict[str, Any] = {}
+    own_meta = read_capture_json(target_dir / "chapter_info.json", {}) or {}
+    own_card = own_meta.get("context_card") if isinstance(own_meta, dict) else None
+    if isinstance(own_card, dict) and isinstance(own_card.get("entities"), dict):
+        merged_entities.update(own_card["entities"])
+
+    clean_series = (series_name or "").strip().lower()
+    if clean_series and target_dir.parent.exists():
+        try:
+            siblings = [
+                d for d in target_dir.parent.iterdir()
+                if d.is_dir() and d.resolve() != target_dir.resolve()
+            ]
+            siblings.sort(key=lambda d: d.stat().st_mtime, reverse=True)
+            for sib in siblings[:8]:
+                try:
+                    sib_meta = read_capture_json(sib / "chapter_info.json", {}) or {}
+                except Exception:
+                    continue
+                if not isinstance(sib_meta, dict):
+                    continue
+                if str(sib_meta.get("series") or "").strip().lower() != clean_series:
+                    continue
+                sib_card = sib_meta.get("context_card")
+                if isinstance(sib_card, dict) and isinstance(sib_card.get("entities"), dict):
+                    for k, v in sib_card["entities"].items():
+                        if k and k not in merged_entities:
+                            merged_entities[k] = v
+        except Exception:
+            pass
+
+    if not merged_entities:
+        return None
+    return {"version": 1, "entities": merged_entities}
 
 
 def run_translate_sync(
@@ -80,14 +139,39 @@ def run_translate_sync(
         if isinstance(existing_tr, list):
             _merge_manual_edits_into_pages(pages, existing_tr)
 
+    eff_ctx_window = tr.resolve_effective_ctx_window(req.ctx_window)
+    max_ctx_chars = tr.DEFAULT_MAX_CTX_CHARS
+
+    all_bubble_texts: List[str] = []
+    existing_pairs: List[Tuple[str, str]] = []
+    for page in pages:
+        for bubble in page.get("bubbles", []):
+            b_txt = (bubble.get("text") or "").strip()
+            if b_txt:
+                all_bubble_texts.append(b_txt)
+            b_ar = (bubble.get("translation") or "").strip()
+            if b_txt and b_ar and (bubble.get("edited_by") == "user" or bubble.get("reused_from_prev")):
+                existing_pairs.append((b_txt, b_ar))
+
+    inherited_card = load_sibling_series_context_card(target_dir, series_name)
+    chapter_card = tr.build_chapter_context_card(
+        all_bubble_texts,
+        glossary,
+        prev_card_meta=inherited_card,
+        existing_pairs=existing_pairs,
+    )
+    glossary_ar_phrases = tr.extract_glossary_ar_phrases(glossary, chapter_card)
+
     tasks = []
-    flat_texts: List[str] = []
+    dialogue_history: List[str] = []
+    flat_idx = 0
     for p_idx, page in enumerate(pages):
         for b_idx, bubble in enumerate(page.get("bubbles", [])):
             txt = (bubble.get("text") or "").strip()
             raw_script = (bubble.get("script") or "").strip()
             b_lang = to_translator_lang(raw_script) if raw_script else tr_lang
-            prev_ctx = flat_texts[max(0, len(flat_texts) - req.ctx_window):] if req.ctx_window > 0 else []
+            prev_ctx = dialogue_history[-eff_ctx_window:] if eff_ctx_window > 0 else []
+            keep_for_ctx = tr.is_dialogue_context_worthy(txt)
             if req.flagged_only:
                 is_eligible = (
                     bool(bubble.get("needs_review"))
@@ -95,18 +179,26 @@ def run_translate_sync(
                     and not bool(bubble.get("skip"))
                 )
                 if not is_eligible:
-                    flat_texts.append(txt)
+                    if keep_for_ctx:
+                        dialogue_history.append(txt)
+                    flat_idx += 1
                     continue
             elif bubble.get("reused_from_prev") and (
                 str(bubble.get("translation") or "").strip() or bool(bubble.get("skip"))
             ):
-                flat_texts.append(txt)
+                if keep_for_ctx:
+                    dialogue_history.append(txt)
+                flat_idx += 1
                 continue
             elif not req.overwrite_manual_edits and bubble.get("edited_by") == "user":
-                flat_texts.append(txt)
+                if keep_for_ctx:
+                    dialogue_history.append(txt)
+                flat_idx += 1
                 continue
-            tasks.append((len(flat_texts), p_idx, b_idx, txt, prev_ctx, b_lang))
-            flat_texts.append(txt)
+            tasks.append((flat_idx, p_idx, b_idx, txt, prev_ctx, b_lang))
+            if keep_for_ctx:
+                dialogue_history.append(txt)
+            flat_idx += 1
 
     if req.flagged_only and not tasks:
         return {
@@ -141,7 +233,7 @@ def run_translate_sync(
             unique_groups: Dict[tuple, List[int]] = {}
             unique_reps: Dict[tuple, tuple] = {}
             for task_idx, (_g_idx, _p, _b, txt, prev_ctx, b_lang) in enumerate(tasks):
-                eff_ctx = tuple(prev_ctx) if (req.ctx_window > 0 and len(txt.strip()) > 10) else ()
+                eff_ctx = tuple(prev_ctx) if (eff_ctx_window > 0 and prev_ctx) else ()
                 key = (b_lang, txt.strip(), eff_ctx)
                 if key not in unique_groups:
                     unique_groups[key] = [task_idx]
@@ -152,18 +244,20 @@ def run_translate_sync(
             def _run_one(rep: tuple):
                 if _cancelled():
                     raise RuntimeError("Job cancelled by user")
-                return tr.translate_one_instrumented(
+                return _call_translate_one(
+                    tr.translate_one_instrumented,
                     pool,
                     rep[0],
                     rep[1],
                     rep[2],
                     rep[3],
                     bool(rep[2]),
-                    120,
+                    max_ctx_chars,
                     glossary,
                     None if bypass_tm else tm_cache,
                     None if bypass_tm else tm_lock,
                     model=model_id,
+                    chapter_card=chapter_card,
                 )
 
             ex = ThreadPoolExecutor(max_workers=min(eff_llm_workers, max(1, len(unique_reps))))
@@ -197,7 +291,7 @@ def run_translate_sync(
                     pending.cancel()
                 ex.shutdown(wait=False, cancel_futures=True)
 
-            if req.ctx_window > 0 and len(results) > 1:
+            if eff_ctx_window > 0 and len(results) > 1:
                 if _cancelled():
                     raise RuntimeError("Job cancelled by user")
                 bleed_indices = []
@@ -205,19 +299,22 @@ def run_translate_sync(
                     cur = results[i]
                     if not cur or cur["bypassed"] or cur["cache_hit"] or cur["error"] is not None:
                         continue
-                    for j in range(max(0, i - req.ctx_window), i):
-                        if tasks[i][0] - tasks[j][0] > req.ctx_window:
+                    for j in range(max(0, i - eff_ctx_window), i):
+                        if tasks[i][0] - tasks[j][0] > eff_ctx_window + 2:
                             continue
                         prev = results[j]
-                        if prev and tr.has_context_bleed(prev["ar"], cur["ar"], prev["src"], cur["src"]):
+                        if prev and tr.has_context_bleed(prev["ar"], cur["ar"], prev["src"], cur["src"], glossary_ar_phrases):
                             bleed_indices.append(i)
                             break
                 if bleed_indices:
                     def _fix_one(idx_i: int):
                         if _cancelled():
                             raise RuntimeError("Job cancelled by user")
-                        return tr.translate_one_instrumented(
-                            pool, idx_i, results[idx_i]["src"], [], tasks[idx_i][5], False, 120, glossary, None, None, model=model_id,
+                        return _call_translate_one(
+                            tr.translate_one_instrumented,
+                            pool, idx_i, results[idx_i]["src"], [], tasks[idx_i][5],
+                            False, max_ctx_chars, glossary, None, None,
+                            model=model_id, chapter_card=chapter_card,
                         )
 
                     ex_fix = ThreadPoolExecutor(max_workers=min(eff_llm_workers, len(bleed_indices)))
@@ -253,6 +350,13 @@ def run_translate_sync(
                     bubble.pop("edited_by", None)
 
         atomic_write_json(out_json, pages)
+        info_path = target_dir / "chapter_info.json"
+        if (not req.flagged_only or info_path.exists()) and chapter_card.entity_map:
+            with folder_lock(target_dir):
+                cur_meta = read_capture_json(info_path, {}) or {}
+                if isinstance(cur_meta, dict):
+                    cur_meta["context_card"] = chapter_card.to_metadata_dict()
+                    atomic_write_json(info_path, cur_meta)
         tr.save_json_dict(tm_cache_path, tm_cache)
     finally:
         pool.close()

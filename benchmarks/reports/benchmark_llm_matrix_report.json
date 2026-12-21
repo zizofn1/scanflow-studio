@@ -1,0 +1,3598 @@
+{
+  "timestamp": "2026-12-21 23:14:46",
+  "hardware": {
+    "physical_cores": 12,
+    "logical_cores": 14,
+    "ram_total_gb": 15.43
+  },
+  "group1_winner": {
+    "threads": 4,
+    "batch_threads": null,
+    "batch_size": 256
+  },
+  "integrity_ok": true,
+  "results": [
+    {
+      "name": "G1_base_t2_b256",
+      "profile": "turbo",
+      "flags": [
+        "-t 2",
+        "-b 256"
+      ],
+      "workers": 2,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "wall_sec": 61.2,
+      "eff_gen_tps": 27.1,
+      "single_gen_tps_avg": 18.2,
+      "prompt_tps_avg": 199.6,
+      "kv_hit_pct": 67.2,
+      "latency_p95_ms": 2661,
+      "llm_peak_rss_mb": 1679,
+      "llm_sys_delta_mb": 1797,
+      "coexist_with_ocr_gb_est": 9.76,
+      "avg_arabic_ratio": 1.0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "glossary_adherence_pct": 78.9,
+      "gender_consistency_pct": 84.6,
+      "false_positive_leaks": 0,
+      "note": "prior_verified_run_kv_formula_corrected"
+    },
+    {
+      "name": "G1_t4_b256",
+      "profile": "turbo",
+      "flags": [
+        "-t 4",
+        "-b 256"
+      ],
+      "workers": 2,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "wall_sec": 67.3,
+      "eff_gen_tps": 28.1,
+      "single_gen_tps_avg": 18.9,
+      "prompt_tps_avg": 196.9,
+      "kv_hit_pct": 67.8,
+      "latency_p95_ms": 2875,
+      "llm_peak_rss_mb": 1630,
+      "llm_sys_delta_mb": 1597,
+      "coexist_with_ocr_gb_est": 9.57,
+      "avg_arabic_ratio": 0.998,
+      "leak_guard_retries": 1,
+      "bleed_postpass_retries": 0,
+      "glossary_adherence_pct": 68.4,
+      "gender_consistency_pct": 69.2,
+      "false_positive_leaks": 0,
+      "note": "prior_verified_run_kv_formula_corrected"
+    },
+    {
+      "name": "G1_t6_b256",
+      "profile": "turbo",
+      "flags": [
+        "-t 6",
+        "-b 256"
+      ],
+      "workers": 2,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "wall_sec": 64.9,
+      "eff_gen_tps": 27.5,
+      "single_gen_tps_avg": 18.7,
+      "prompt_tps_avg": 201.7,
+      "kv_hit_pct": 67.8,
+      "latency_p95_ms": 2791,
+      "llm_peak_rss_mb": 1631,
+      "llm_sys_delta_mb": 1751,
+      "coexist_with_ocr_gb_est": 9.72,
+      "avg_arabic_ratio": 0.999,
+      "leak_guard_retries": 1,
+      "bleed_postpass_retries": 0,
+      "glossary_adherence_pct": 63.2,
+      "gender_consistency_pct": 53.8,
+      "false_positive_leaks": 0,
+      "note": "prior_verified_run_kv_formula_corrected"
+    },
+    {
+      "name": "G1_t8_b256",
+      "profile": "turbo",
+      "flags": [
+        "-t 8",
+        "-b 256"
+      ],
+      "workers": 2,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "wall_sec": 67.8,
+      "eff_gen_tps": 25.6,
+      "single_gen_tps_avg": 18.3,
+      "prompt_tps_avg": 199.5,
+      "kv_hit_pct": 68.6,
+      "latency_p95_ms": 2628,
+      "llm_peak_rss_mb": 1620,
+      "llm_sys_delta_mb": 1536,
+      "coexist_with_ocr_gb_est": 9.51,
+      "avg_arabic_ratio": 1.0,
+      "leak_guard_retries": 2,
+      "bleed_postpass_retries": 1,
+      "glossary_adherence_pct": 78.9,
+      "gender_consistency_pct": 61.5,
+      "false_positive_leaks": 0,
+      "note": "prior_verified_run_kv_formula_corrected"
+    },
+    {
+      "name": "G1_t4_tb8_b512",
+      "profile": "turbo",
+      "flags": [
+        "-t 4",
+        "-b 512"
+      ],
+      "workers": 2,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "wall_sec": 64.4,
+      "eff_gen_tps": 27.8,
+      "single_gen_tps_avg": 18.9,
+      "prompt_tps_avg": 193.1,
+      "kv_hit_pct": 67.8,
+      "latency_p95_ms": 2984,
+      "llm_peak_rss_mb": 1692,
+      "llm_sys_delta_mb": 1619,
+      "coexist_with_ocr_gb_est": 9.59,
+      "avg_arabic_ratio": 0.998,
+      "leak_guard_retries": 1,
+      "bleed_postpass_retries": 0,
+      "glossary_adherence_pct": 73.7,
+      "gender_consistency_pct": 61.5,
+      "false_positive_leaks": 0,
+      "note": "prior_verified_run_kv_formula_corrected"
+    },
+    {
+      "name": "G1_kv_f16",
+      "profile": "turbo",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-np",
+        "2",
+        "-c",
+        "2048",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-ctk",
+        "f16",
+        "-ctv",
+        "f16"
+      ],
+      "workers": 2,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "load_sec": 1.31,
+      "llm_peak_rss_mb": 1704.7,
+      "sys_base_mb": 7985.2,
+      "sys_peak_mb": 9724.3,
+      "llm_sys_delta_mb": 1739.1,
+      "coexist_with_ocr_gb_est": 9.71,
+      "aborted_for_ram": false,
+      "segments_total": 45,
+      "llm_calls": 44,
+      "bypassed": 1,
+      "tm_cache_hits": 0,
+      "wall_sec": 32.74,
+      "eff_gen_tps": 27.34,
+      "single_gen_tps_avg": 18.73,
+      "prompt_tps_avg": 218.4,
+      "latency_p50_ms": 1377.0,
+      "latency_p95_ms": 2457.0,
+      "total_prompt_tokens": 8453,
+      "total_completion_tokens": 895,
+      "total_kv_cached_tokens": 5336,
+      "kv_hit_pct": 63.1,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": null,
+      "gender_consistency_pct": null,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {},
+      "samples": {
+        "kr_14": "«يا قائد الفريق! استعد لحظة!»",
+        "kr_26": "«يجب أن أحميها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الحجز، وستواجه الموريم كلها أزمة!»",
+        "en_2": "استند السير كايل بكل ثقله إلى الجدار الحجري المحروق.",
+        "en_17": "«اهربي يا إيلينا!»"
+      }
+    },
+    {
+      "name": "G1_kv_q8_0",
+      "profile": "turbo",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-np",
+        "2",
+        "-c",
+        "2048",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0"
+      ],
+      "workers": 2,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "load_sec": 1.29,
+      "llm_peak_rss_mb": 1606.8,
+      "sys_base_mb": 8012.2,
+      "sys_peak_mb": 9661.5,
+      "llm_sys_delta_mb": 1649.3,
+      "coexist_with_ocr_gb_est": 9.62,
+      "aborted_for_ram": false,
+      "segments_total": 45,
+      "llm_calls": 44,
+      "bypassed": 1,
+      "tm_cache_hits": 0,
+      "wall_sec": 33.41,
+      "eff_gen_tps": 26.61,
+      "single_gen_tps_avg": 19.1,
+      "prompt_tps_avg": 207.6,
+      "latency_p50_ms": 1458.0,
+      "latency_p95_ms": 2504.0,
+      "total_prompt_tokens": 8453,
+      "total_completion_tokens": 889,
+      "total_kv_cached_tokens": 5337,
+      "kv_hit_pct": 63.1,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": null,
+      "gender_consistency_pct": null,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {},
+      "samples": {
+        "kr_14": "«يا قائد الفريق! استعد لصحتك!»",
+        "kr_26": "«يجب أن أحميها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الحجز، وسينغرّ صنع السيف بأكمله!»",
+        "en_2": "استند السير كايل بكل ثقله إلى الجدار الحجري المحروق.",
+        "en_17": "«اهربي يا إيلينا!»"
+      }
+    },
+    {
+      "name": "G1_kv_q4_0",
+      "profile": "turbo",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-np",
+        "2",
+        "-c",
+        "2048",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-ctk",
+        "q4_0",
+        "-ctv",
+        "q4_0"
+      ],
+      "workers": 2,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "load_sec": 1.31,
+      "llm_peak_rss_mb": 1607.7,
+      "sys_base_mb": 8063.5,
+      "sys_peak_mb": 9858.8,
+      "llm_sys_delta_mb": 1795.3,
+      "coexist_with_ocr_gb_est": 9.76,
+      "aborted_for_ram": false,
+      "segments_total": 45,
+      "llm_calls": 44,
+      "bypassed": 1,
+      "tm_cache_hits": 0,
+      "wall_sec": 34.39,
+      "eff_gen_tps": 25.71,
+      "single_gen_tps_avg": 18.23,
+      "prompt_tps_avg": 207.8,
+      "latency_p50_ms": 1444.0,
+      "latency_p95_ms": 3036.0,
+      "total_prompt_tokens": 8453,
+      "total_completion_tokens": 884,
+      "total_kv_cached_tokens": 5336,
+      "kv_hit_pct": 63.1,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": null,
+      "gender_consistency_pct": null,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {},
+      "samples": {
+        "kr_14": "«يا قائد الفريق! استعد لحظة!»",
+        "kr_26": "«يجب أن أحميها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الحجز، وسينغلّ عالم الموريم بالأزمة!»",
+        "en_2": "استند السير كايل ببالغة إلى الجدار الحجري المحروق.",
+        "en_17": "«اهربي يا إيلينا!»"
+      }
+    },
+    {
+      "name": "G2_turbo_x2",
+      "profile": "turbo",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "2",
+        "-c",
+        "2048"
+      ],
+      "workers": 2,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "load_sec": 1.3,
+      "llm_peak_rss_mb": 1641.2,
+      "sys_base_mb": 8147.5,
+      "sys_peak_mb": 9834.3,
+      "llm_sys_delta_mb": 1686.8,
+      "coexist_with_ocr_gb_est": 9.66,
+      "aborted_for_ram": false,
+      "segments_total": 90,
+      "llm_calls": 82,
+      "bypassed": 8,
+      "tm_cache_hits": 0,
+      "wall_sec": 65.2,
+      "eff_gen_tps": 27.03,
+      "single_gen_tps_avg": 18.66,
+      "prompt_tps_avg": 195.0,
+      "latency_p50_ms": 1380.0,
+      "latency_p95_ms": 2759.0,
+      "total_prompt_tokens": 16145,
+      "total_completion_tokens": 1762,
+      "total_kv_cached_tokens": 10995,
+      "kv_hit_pct": 68.1,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 2,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": 73.7,
+      "gender_consistency_pct": 53.8,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {
+        "kr": {
+          "wall_sec": 25.94,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 5,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 5,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "kr_gate",
+                true
+              ],
+              [
+                "kr_dohyun",
+                true
+              ],
+              [
+                "kr_taesoo_guildmaster",
+                true
+              ],
+              [
+                "kr_boss_monster",
+                true
+              ],
+              [
+                "kr_white_tiger_seoyeon",
+                true
+              ],
+              [
+                "kr_team_leader_f",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "kr_seoyeon_female_ref",
+                true
+              ],
+              [
+                "kr_seoyeon_address_f",
+                false
+              ],
+              [
+                "kr_seoyeon_warn_f",
+                true
+              ],
+              [
+                "kr_protect_her_f",
+                true
+              ],
+              [
+                "kr_team_leader_end_f",
+                true
+              ]
+            ]
+          }
+        },
+        "cn": {
+          "wall_sec": 21.47,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 3,
+            "glossary_total": 7,
+            "gender_passed": 1,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "cn_lin_xuan",
+                true
+              ],
+              [
+                "cn_senior_sister",
+                false
+              ],
+              [
+                "cn_su_qingxue",
+                true
+              ],
+              [
+                "cn_blood_god_sanitized",
+                false
+              ],
+              [
+                "cn_sword_qi",
+                false
+              ],
+              [
+                "cn_dantian",
+                true
+              ],
+              [
+                "cn_heavenly_demon",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "cn_warn_sister_f",
+                false
+              ],
+              [
+                "cn_save_her_f",
+                false
+              ],
+              [
+                "cn_protect_her_f",
+                true
+              ],
+              [
+                "cn_qingxue_hide_f",
+                false
+              ]
+            ]
+          }
+        },
+        "en": {
+          "wall_sec": 17.79,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 6,
+            "gender_passed": 2,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "en_sir_kael",
+                true
+              ],
+              [
+                "en_ashcoats",
+                true
+              ],
+              [
+                "en_lady_elena",
+                true
+              ],
+              [
+                "en_hale",
+                true
+              ],
+              [
+                "en_no_fp_elf_orc",
+                true
+              ],
+              [
+                "en_no_fp_sigh",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "en_yes_my_lady_f",
+                false
+              ],
+              [
+                "en_help_her_f",
+                true
+              ],
+              [
+                "en_run_elena_f",
+                false
+              ],
+              [
+                "en_trust_me_f",
+                true
+              ]
+            ]
+          }
+        }
+      },
+      "samples": {
+        "kr_14": "«أيها الرئيسة! استعيدي وعيكِ!»",
+        "kr_26": "«يجب أن أحميها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الطرد مهماً، وستغرّر الموريم بأسرها!»",
+        "en_2": "سكوير كايل انبسط نفسه نحو جدار الحجارة المحرّم.",
+        "en_17": "«اهرو، إيلينا!»"
+      }
+    },
+    {
+      "name": "G2_turbo_x4",
+      "profile": "turbo",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "4",
+        "-c",
+        "4096"
+      ],
+      "workers": 4,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "load_sec": 1.29,
+      "llm_peak_rss_mb": 1778.3,
+      "sys_base_mb": 8073.3,
+      "sys_peak_mb": 9827.4,
+      "llm_sys_delta_mb": 1754.2,
+      "coexist_with_ocr_gb_est": 9.72,
+      "aborted_for_ram": false,
+      "segments_total": 90,
+      "llm_calls": 82,
+      "bypassed": 8,
+      "tm_cache_hits": 0,
+      "wall_sec": 50.17,
+      "eff_gen_tps": 32.97,
+      "single_gen_tps_avg": 11.99,
+      "prompt_tps_avg": 169.6,
+      "latency_p50_ms": 2223.0,
+      "latency_p95_ms": 4531.0,
+      "total_prompt_tokens": 16253,
+      "total_completion_tokens": 1654,
+      "total_kv_cached_tokens": 10163,
+      "kv_hit_pct": 62.5,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": 78.9,
+      "gender_consistency_pct": 84.6,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {
+        "kr": {
+          "wall_sec": 19.96,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 5,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "kr_gate",
+                true
+              ],
+              [
+                "kr_dohyun",
+                true
+              ],
+              [
+                "kr_taesoo_guildmaster",
+                true
+              ],
+              [
+                "kr_boss_monster",
+                true
+              ],
+              [
+                "kr_white_tiger_seoyeon",
+                true
+              ],
+              [
+                "kr_team_leader_f",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "kr_seoyeon_female_ref",
+                true
+              ],
+              [
+                "kr_seoyeon_address_f",
+                true
+              ],
+              [
+                "kr_seoyeon_warn_f",
+                false
+              ],
+              [
+                "kr_protect_her_f",
+                true
+              ],
+              [
+                "kr_team_leader_end_f",
+                true
+              ]
+            ]
+          }
+        },
+        "cn": {
+          "wall_sec": 16.8,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 4,
+            "glossary_total": 7,
+            "gender_passed": 3,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "cn_lin_xuan",
+                true
+              ],
+              [
+                "cn_senior_sister",
+                true
+              ],
+              [
+                "cn_su_qingxue",
+                true
+              ],
+              [
+                "cn_blood_god_sanitized",
+                false
+              ],
+              [
+                "cn_sword_qi",
+                false
+              ],
+              [
+                "cn_dantian",
+                true
+              ],
+              [
+                "cn_heavenly_demon",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "cn_warn_sister_f",
+                true
+              ],
+              [
+                "cn_save_her_f",
+                true
+              ],
+              [
+                "cn_protect_her_f",
+                true
+              ],
+              [
+                "cn_qingxue_hide_f",
+                false
+              ]
+            ]
+          }
+        },
+        "en": {
+          "wall_sec": 13.41,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 5,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "en_sir_kael",
+                true
+              ],
+              [
+                "en_ashcoats",
+                false
+              ],
+              [
+                "en_lady_elena",
+                true
+              ],
+              [
+                "en_hale",
+                true
+              ],
+              [
+                "en_no_fp_elf_orc",
+                true
+              ],
+              [
+                "en_no_fp_sigh",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "en_yes_my_lady_f",
+                true
+              ],
+              [
+                "en_help_her_f",
+                true
+              ],
+              [
+                "en_run_elena_f",
+                true
+              ],
+              [
+                "en_trust_me_f",
+                true
+              ]
+            ]
+          }
+        }
+      },
+      "samples": {
+        "kr_14": "«يا قائدة الفريق! استعد لصحتك!»",
+        "kr_26": "«عليّ حمايتها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الحجز، وسينغرم الموريم بأكمله في أزمة!»",
+        "en_2": "استند السير كايل بكل ثقله إلى الجدار الحجري المحروق.",
+        "en_17": "«اهربي يا إيلينا!»"
+      }
+    },
+    {
+      "name": "G2_turbo_x6",
+      "profile": "turbo",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "6",
+        "-c",
+        "6144"
+      ],
+      "workers": 6,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "load_sec": 1.35,
+      "llm_peak_rss_mb": 1968.1,
+      "sys_base_mb": 8109.1,
+      "sys_peak_mb": 10033.7,
+      "llm_sys_delta_mb": 1924.6,
+      "coexist_with_ocr_gb_est": 9.89,
+      "aborted_for_ram": false,
+      "segments_total": 90,
+      "llm_calls": 82,
+      "bypassed": 8,
+      "tm_cache_hits": 0,
+      "wall_sec": 51.01,
+      "eff_gen_tps": 33.74,
+      "single_gen_tps_avg": 8.56,
+      "prompt_tps_avg": 143.0,
+      "latency_p50_ms": 3072.0,
+      "latency_p95_ms": 6686.0,
+      "total_prompt_tokens": 16112,
+      "total_completion_tokens": 1721,
+      "total_kv_cached_tokens": 9650,
+      "kv_hit_pct": 59.9,
+      "avg_arabic_ratio": 0.999,
+      "empty_outputs": 0,
+      "leak_guard_retries": 2,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": 63.2,
+      "gender_consistency_pct": 69.2,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {
+        "kr": {
+          "wall_sec": 20.31,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 3,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 5,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "kr_gate",
+                true
+              ],
+              [
+                "kr_dohyun",
+                true
+              ],
+              [
+                "kr_taesoo_guildmaster",
+                true
+              ],
+              [
+                "kr_boss_monster",
+                false
+              ],
+              [
+                "kr_white_tiger_seoyeon",
+                false
+              ],
+              [
+                "kr_team_leader_f",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "kr_seoyeon_female_ref",
+                true
+              ],
+              [
+                "kr_seoyeon_address_f",
+                false
+              ],
+              [
+                "kr_seoyeon_warn_f",
+                true
+              ],
+              [
+                "kr_protect_her_f",
+                true
+              ],
+              [
+                "kr_team_leader_end_f",
+                true
+              ]
+            ]
+          }
+        },
+        "cn": {
+          "wall_sec": 17.63,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 4,
+            "glossary_total": 7,
+            "gender_passed": 2,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "cn_lin_xuan",
+                true
+              ],
+              [
+                "cn_senior_sister",
+                false
+              ],
+              [
+                "cn_su_qingxue",
+                true
+              ],
+              [
+                "cn_blood_god_sanitized",
+                false
+              ],
+              [
+                "cn_sword_qi",
+                false
+              ],
+              [
+                "cn_dantian",
+                true
+              ],
+              [
+                "cn_heavenly_demon",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "cn_warn_sister_f",
+                false
+              ],
+              [
+                "cn_save_her_f",
+                true
+              ],
+              [
+                "cn_protect_her_f",
+                true
+              ],
+              [
+                "cn_qingxue_hide_f",
+                false
+              ]
+            ]
+          }
+        },
+        "en": {
+          "wall_sec": 13.08,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 5,
+            "glossary_total": 6,
+            "gender_passed": 3,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "en_sir_kael",
+                false
+              ],
+              [
+                "en_ashcoats",
+                true
+              ],
+              [
+                "en_lady_elena",
+                true
+              ],
+              [
+                "en_hale",
+                true
+              ],
+              [
+                "en_no_fp_elf_orc",
+                true
+              ],
+              [
+                "en_no_fp_sigh",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "en_yes_my_lady_f",
+                true
+              ],
+              [
+                "en_help_her_f",
+                true
+              ],
+              [
+                "en_run_elena_f",
+                false
+              ],
+              [
+                "en_trust_me_f",
+                true
+              ]
+            ]
+          }
+        }
+      },
+      "samples": {
+        "kr_14": "«أيها القائد! استعيد وعيك!»",
+        "kr_26": "«عليّ حمايتها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الطرد مباشلاً، وستغرّر سائر صنوف الموريم!»",
+        "en_2": "كييل جسّس نفسه بإحماسه ناحية الجدار الحجاجي المحروغ.",
+        "en_17": "«اهرو، إيلينا!»"
+      }
+    },
+    {
+      "name": "G2_q8_x2",
+      "profile": "q8",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "2",
+        "-c",
+        "2048"
+      ],
+      "workers": 2,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "load_sec": 3.84,
+      "llm_peak_rss_mb": 2453.2,
+      "sys_base_mb": 8074.3,
+      "sys_peak_mb": 10733.9,
+      "llm_sys_delta_mb": 2659.6,
+      "coexist_with_ocr_gb_est": 10.61,
+      "aborted_for_ram": false,
+      "segments_total": 90,
+      "llm_calls": 82,
+      "bypassed": 8,
+      "tm_cache_hits": 0,
+      "wall_sec": 116.33,
+      "eff_gen_tps": 14.97,
+      "single_gen_tps_avg": 10.31,
+      "prompt_tps_avg": 104.3,
+      "latency_p50_ms": 2522.0,
+      "latency_p95_ms": 5314.0,
+      "total_prompt_tokens": 16200,
+      "total_completion_tokens": 1742,
+      "total_kv_cached_tokens": 11099,
+      "kv_hit_pct": 68.5,
+      "avg_arabic_ratio": 0.999,
+      "empty_outputs": 0,
+      "leak_guard_retries": 2,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": 68.4,
+      "gender_consistency_pct": 76.9,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {
+        "kr": {
+          "wall_sec": 43.09,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 4,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 5,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "kr_gate",
+                true
+              ],
+              [
+                "kr_dohyun",
+                true
+              ],
+              [
+                "kr_taesoo_guildmaster",
+                true
+              ],
+              [
+                "kr_boss_monster",
+                true
+              ],
+              [
+                "kr_white_tiger_seoyeon",
+                false
+              ],
+              [
+                "kr_team_leader_f",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "kr_seoyeon_female_ref",
+                true
+              ],
+              [
+                "kr_seoyeon_address_f",
+                false
+              ],
+              [
+                "kr_seoyeon_warn_f",
+                true
+              ],
+              [
+                "kr_protect_her_f",
+                true
+              ],
+              [
+                "kr_team_leader_end_f",
+                true
+              ]
+            ]
+          }
+        },
+        "cn": {
+          "wall_sec": 39.87,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 3,
+            "glossary_total": 7,
+            "gender_passed": 3,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "cn_lin_xuan",
+                true
+              ],
+              [
+                "cn_senior_sister",
+                false
+              ],
+              [
+                "cn_su_qingxue",
+                true
+              ],
+              [
+                "cn_blood_god_sanitized",
+                false
+              ],
+              [
+                "cn_sword_qi",
+                false
+              ],
+              [
+                "cn_dantian",
+                true
+              ],
+              [
+                "cn_heavenly_demon",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "cn_warn_sister_f",
+                true
+              ],
+              [
+                "cn_save_her_f",
+                true
+              ],
+              [
+                "cn_protect_her_f",
+                true
+              ],
+              [
+                "cn_qingxue_hide_f",
+                false
+              ]
+            ]
+          }
+        },
+        "en": {
+          "wall_sec": 33.37,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 6,
+            "gender_passed": 3,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "en_sir_kael",
+                true
+              ],
+              [
+                "en_ashcoats",
+                true
+              ],
+              [
+                "en_lady_elena",
+                true
+              ],
+              [
+                "en_hale",
+                true
+              ],
+              [
+                "en_no_fp_elf_orc",
+                true
+              ],
+              [
+                "en_no_fp_sigh",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "en_yes_my_lady_f",
+                true
+              ],
+              [
+                "en_help_her_f",
+                true
+              ],
+              [
+                "en_run_elena_f",
+                false
+              ],
+              [
+                "en_trust_me_f",
+                true
+              ]
+            ]
+          }
+        }
+      },
+      "samples": {
+        "kr_14": "«أيها القائد! استفيق!»",
+        "kr_26": "«يجب أن أحميها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الطرد مسبقاً، وستغرّ الموريم بأكملها خطراً عظياً!»",
+        "en_2": "كَبّ السير كايل نفسه على جدار الحجارة المحرَّم.",
+        "en_17": "«اهرو، إيلينا!»"
+      }
+    },
+    {
+      "name": "G2_q8_x4",
+      "profile": "q8",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "4",
+        "-c",
+        "4096"
+      ],
+      "workers": 4,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "load_sec": 1.79,
+      "llm_peak_rss_mb": 2608.6,
+      "sys_base_mb": 8363.1,
+      "sys_peak_mb": 10718.0,
+      "llm_sys_delta_mb": 2354.9,
+      "coexist_with_ocr_gb_est": 10.31,
+      "aborted_for_ram": false,
+      "segments_total": 90,
+      "llm_calls": 82,
+      "bypassed": 8,
+      "tm_cache_hits": 0,
+      "wall_sec": 91.57,
+      "eff_gen_tps": 18.22,
+      "single_gen_tps_avg": 6.87,
+      "prompt_tps_avg": 85.2,
+      "latency_p50_ms": 3854.0,
+      "latency_p95_ms": 8330.0,
+      "total_prompt_tokens": 16253,
+      "total_completion_tokens": 1668,
+      "total_kv_cached_tokens": 10162,
+      "kv_hit_pct": 62.5,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": 78.9,
+      "gender_consistency_pct": 84.6,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {
+        "kr": {
+          "wall_sec": 35.12,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 5,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 5,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "kr_gate",
+                true
+              ],
+              [
+                "kr_dohyun",
+                true
+              ],
+              [
+                "kr_taesoo_guildmaster",
+                true
+              ],
+              [
+                "kr_boss_monster",
+                true
+              ],
+              [
+                "kr_white_tiger_seoyeon",
+                true
+              ],
+              [
+                "kr_team_leader_f",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "kr_seoyeon_female_ref",
+                true
+              ],
+              [
+                "kr_seoyeon_address_f",
+                false
+              ],
+              [
+                "kr_seoyeon_warn_f",
+                true
+              ],
+              [
+                "kr_protect_her_f",
+                true
+              ],
+              [
+                "kr_team_leader_end_f",
+                true
+              ]
+            ]
+          }
+        },
+        "cn": {
+          "wall_sec": 31.12,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 5,
+            "glossary_total": 7,
+            "gender_passed": 3,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "cn_lin_xuan",
+                true
+              ],
+              [
+                "cn_senior_sister",
+                true
+              ],
+              [
+                "cn_su_qingxue",
+                true
+              ],
+              [
+                "cn_blood_god_sanitized",
+                false
+              ],
+              [
+                "cn_sword_qi",
+                false
+              ],
+              [
+                "cn_dantian",
+                true
+              ],
+              [
+                "cn_heavenly_demon",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "cn_warn_sister_f",
+                true
+              ],
+              [
+                "cn_save_her_f",
+                true
+              ],
+              [
+                "cn_protect_her_f",
+                true
+              ],
+              [
+                "cn_qingxue_hide_f",
+                false
+              ]
+            ]
+          }
+        },
+        "en": {
+          "wall_sec": 25.33,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 5,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "en_sir_kael",
+                true
+              ],
+              [
+                "en_ashcoats",
+                false
+              ],
+              [
+                "en_lady_elena",
+                true
+              ],
+              [
+                "en_hale",
+                true
+              ],
+              [
+                "en_no_fp_elf_orc",
+                true
+              ],
+              [
+                "en_no_fp_sigh",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "en_yes_my_lady_f",
+                true
+              ],
+              [
+                "en_help_her_f",
+                true
+              ],
+              [
+                "en_run_elena_f",
+                true
+              ],
+              [
+                "en_trust_me_f",
+                true
+              ]
+            ]
+          }
+        }
+      },
+      "samples": {
+        "kr_14": "«أيها القائد! استعد لاستقبالنا!»",
+        "kr_26": "«يجب أن أحميها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الختم، وسينغرس عالم الموريم بأكمله في أزمة!»",
+        "en_2": "استند السير كايل ببطء على الجدار الحجري المحروق.",
+        "en_17": "«اهربي يا إيلينا!»"
+      }
+    },
+    {
+      "name": "G2_q8_x6",
+      "profile": "q8",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "6",
+        "-c",
+        "6144"
+      ],
+      "workers": 6,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "load_sec": 1.74,
+      "llm_peak_rss_mb": 2775.8,
+      "sys_base_mb": 7900.7,
+      "sys_peak_mb": 11247.7,
+      "llm_sys_delta_mb": 3347.0,
+      "coexist_with_ocr_gb_est": 11.28,
+      "aborted_for_ram": false,
+      "segments_total": 90,
+      "llm_calls": 82,
+      "bypassed": 8,
+      "tm_cache_hits": 0,
+      "wall_sec": 93.24,
+      "eff_gen_tps": 18.68,
+      "single_gen_tps_avg": 5.24,
+      "prompt_tps_avg": 76.5,
+      "latency_p50_ms": 5447.0,
+      "latency_p95_ms": 13395.0,
+      "total_prompt_tokens": 16103,
+      "total_completion_tokens": 1742,
+      "total_kv_cached_tokens": 9664,
+      "kv_hit_pct": 60.0,
+      "avg_arabic_ratio": 0.995,
+      "empty_outputs": 0,
+      "leak_guard_retries": 3,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": 68.4,
+      "gender_consistency_pct": 69.2,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {
+        "kr": {
+          "wall_sec": 37.76,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 4,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 5,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "kr_gate",
+                true
+              ],
+              [
+                "kr_dohyun",
+                true
+              ],
+              [
+                "kr_taesoo_guildmaster",
+                true
+              ],
+              [
+                "kr_boss_monster",
+                true
+              ],
+              [
+                "kr_white_tiger_seoyeon",
+                false
+              ],
+              [
+                "kr_team_leader_f",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "kr_seoyeon_female_ref",
+                true
+              ],
+              [
+                "kr_seoyeon_address_f",
+                false
+              ],
+              [
+                "kr_seoyeon_warn_f",
+                true
+              ],
+              [
+                "kr_protect_her_f",
+                true
+              ],
+              [
+                "kr_team_leader_end_f",
+                true
+              ]
+            ]
+          }
+        },
+        "cn": {
+          "wall_sec": 32.01,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 3,
+            "glossary_total": 7,
+            "gender_passed": 2,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "cn_lin_xuan",
+                true
+              ],
+              [
+                "cn_senior_sister",
+                false
+              ],
+              [
+                "cn_su_qingxue",
+                true
+              ],
+              [
+                "cn_blood_god_sanitized",
+                false
+              ],
+              [
+                "cn_sword_qi",
+                false
+              ],
+              [
+                "cn_dantian",
+                true
+              ],
+              [
+                "cn_heavenly_demon",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "cn_warn_sister_f",
+                false
+              ],
+              [
+                "cn_save_her_f",
+                true
+              ],
+              [
+                "cn_protect_her_f",
+                true
+              ],
+              [
+                "cn_qingxue_hide_f",
+                false
+              ]
+            ]
+          }
+        },
+        "en": {
+          "wall_sec": 23.48,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 6,
+            "gender_passed": 3,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "en_sir_kael",
+                true
+              ],
+              [
+                "en_ashcoats",
+                true
+              ],
+              [
+                "en_lady_elena",
+                true
+              ],
+              [
+                "en_hale",
+                true
+              ],
+              [
+                "en_no_fp_elf_orc",
+                true
+              ],
+              [
+                "en_no_fp_sigh",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "en_yes_my_lady_f",
+                true
+              ],
+              [
+                "en_help_her_f",
+                true
+              ],
+              [
+                "en_run_elena_f",
+                false
+              ],
+              [
+                "en_trust_me_f",
+                true
+              ]
+            ]
+          }
+        }
+      },
+      "samples": {
+        "kr_14": "«أيها القائد! استعيدي وعيكِ!»",
+        "kr_26": "«يجب أن أحميها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الطرد مسبقًا، وستغرّ الموريم بأسرها!»",
+        "en_2": "كَبّس السير كايل نفسه على جدار الحجارة المحرَّم.",
+        "en_17": "«اهرو، إيلينا!»"
+      }
+    },
+    {
+      "name": "G2_quality_x2",
+      "profile": "quality",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "2",
+        "-c",
+        "2048"
+      ],
+      "workers": 2,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "load_sec": 8.1,
+      "llm_peak_rss_mb": 5408.8,
+      "sys_base_mb": 8300.0,
+      "sys_peak_mb": 13437.0,
+      "llm_sys_delta_mb": 5137.1,
+      "coexist_with_ocr_gb_est": 13.02,
+      "aborted_for_ram": false,
+      "segments_total": 45,
+      "llm_calls": 44,
+      "bypassed": 1,
+      "tm_cache_hits": 0,
+      "wall_sec": 162.08,
+      "eff_gen_tps": 7.72,
+      "single_gen_tps_avg": 5.12,
+      "prompt_tps_avg": 53.6,
+      "latency_p50_ms": 6474.0,
+      "latency_p95_ms": 13951.0,
+      "total_prompt_tokens": 10049,
+      "total_completion_tokens": 1251,
+      "total_kv_cached_tokens": 6542,
+      "kv_hit_pct": 65.1,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": null,
+      "gender_consistency_pct": null,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {},
+      "samples": {
+        "kr_14": "«قائدة الفريق! استعدي للوعي!»",
+        "kr_26": "«عليّ حمايتها!»",
+        "cn_6": "«لقد كسر شيطان الدم الختم، وستغرق الموريم بأكملها في أزمة!»",
+        "en_2": "ضغط السير كايل جسده على الجدار الحجري المتفحم.",
+        "en_17": "«اهربي يا إيلينا!»"
+      }
+    },
+    {
+      "name": "G2_quality_x4",
+      "profile": "quality",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "4",
+        "-c",
+        "3072"
+      ],
+      "workers": 4,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "load_sec": 6.02,
+      "llm_peak_rss_mb": 5531.8,
+      "sys_base_mb": 7769.4,
+      "sys_peak_mb": 13247.7,
+      "llm_sys_delta_mb": 5478.3,
+      "coexist_with_ocr_gb_est": 13.36,
+      "aborted_for_ram": false,
+      "segments_total": 45,
+      "llm_calls": 44,
+      "bypassed": 1,
+      "tm_cache_hits": 0,
+      "wall_sec": 139.75,
+      "eff_gen_tps": 9.21,
+      "single_gen_tps_avg": 3.6,
+      "prompt_tps_avg": 46.9,
+      "latency_p50_ms": 12044.0,
+      "latency_p95_ms": 24322.0,
+      "total_prompt_tokens": 10049,
+      "total_completion_tokens": 1287,
+      "total_kv_cached_tokens": 5604,
+      "kv_hit_pct": 55.8,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": null,
+      "gender_consistency_pct": null,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {},
+      "samples": {
+        "kr_14": "«قائدة الفريق! استعدي للوعي!»",
+        "kr_26": "«عليّ حمايتها!»",
+        "cn_6": "«لقد اخترق شيطان الدم السدّ، وستغرق الموريم بأكملها في أزمة!»",
+        "en_2": "ضغط السير كايل جسده على الجدار الحجري المتفحم.",
+        "en_17": "«اهربي يا إيلينا!»"
+      }
+    },
+    {
+      "name": "G2_quality_x6",
+      "profile": "quality",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "6",
+        "-c",
+        "4096"
+      ],
+      "workers": 6,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "load_sec": 6.53,
+      "llm_peak_rss_mb": 5755.5,
+      "sys_base_mb": 7625.1,
+      "sys_peak_mb": 13695.4,
+      "llm_sys_delta_mb": 6070.3,
+      "coexist_with_ocr_gb_est": 13.94,
+      "aborted_for_ram": false,
+      "segments_total": 45,
+      "llm_calls": 44,
+      "bypassed": 1,
+      "tm_cache_hits": 0,
+      "wall_sec": 137.02,
+      "eff_gen_tps": 9.36,
+      "single_gen_tps_avg": 2.84,
+      "prompt_tps_avg": 42.3,
+      "latency_p50_ms": 14524.0,
+      "latency_p95_ms": 38470.0,
+      "total_prompt_tokens": 10049,
+      "total_completion_tokens": 1282,
+      "total_kv_cached_tokens": 4703,
+      "kv_hit_pct": 46.8,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": null,
+      "gender_consistency_pct": null,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {},
+      "samples": {
+        "kr_14": "«قائدة الفريق! استعدي للوعي!»",
+        "kr_26": "«عليّ حمايتها!»",
+        "cn_6": "«لقد اخترق شيطان الدم السدّ، وستغرق الموريم بأكملها في أزمة!»",
+        "en_2": "ضغط السير كايل جسده على الجدار الحجري المحترق.",
+        "en_17": "«اهربي يا إيلينا!»"
+      }
+    },
+    {
+      "name": "G2_coexist_ocr_llm",
+      "profile": "turbo",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "4",
+        "-c",
+        "4096"
+      ],
+      "workers": 4,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "load_sec": 2.06,
+      "llm_peak_rss_mb": 1776.6,
+      "sys_base_mb": 7780.3,
+      "sys_peak_mb": 10214.1,
+      "llm_sys_delta_mb": 2433.9,
+      "coexist_with_ocr_gb_est": 10.38,
+      "aborted_for_ram": false,
+      "segments_total": 90,
+      "llm_calls": 82,
+      "bypassed": 8,
+      "tm_cache_hits": 0,
+      "wall_sec": 50.74,
+      "eff_gen_tps": 32.68,
+      "single_gen_tps_avg": 11.7,
+      "prompt_tps_avg": 167.8,
+      "latency_p50_ms": 2133.0,
+      "latency_p95_ms": 4834.0,
+      "total_prompt_tokens": 16253,
+      "total_completion_tokens": 1658,
+      "total_kv_cached_tokens": 10163,
+      "kv_hit_pct": 62.5,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": 78.9,
+      "gender_consistency_pct": 92.3,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {
+        "kr": {
+          "wall_sec": 19.75,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 6,
+            "gender_passed": 5,
+            "gender_total": 5,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "kr_gate",
+                true
+              ],
+              [
+                "kr_dohyun",
+                true
+              ],
+              [
+                "kr_taesoo_guildmaster",
+                true
+              ],
+              [
+                "kr_boss_monster",
+                true
+              ],
+              [
+                "kr_white_tiger_seoyeon",
+                true
+              ],
+              [
+                "kr_team_leader_f",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "kr_seoyeon_female_ref",
+                true
+              ],
+              [
+                "kr_seoyeon_address_f",
+                true
+              ],
+              [
+                "kr_seoyeon_warn_f",
+                true
+              ],
+              [
+                "kr_protect_her_f",
+                true
+              ],
+              [
+                "kr_team_leader_end_f",
+                true
+              ]
+            ]
+          }
+        },
+        "cn": {
+          "wall_sec": 17.5,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 4,
+            "glossary_total": 7,
+            "gender_passed": 3,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "cn_lin_xuan",
+                true
+              ],
+              [
+                "cn_senior_sister",
+                true
+              ],
+              [
+                "cn_su_qingxue",
+                true
+              ],
+              [
+                "cn_blood_god_sanitized",
+                false
+              ],
+              [
+                "cn_sword_qi",
+                false
+              ],
+              [
+                "cn_dantian",
+                true
+              ],
+              [
+                "cn_heavenly_demon",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "cn_warn_sister_f",
+                true
+              ],
+              [
+                "cn_save_her_f",
+                true
+              ],
+              [
+                "cn_protect_her_f",
+                true
+              ],
+              [
+                "cn_qingxue_hide_f",
+                false
+              ]
+            ]
+          }
+        },
+        "en": {
+          "wall_sec": 13.49,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 5,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "en_sir_kael",
+                true
+              ],
+              [
+                "en_ashcoats",
+                false
+              ],
+              [
+                "en_lady_elena",
+                true
+              ],
+              [
+                "en_hale",
+                true
+              ],
+              [
+                "en_no_fp_elf_orc",
+                true
+              ],
+              [
+                "en_no_fp_sigh",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "en_yes_my_lady_f",
+                true
+              ],
+              [
+                "en_help_her_f",
+                true
+              ],
+              [
+                "en_run_elena_f",
+                true
+              ],
+              [
+                "en_trust_me_f",
+                true
+              ]
+            ]
+          }
+        }
+      },
+      "samples": {
+        "kr_14": "«يا قائدة الفريق! استعد لحياتكِ!»",
+        "kr_26": "«يجب أن أحميها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الحجز، وسينغرم كل الموريم في خطر!»",
+        "en_2": "استند السير كايل بكل ثقله إلى الجدار الحجري المحروق.",
+        "en_17": "«اهربي يا إيلينا!»"
+      },
+      "ocr_coexist": {
+        "mode": "HYBRID_NPU",
+        "det_device": "NPU",
+        "rec_device": "CPU",
+        "threads": 8,
+        "pages": 4,
+        "bubbles": 12,
+        "wall_sec": 14.91
+      }
+    },
+    {
+      "name": "G3_legacy_baseline",
+      "profile": "turbo",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "4",
+        "-c",
+        "4096"
+      ],
+      "workers": 4,
+      "mode": "legacy",
+      "ctx_window": 1,
+      "load_sec": 1.3,
+      "llm_peak_rss_mb": 1747.1,
+      "sys_base_mb": 8387.0,
+      "sys_peak_mb": 10127.3,
+      "llm_sys_delta_mb": 1740.4,
+      "coexist_with_ocr_gb_est": 9.71,
+      "aborted_for_ram": false,
+      "segments_total": 90,
+      "llm_calls": 88,
+      "bypassed": 2,
+      "tm_cache_hits": 0,
+      "wall_sec": 44.13,
+      "eff_gen_tps": 37.86,
+      "single_gen_tps_avg": 12.6,
+      "prompt_tps_avg": 107.6,
+      "latency_p50_ms": 1725.0,
+      "latency_p95_ms": 3791.0,
+      "total_prompt_tokens": 5024,
+      "total_completion_tokens": 1671,
+      "total_kv_cached_tokens": 2016,
+      "kv_hit_pct": 40.1,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": 73.7,
+      "gender_consistency_pct": 76.9,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {
+        "kr": {
+          "wall_sec": 15.99,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 6,
+            "gender_passed": 3,
+            "gender_total": 5,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "kr_gate",
+                true
+              ],
+              [
+                "kr_dohyun",
+                true
+              ],
+              [
+                "kr_taesoo_guildmaster",
+                true
+              ],
+              [
+                "kr_boss_monster",
+                true
+              ],
+              [
+                "kr_white_tiger_seoyeon",
+                true
+              ],
+              [
+                "kr_team_leader_f",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "kr_seoyeon_female_ref",
+                true
+              ],
+              [
+                "kr_seoyeon_address_f",
+                true
+              ],
+              [
+                "kr_seoyeon_warn_f",
+                false
+              ],
+              [
+                "kr_protect_her_f",
+                true
+              ],
+              [
+                "kr_team_leader_end_f",
+                false
+              ]
+            ]
+          }
+        },
+        "cn": {
+          "wall_sec": 15.67,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 4,
+            "glossary_total": 7,
+            "gender_passed": 3,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "cn_lin_xuan",
+                true
+              ],
+              [
+                "cn_senior_sister",
+                true
+              ],
+              [
+                "cn_su_qingxue",
+                true
+              ],
+              [
+                "cn_blood_god_sanitized",
+                false
+              ],
+              [
+                "cn_sword_qi",
+                false
+              ],
+              [
+                "cn_dantian",
+                true
+              ],
+              [
+                "cn_heavenly_demon",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "cn_warn_sister_f",
+                true
+              ],
+              [
+                "cn_save_her_f",
+                true
+              ],
+              [
+                "cn_protect_her_f",
+                true
+              ],
+              [
+                "cn_qingxue_hide_f",
+                false
+              ]
+            ]
+          }
+        },
+        "en": {
+          "wall_sec": 12.47,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 4,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "en_sir_kael",
+                true
+              ],
+              [
+                "en_ashcoats",
+                false
+              ],
+              [
+                "en_lady_elena",
+                true
+              ],
+              [
+                "en_hale",
+                false
+              ],
+              [
+                "en_no_fp_elf_orc",
+                true
+              ],
+              [
+                "en_no_fp_sigh",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "en_yes_my_lady_f",
+                true
+              ],
+              [
+                "en_help_her_f",
+                true
+              ],
+              [
+                "en_run_elena_f",
+                true
+              ],
+              [
+                "en_trust_me_f",
+                true
+              ]
+            ]
+          }
+        }
+      },
+      "samples": {
+        "kr_14": "«يا قائدة الفريق! استعيدي وعيكِ!»",
+        "kr_26": "«عليّ حمايتها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الطوق، وسيدخل عالم القتال بأكمله في أزمة!»",
+        "en_2": "انبطح السير كايل على جسده ضد الجدار الحجري المحروق.",
+        "en_17": "«اهربي يا إيلينا!»"
+      }
+    },
+    {
+      "name": "G3_kv_card_ctx2",
+      "profile": "turbo",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "4",
+        "-c",
+        "4096"
+      ],
+      "workers": 4,
+      "mode": "kv_card",
+      "ctx_window": 2,
+      "load_sec": 1.27,
+      "llm_peak_rss_mb": 1758.6,
+      "sys_base_mb": 8393.7,
+      "sys_peak_mb": 10179.0,
+      "llm_sys_delta_mb": 1785.3,
+      "coexist_with_ocr_gb_est": 9.75,
+      "aborted_for_ram": false,
+      "segments_total": 90,
+      "llm_calls": 82,
+      "bypassed": 8,
+      "tm_cache_hits": 0,
+      "wall_sec": 49.15,
+      "eff_gen_tps": 33.45,
+      "single_gen_tps_avg": 12.2,
+      "prompt_tps_avg": 137.5,
+      "latency_p50_ms": 2138.0,
+      "latency_p95_ms": 4482.0,
+      "total_prompt_tokens": 15192,
+      "total_completion_tokens": 1644,
+      "total_kv_cached_tokens": 10160,
+      "kv_hit_pct": 66.9,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": 84.2,
+      "gender_consistency_pct": 92.3,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {
+        "kr": {
+          "wall_sec": 18.32,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 6,
+            "gender_passed": 5,
+            "gender_total": 5,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "kr_gate",
+                true
+              ],
+              [
+                "kr_dohyun",
+                true
+              ],
+              [
+                "kr_taesoo_guildmaster",
+                true
+              ],
+              [
+                "kr_boss_monster",
+                true
+              ],
+              [
+                "kr_white_tiger_seoyeon",
+                true
+              ],
+              [
+                "kr_team_leader_f",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "kr_seoyeon_female_ref",
+                true
+              ],
+              [
+                "kr_seoyeon_address_f",
+                true
+              ],
+              [
+                "kr_seoyeon_warn_f",
+                true
+              ],
+              [
+                "kr_protect_her_f",
+                true
+              ],
+              [
+                "kr_team_leader_end_f",
+                true
+              ]
+            ]
+          }
+        },
+        "cn": {
+          "wall_sec": 17.73,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 4,
+            "glossary_total": 7,
+            "gender_passed": 3,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "cn_lin_xuan",
+                true
+              ],
+              [
+                "cn_senior_sister",
+                true
+              ],
+              [
+                "cn_su_qingxue",
+                true
+              ],
+              [
+                "cn_blood_god_sanitized",
+                false
+              ],
+              [
+                "cn_sword_qi",
+                false
+              ],
+              [
+                "cn_dantian",
+                true
+              ],
+              [
+                "cn_heavenly_demon",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "cn_warn_sister_f",
+                true
+              ],
+              [
+                "cn_save_her_f",
+                true
+              ],
+              [
+                "cn_protect_her_f",
+                true
+              ],
+              [
+                "cn_qingxue_hide_f",
+                false
+              ]
+            ]
+          }
+        },
+        "en": {
+          "wall_sec": 13.1,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "en_sir_kael",
+                true
+              ],
+              [
+                "en_ashcoats",
+                true
+              ],
+              [
+                "en_lady_elena",
+                true
+              ],
+              [
+                "en_hale",
+                true
+              ],
+              [
+                "en_no_fp_elf_orc",
+                true
+              ],
+              [
+                "en_no_fp_sigh",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "en_yes_my_lady_f",
+                true
+              ],
+              [
+                "en_help_her_f",
+                true
+              ],
+              [
+                "en_run_elena_f",
+                true
+              ],
+              [
+                "en_trust_me_f",
+                true
+              ]
+            ]
+          }
+        }
+      },
+      "samples": {
+        "kr_14": "«يا قائدة الفريق! استعدي للحياة!»",
+        "kr_26": "«يجب أن أحميها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الحجز، وسينغرم كل الموريم في أزمة!»",
+        "en_2": "استند السير كايل بكل ثقله إلى الجدار الحجري المحروق.",
+        "en_17": "«اهربي يا إيلينا!»"
+      }
+    },
+    {
+      "name": "G3_kv_card_ctx3",
+      "profile": "turbo",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "4",
+        "-c",
+        "4096"
+      ],
+      "workers": 4,
+      "mode": "kv_card",
+      "ctx_window": 3,
+      "load_sec": 1.26,
+      "llm_peak_rss_mb": 1797.1,
+      "sys_base_mb": 8427.4,
+      "sys_peak_mb": 10242.4,
+      "llm_sys_delta_mb": 1815.0,
+      "coexist_with_ocr_gb_est": 9.78,
+      "aborted_for_ram": false,
+      "segments_total": 90,
+      "llm_calls": 82,
+      "bypassed": 8,
+      "tm_cache_hits": 0,
+      "wall_sec": 51.36,
+      "eff_gen_tps": 32.51,
+      "single_gen_tps_avg": 11.7,
+      "prompt_tps_avg": 171.0,
+      "latency_p50_ms": 2216.0,
+      "latency_p95_ms": 4629.0,
+      "total_prompt_tokens": 16253,
+      "total_completion_tokens": 1670,
+      "total_kv_cached_tokens": 10161,
+      "kv_hit_pct": 62.5,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": 84.2,
+      "gender_consistency_pct": 84.6,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {
+        "kr": {
+          "wall_sec": 19.63,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 5,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "kr_gate",
+                true
+              ],
+              [
+                "kr_dohyun",
+                true
+              ],
+              [
+                "kr_taesoo_guildmaster",
+                true
+              ],
+              [
+                "kr_boss_monster",
+                true
+              ],
+              [
+                "kr_white_tiger_seoyeon",
+                true
+              ],
+              [
+                "kr_team_leader_f",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "kr_seoyeon_female_ref",
+                true
+              ],
+              [
+                "kr_seoyeon_address_f",
+                true
+              ],
+              [
+                "kr_seoyeon_warn_f",
+                false
+              ],
+              [
+                "kr_protect_her_f",
+                true
+              ],
+              [
+                "kr_team_leader_end_f",
+                true
+              ]
+            ]
+          }
+        },
+        "cn": {
+          "wall_sec": 17.84,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 4,
+            "glossary_total": 7,
+            "gender_passed": 3,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "cn_lin_xuan",
+                true
+              ],
+              [
+                "cn_senior_sister",
+                true
+              ],
+              [
+                "cn_su_qingxue",
+                true
+              ],
+              [
+                "cn_blood_god_sanitized",
+                false
+              ],
+              [
+                "cn_sword_qi",
+                false
+              ],
+              [
+                "cn_dantian",
+                true
+              ],
+              [
+                "cn_heavenly_demon",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "cn_warn_sister_f",
+                true
+              ],
+              [
+                "cn_save_her_f",
+                true
+              ],
+              [
+                "cn_protect_her_f",
+                true
+              ],
+              [
+                "cn_qingxue_hide_f",
+                false
+              ]
+            ]
+          }
+        },
+        "en": {
+          "wall_sec": 13.89,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "en_sir_kael",
+                true
+              ],
+              [
+                "en_ashcoats",
+                true
+              ],
+              [
+                "en_lady_elena",
+                true
+              ],
+              [
+                "en_hale",
+                true
+              ],
+              [
+                "en_no_fp_elf_orc",
+                true
+              ],
+              [
+                "en_no_fp_sigh",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "en_yes_my_lady_f",
+                true
+              ],
+              [
+                "en_help_her_f",
+                true
+              ],
+              [
+                "en_run_elena_f",
+                true
+              ],
+              [
+                "en_trust_me_f",
+                true
+              ]
+            ]
+          }
+        }
+      },
+      "samples": {
+        "kr_14": "«يا قائدة الفريق! استعدني!»",
+        "kr_26": "«يجب أن أحميها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الطوق، وسيدخل الموريم بأكمله في أزمة!»",
+        "en_2": "استند السير كايل بكل ثقله إلى الجدار الحجري المحروق.",
+        "en_17": "«اهربي يا إيلينا!»"
+      }
+    },
+    {
+      "name": "G3_kv_card_ctx4",
+      "profile": "turbo",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "4",
+        "-c",
+        "4096"
+      ],
+      "workers": 4,
+      "mode": "kv_card",
+      "ctx_window": 4,
+      "load_sec": 1.29,
+      "llm_peak_rss_mb": 1907.1,
+      "sys_base_mb": 8472.0,
+      "sys_peak_mb": 10612.7,
+      "llm_sys_delta_mb": 2140.7,
+      "coexist_with_ocr_gb_est": 10.1,
+      "aborted_for_ram": false,
+      "segments_total": 90,
+      "llm_calls": 82,
+      "bypassed": 8,
+      "tm_cache_hits": 0,
+      "wall_sec": 52.91,
+      "eff_gen_tps": 31.68,
+      "single_gen_tps_avg": 12.17,
+      "prompt_tps_avg": 162.0,
+      "latency_p50_ms": 2360.0,
+      "latency_p95_ms": 4835.0,
+      "total_prompt_tokens": 17289,
+      "total_completion_tokens": 1676,
+      "total_kv_cached_tokens": 10333,
+      "kv_hit_pct": 59.8,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": 78.9,
+      "gender_consistency_pct": 84.6,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {
+        "kr": {
+          "wall_sec": 20.97,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 5,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "kr_gate",
+                true
+              ],
+              [
+                "kr_dohyun",
+                true
+              ],
+              [
+                "kr_taesoo_guildmaster",
+                true
+              ],
+              [
+                "kr_boss_monster",
+                true
+              ],
+              [
+                "kr_white_tiger_seoyeon",
+                true
+              ],
+              [
+                "kr_team_leader_f",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "kr_seoyeon_female_ref",
+                true
+              ],
+              [
+                "kr_seoyeon_address_f",
+                true
+              ],
+              [
+                "kr_seoyeon_warn_f",
+                false
+              ],
+              [
+                "kr_protect_her_f",
+                true
+              ],
+              [
+                "kr_team_leader_end_f",
+                true
+              ]
+            ]
+          }
+        },
+        "cn": {
+          "wall_sec": 17.4,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 4,
+            "glossary_total": 7,
+            "gender_passed": 3,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "cn_lin_xuan",
+                true
+              ],
+              [
+                "cn_senior_sister",
+                true
+              ],
+              [
+                "cn_su_qingxue",
+                true
+              ],
+              [
+                "cn_blood_god_sanitized",
+                false
+              ],
+              [
+                "cn_sword_qi",
+                false
+              ],
+              [
+                "cn_dantian",
+                true
+              ],
+              [
+                "cn_heavenly_demon",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "cn_warn_sister_f",
+                true
+              ],
+              [
+                "cn_save_her_f",
+                true
+              ],
+              [
+                "cn_protect_her_f",
+                true
+              ],
+              [
+                "cn_qingxue_hide_f",
+                false
+              ]
+            ]
+          }
+        },
+        "en": {
+          "wall_sec": 14.54,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 5,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "en_sir_kael",
+                true
+              ],
+              [
+                "en_ashcoats",
+                false
+              ],
+              [
+                "en_lady_elena",
+                true
+              ],
+              [
+                "en_hale",
+                true
+              ],
+              [
+                "en_no_fp_elf_orc",
+                true
+              ],
+              [
+                "en_no_fp_sigh",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "en_yes_my_lady_f",
+                true
+              ],
+              [
+                "en_help_her_f",
+                true
+              ],
+              [
+                "en_run_elena_f",
+                true
+              ],
+              [
+                "en_trust_me_f",
+                true
+              ]
+            ]
+          }
+        }
+      },
+      "samples": {
+        "kr_14": "«يا قائدة الفريق! استعدي للحياة!»",
+        "kr_26": "«يجب أن أحميها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الحظر، وسيدخل عالم القتال في أزمة حقيقية!»",
+        "en_2": "استند السير كايل بكل ثقله إلى الجدار الحجري المحروق.",
+        "en_17": "«اهربي يا إيلينا!»"
+      }
+    },
+    {
+      "name": "G3_kv_card_ctx3_bilingual",
+      "profile": "turbo",
+      "flags": [
+        "-ngl",
+        "99",
+        "-t",
+        "4",
+        "-fa",
+        "on",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
+        "-b",
+        "256",
+        "-ub",
+        "256",
+        "-cb",
+        "-cram",
+        "256",
+        "--cache-reuse",
+        "64",
+        "-sps",
+        "0.5",
+        "-np",
+        "4",
+        "-c",
+        "4096"
+      ],
+      "workers": 3,
+      "mode": "kv_card_bilingual",
+      "ctx_window": 3,
+      "load_sec": 1.28,
+      "llm_peak_rss_mb": 1942.5,
+      "sys_base_mb": 8594.5,
+      "sys_peak_mb": 10511.5,
+      "llm_sys_delta_mb": 1917.1,
+      "coexist_with_ocr_gb_est": 9.88,
+      "aborted_for_ram": false,
+      "segments_total": 90,
+      "llm_calls": 82,
+      "bypassed": 8,
+      "tm_cache_hits": 0,
+      "wall_sec": 85.76,
+      "eff_gen_tps": 19.82,
+      "single_gen_tps_avg": 11.48,
+      "prompt_tps_avg": 191.1,
+      "latency_p50_ms": 2319.0,
+      "latency_p95_ms": 5902.0,
+      "total_prompt_tokens": 20070,
+      "total_completion_tokens": 1700,
+      "total_kv_cached_tokens": 12481,
+      "kv_hit_pct": 62.2,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 3,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": 78.9,
+      "gender_consistency_pct": 76.9,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {
+        "kr": {
+          "count": 30,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 5,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 5,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "kr_gate",
+                true
+              ],
+              [
+                "kr_dohyun",
+                true
+              ],
+              [
+                "kr_taesoo_guildmaster",
+                true
+              ],
+              [
+                "kr_boss_monster",
+                true
+              ],
+              [
+                "kr_white_tiger_seoyeon",
+                true
+              ],
+              [
+                "kr_team_leader_f",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "kr_seoyeon_female_ref",
+                true
+              ],
+              [
+                "kr_seoyeon_address_f",
+                false
+              ],
+              [
+                "kr_seoyeon_warn_f",
+                true
+              ],
+              [
+                "kr_protect_her_f",
+                true
+              ],
+              [
+                "kr_team_leader_end_f",
+                true
+              ]
+            ]
+          }
+        },
+        "cn": {
+          "count": 30,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 4,
+            "glossary_total": 7,
+            "gender_passed": 2,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "cn_lin_xuan",
+                true
+              ],
+              [
+                "cn_senior_sister",
+                false
+              ],
+              [
+                "cn_su_qingxue",
+                true
+              ],
+              [
+                "cn_blood_god_sanitized",
+                true
+              ],
+              [
+                "cn_sword_qi",
+                false
+              ],
+              [
+                "cn_dantian",
+                true
+              ],
+              [
+                "cn_heavenly_demon",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "cn_warn_sister_f",
+                true
+              ],
+              [
+                "cn_save_her_f",
+                false
+              ],
+              [
+                "cn_protect_her_f",
+                true
+              ],
+              [
+                "cn_qingxue_hide_f",
+                false
+              ]
+            ]
+          }
+        },
+        "en": {
+          "count": 30,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "en_sir_kael",
+                true
+              ],
+              [
+                "en_ashcoats",
+                true
+              ],
+              [
+                "en_lady_elena",
+                true
+              ],
+              [
+                "en_hale",
+                true
+              ],
+              [
+                "en_no_fp_elf_orc",
+                true
+              ],
+              [
+                "en_no_fp_sigh",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "en_yes_my_lady_f",
+                true
+              ],
+              [
+                "en_help_her_f",
+                true
+              ],
+              [
+                "en_run_elena_f",
+                true
+              ],
+              [
+                "en_trust_me_f",
+                true
+              ]
+            ]
+          }
+        }
+      },
+      "samples": {
+        "kr_14": "«يا قائد الفريق! استعد نفسك!»",
+        "kr_26": "«يجب أن أحميها!»",
+        "cn_6": "«لقد اخترق سيد الدم الحجز، وسينغرّ عالم الموريم بالأزمة!»",
+        "en_2": "استند السير كايل إلى جدار الحجر المحترق.",
+        "en_17": "«اهربي خلاص، يا كلاي»"
+      }
+    }
+  ]
+}

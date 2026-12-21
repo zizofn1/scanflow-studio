@@ -85,7 +85,19 @@ def test_settings_profiles_slots_and_coercion(settings_env):
     assert sanitized["llm_slots"] == 2
 
 
-def test_detect_profile_and_build_llama_args():
+def test_detect_profile_and_build_llama_args(monkeypatch):
+    for var in (
+        "SCANFLOW_LLM_THREADS",
+        "SCANFLOW_LLM_BATCH_THREADS",
+        "SCANFLOW_LLM_BATCH",
+        "SCANFLOW_LLM_KV_TYPE",
+        "SCANFLOW_LLM_CTX_SIZE",
+        "SCANFLOW_LLM_CACHE_RAM_MB",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    # Pin 2-core / 8 GB fallback hardware so assertions are deterministic on any host
+    monkeypatch.setattr(core_settings, "_detect_hardware_specs", lambda: (2, 4, 8.0))
+
     assert core_settings.detect_profile_from_model_path("models/Hy-MT3-1.8B-MangaAR-Q4_K_M.gguf") == "turbo"
     assert core_settings.detect_profile_from_model_path("models/Hy-MT3-1.8B-MangaAR-Q8_0.gguf") == "q8"
     assert core_settings.detect_profile_from_model_path("models/Hy-MT3-7B-MangaAR-Q4_K_M.gguf") == "quality"

@@ -1,12 +1,18 @@
 """Persistent user settings (data/settings.json) and LLM profile definitions."""
 
 import json
+import os
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import core.config as core_config
 from core.storage import atomic_write_json
+
+try:
+    import psutil
+except Exception:
+    psutil = None  # type: ignore[assignment]
 
 _settings_lock = threading.Lock()
 SETTINGS_PATH = core_config.SETTINGS_PATH
@@ -138,13 +144,53 @@ def resolve_model_path(profile: str) -> Optional[str]:
     return None
 
 
-def build_llama_server_args(
+def _detect_hardware_specs() -> Tuple[int, int, float]:
+    """Return (physical_cores, logical_cores, total_ram_gb) with conservative fallback."""
+    logical = max(1, int(os.cpu_count() or 4))
+    physical: Optional[int] = None
+    ram_gb = 8.0
+    if psutil is not None:
+        try:
+            physical = psutil.cpu_count(logical=False)
+        except Exception:
+            physical = None
+        try:
+            ram_gb = float(psutil.virtual_memory().total) / float(1024 ** 3)
+        except Exception:
+            ram_gb = 8.0
+    if not physical or physical <= 0:
+        physical = max(1, logical // 2)
+    return int(physical), int(logical), round(ram_gb, 2)
+
+
+def _parse_int_env_opt(name: str) -> Optional[int]:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return None
+    try:
+        val = int(raw)
+        return val if val > 0 else None
+    except ValueError:
+        return None
+
+
+def resolve_llm_runtime_plan(
     profile: str,
     slots: int,
-    model_path: Optional[str] = None,
-    port: int = 8080,
-) -> List[str]:
-    """Build hardware-safe Vulkan llama-server CLI arguments for 2C/4T + Intel iGPU."""
+    *,
+    physical_cores: Optional[int] = None,
+    logical_cores: Optional[int] = None,
+    total_ram_gb: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Resolve hardware-aware Vulkan llama-server plan with safe 2-core / low-RAM fallback.
+
+    Empirically tuned on Intel Core Ultra 5 135U (12c/14t, 15.43 GB RAM, Vulkan0 Intel Xe iGPU)
+    coexisting with Hybrid NPU+CPU OCR:
+      - `-t 4 -b 256 -ub 256 -ctk q8_0 -ctv q8_0 -fa on -cb` beats -t 2/-t 6/-t 8 and -b 512.
+      - `-cram 256 --cache-reuse 64 -sps 0.5` bounds host prompt cache RAM while maximizing KV reuse.
+      - Always keeps `-np == eff_slots` (2, 4, or 6) so UI/restart-detection parity holds.
+      - Bounds total `-c` unified KV pool for safe coexistence under ~13.5 GB on 15.43 GB laptops.
+    """
     pid = str(profile or "turbo").strip().lower()
     if pid not in LLM_PROFILES:
         pid = "turbo"
@@ -156,31 +202,157 @@ def build_llama_server_args(
     if eff_slots not in VALID_LLM_SLOTS:
         eff_slots = 2
 
+    det_phys, det_log, det_ram = _detect_hardware_specs()
+    phys = det_phys if physical_cores is None else max(1, int(physical_cores))
+    log = det_log if logical_cores is None else max(1, int(logical_cores))
+    ram_gb = det_ram if total_ram_gb is None else max(1.0, float(total_ram_gb))
+
+    if phys <= 2 or log <= 4 or ram_gb < 9.5:
+        tier = "low_core_fallback"
+        threads = 2
+        batch_threads: Optional[int] = None
+        batch_size = 256
+        ubatch_size = 256
+        kv_type = "q8_0"
+        ctx_size = (4096 if eff_slots >= 4 else 3072) if pid == "quality" else eff_slots * 1536
+        cache_ram_mb: Optional[int] = None
+        cache_reuse: Optional[int] = None
+        slot_prompt_similarity: Optional[float] = None
+        extra_cache_flags = False
+    elif phys >= 6 and ram_gb >= 12.0:
+        tier = "meteor_lake_multicore"
+        threads = 4
+        batch_threads = None
+        batch_size = 256
+        ubatch_size = 256
+        kv_type = "q8_0"
+        if pid == "quality":
+            if ram_gb <= 18.0:
+                ctx_size = 2048 if eff_slots <= 2 else (3072 if eff_slots == 4 else 4096)
+            else:
+                ctx_size = eff_slots * 1024
+        else:
+            ctx_size = eff_slots * 1024
+        cache_ram_mb = 256
+        cache_reuse = 64
+        slot_prompt_similarity = 0.5
+        extra_cache_flags = True
+    else:
+        tier = "mid_tier_quadcore"
+        threads = min(4, max(2, phys))
+        batch_threads = None
+        batch_size = 256
+        ubatch_size = 256
+        kv_type = "q8_0"
+        if pid == "quality":
+            ctx_size = 2048 if eff_slots <= 2 else (3072 if eff_slots == 4 else 4096)
+        else:
+            ctx_size = eff_slots * 1024
+        cache_ram_mb = 128
+        cache_reuse = 64
+        slot_prompt_similarity = 0.5
+        extra_cache_flags = True
+
+    # Environment overrides
+    env_t = _parse_int_env_opt("SCANFLOW_LLM_THREADS")
+    if env_t is not None:
+        threads = env_t
+    env_tb = _parse_int_env_opt("SCANFLOW_LLM_BATCH_THREADS")
+    if env_tb is not None:
+        batch_threads = env_tb
+    env_b = _parse_int_env_opt("SCANFLOW_LLM_BATCH")
+    if env_b is not None:
+        batch_size = env_b
+        ubatch_size = env_b
+    env_kv = os.environ.get("SCANFLOW_LLM_KV_TYPE", "").strip().lower()
+    if env_kv in ("f16", "q8_0", "q4_0"):
+        kv_type = env_kv
+    env_ctx = _parse_int_env_opt("SCANFLOW_LLM_CTX_SIZE")
+    if env_ctx is not None:
+        ctx_size = env_ctx
+    env_cram = os.environ.get("SCANFLOW_LLM_CACHE_RAM_MB", "").strip()
+    if env_cram:
+        try:
+            cram_val = int(env_cram)
+            if cram_val >= 0:
+                cache_ram_mb = cram_val
+                extra_cache_flags = True
+        except ValueError:
+            pass
+
+    return {
+        "profile": pid,
+        "slots": eff_slots,
+        "tier": tier,
+        "physical_cores": phys,
+        "logical_cores": log,
+        "total_ram_gb": ram_gb,
+        "threads": threads,
+        "batch_threads": batch_threads,
+        "batch_size": batch_size,
+        "ubatch_size": ubatch_size,
+        "kv_type": kv_type,
+        "ctx_size": ctx_size,
+        "cache_ram_mb": cache_ram_mb,
+        "cache_reuse": cache_reuse,
+        "slot_prompt_similarity": slot_prompt_similarity,
+        "extra_cache_flags": extra_cache_flags,
+    }
+
+
+def build_llama_server_args(
+    profile: str,
+    slots: int,
+    model_path: Optional[str] = None,
+    port: int = 8080,
+    *,
+    physical_cores: Optional[int] = None,
+    logical_cores: Optional[int] = None,
+    total_ram_gb: Optional[float] = None,
+) -> List[str]:
+    """Build hardware-aware Vulkan llama-server CLI arguments (auto-tuned + 2-core fallback)."""
+    plan = resolve_llm_runtime_plan(
+        profile,
+        slots,
+        physical_cores=physical_cores,
+        logical_cores=logical_cores,
+        total_ram_gb=total_ram_gb,
+    )
+    pid = plan["profile"]
+    eff_slots = plan["slots"]
+
     if model_path:
         mpath = str(model_path)
     else:
         resolved = resolve_model_path(pid)
         mpath = resolved if resolved else LLM_PROFILES[pid]["model_path"]
 
-    if pid == "quality":
-        ctx = 4096 if eff_slots >= 4 else 3072
-    else:
-        ctx = eff_slots * 1536
-
-    return [
+    args: List[str] = [
         "-m", mpath,
         "-ngl", "99",
-        "-t", "2",
-        "-fa", "on",
-        "-ctk", "q8_0",
-        "-ctv", "q8_0",
-        "-np", str(eff_slots),
-        "-c", str(ctx),
-        "-b", "256",
-        "-ub", "256",
-        "-cb",
-        "--port", str(int(port)),
+        "-t", str(plan["threads"]),
     ]
+    if plan["batch_threads"] and plan["batch_threads"] != plan["threads"]:
+        args.extend(["-tb", str(plan["batch_threads"])])
+    args.extend([
+        "-fa", "on",
+        "-ctk", plan["kv_type"],
+        "-ctv", plan["kv_type"],
+        "-np", str(eff_slots),
+        "-c", str(plan["ctx_size"]),
+        "-b", str(plan["batch_size"]),
+        "-ub", str(plan["ubatch_size"]),
+        "-cb",
+    ])
+    if plan["extra_cache_flags"]:
+        if plan["cache_ram_mb"] is not None:
+            args.extend(["-cram", str(plan["cache_ram_mb"])])
+        if plan["cache_reuse"] is not None:
+            args.extend(["--cache-reuse", str(plan["cache_reuse"])])
+        if plan["slot_prompt_similarity"] is not None:
+            args.extend(["-sps", str(plan["slot_prompt_similarity"])])
+    args.extend(["--port", str(int(port))])
+    return args
 
 
 def get_profiles_info() -> Dict[str, Dict[str, Any]]:

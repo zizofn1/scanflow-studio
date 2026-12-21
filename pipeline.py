@@ -108,17 +108,30 @@ def run_translate_stage(
     tm_cache = tr.load_json_dict(resolved_tm_path) if resolved_tm_path else None
     tm_lock = threading.Lock() if tm_cache is not None else None
 
+    eff_ctx_window = tr.resolve_effective_ctx_window(ctx_window)
+    all_texts = [
+        (b.get("text") or "").strip()
+        for page in pages
+        for b in page.get("bubbles", [])
+        if (b.get("text") or "").strip()
+    ]
+    chapter_card = tr.build_chapter_context_card(all_texts, glossary)
+    glossary_ar_phrases = tr.extract_glossary_ar_phrases(glossary, chapter_card)
+
     # Flatten all bubbles with (global_idx, page_idx, bubble_idx, text, prev_ctx, bubble_lang)
     tasks = []
-    flat_texts: List[str] = []
+    dialogue_history: List[str] = []
+    flat_idx = 0
     for p_idx, page in enumerate(pages):
         for b_idx, bubble in enumerate(page.get("bubbles", [])):
             txt = (bubble.get("text") or "").strip()
             raw_script = (bubble.get("script") or "").strip()
             b_lang = to_translator_lang(raw_script) if raw_script else tr_lang
-            prev_ctx = flat_texts[max(0, len(flat_texts) - ctx_window):] if ctx_window > 0 else []
-            tasks.append((len(flat_texts), p_idx, b_idx, txt, prev_ctx, b_lang))
-            flat_texts.append(txt)
+            prev_ctx = dialogue_history[-eff_ctx_window:] if eff_ctx_window > 0 else []
+            tasks.append((flat_idx, p_idx, b_idx, txt, prev_ctx, b_lang))
+            if tr.is_dialogue_context_worthy(txt):
+                dialogue_history.append(txt)
+            flat_idx += 1
 
     if not tasks:
         print("  No bubbles to translate.")
@@ -129,7 +142,7 @@ def run_translate_stage(
     unique_groups: Dict[tuple, List[int]] = {}
     unique_reps: Dict[tuple, tuple] = {}
     for g_idx, _p_idx, _b_idx, txt, prev_ctx, b_lang in tasks:
-        eff_ctx = tuple(prev_ctx) if (ctx_window > 0 and len(txt.strip()) > 10) else ()
+        eff_ctx = tuple(prev_ctx) if (eff_ctx_window > 0 and prev_ctx) else ()
         key = (b_lang, txt.strip(), eff_ctx)
         if key not in unique_groups:
             unique_groups[key] = [g_idx]
@@ -141,7 +154,9 @@ def run_translate_stage(
         fut_map = {
             ex.submit(
                 tr.translate_one_instrumented,
-                pool, rep[0], rep[1], rep[2], rep[3], bool(rep[2]), max_ctx_chars, glossary, tm_cache, tm_lock, model=model_id,
+                pool, rep[0], rep[1], rep[2], rep[3], bool(rep[2]), max_ctx_chars,
+                glossary, tm_cache, tm_lock, model=model_id,
+                chapter_card=chapter_card, force_unified_prefix=True,
             ): key
             for key, rep in unique_reps.items()
         }
@@ -159,15 +174,15 @@ def run_translate_stage(
 
     # Post-pass context bleed check (parallel + visible logging)
     bleed_fixes = 0
-    if ctx_window > 0 and len(results) > 1:
+    if eff_ctx_window > 0 and len(results) > 1:
         bleed_indices = []
         for i in range(1, len(results)):
             cur = results[i]
             if not cur or cur["bypassed"] or cur["cache_hit"] or cur["error"] is not None:
                 continue
-            for j in range(max(0, i - ctx_window), i):
+            for j in range(max(0, i - eff_ctx_window), i):
                 prev = results[j]
-                if prev and tr.has_context_bleed(prev["ar"], cur["ar"], prev["src"], cur["src"]):
+                if prev and tr.has_context_bleed(prev["ar"], cur["ar"], prev["src"], cur["src"], glossary_ar_phrases):
                     bleed_indices.append(i)
                     break
         if bleed_indices:
@@ -177,7 +192,9 @@ def run_translate_stage(
                 fix_map = {
                     ex.submit(
                         tr.translate_one_instrumented,
-                        pool, i, results[i]["src"], [], tasks[i][5], False, max_ctx_chars, glossary, None, None
+                        pool, i, results[i]["src"], [], tasks[i][5], False, max_ctx_chars,
+                        glossary, None, None, model=model_id,
+                        chapter_card=chapter_card, force_unified_prefix=True,
                     ): i
                     for i in bleed_indices
                 }
@@ -295,8 +312,8 @@ def main():
     parser.add_argument("--glossary", default=None, help="Explicit glossary JSON path")
     parser.add_argument("--server", default=tr.DEFAULT_SERVER, help="llama-server base URL")
     parser.add_argument("--workers", type=int, default=8, help="Parallel translation slots")
-    parser.add_argument("--ctx-window", type=int, default=1, help="Previous bubbles context (0 = off)")
-    parser.add_argument("--max-ctx-chars", type=int, default=120)
+    parser.add_argument("--ctx-window", type=int, default=tr.DEFAULT_CTX_WINDOW, help="Previous dialogue bubbles context (0 = off)")
+    parser.add_argument("--max-ctx-chars", type=int, default=tr.DEFAULT_MAX_CTX_CHARS)
     parser.add_argument("--tm-cache", default=tr.DEFAULT_TM_CACHE_PATH, help="TM cache JSON path ('' to disable)")
     parser.add_argument("--out-dir", default=None, help="Output folder (default: output/chapters/<folder_name>)")
     parser.add_argument("--no-stitch", action="store_true", help="Disable Smart Stitch & Safe-Cut before OCR")

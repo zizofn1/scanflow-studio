@@ -11,6 +11,7 @@ import httpx
 from fastapi import APIRouter, HTTPException
 
 import vault
+import translator as tr
 from core.config import GLOSSARIES_DIR, LLAMA_SERVER_URL, PRIVATE_GLOSSARIES_DIR
 from core.storage import atomic_write_json, read_capture_json, resolve_capture_dir, safe_segment
 
@@ -30,15 +31,20 @@ def resolve_series_glossary(series: Optional[str], glossary_path: Optional[str] 
         if cand != default_glossary and not cand.is_relative_to(allowed_dir):
             raise ValueError(f"Invalid glossary_path outside glossaries/: {glossary_path}")
         if cand.exists():
-            return vault.read_json_locked(cand, {}) or {}
+            return tr.normalize_glossary_dict(vault.read_json_locked(cand, {}) or {})
     merged: Dict[str, Any] = {}
     if Path("glossary.json").exists():
-        merged.update(vault.read_json_locked(Path("glossary.json"), {}) or {})
+        merged.update(tr.normalize_glossary_dict(vault.read_json_locked(Path("glossary.json"), {}) or {}))
     if series:
         safe_s = safe_segment(series.removeprefix("private:"), "")
-        for p in (PRIVATE_GLOSSARIES_DIR / f"{safe_s}.json", GLOSSARIES_DIR / f"{safe_s}.json"):
+        training_glossaries_dir = Path("data") / "training_data" / "glossaries"
+        for p in (
+            PRIVATE_GLOSSARIES_DIR / f"{safe_s}.json",
+            GLOSSARIES_DIR / f"{safe_s}.json",
+            training_glossaries_dir / f"{safe_s}.json",
+        ):
             if p.exists():
-                merged.update(vault.read_json_locked(p, {}) or {})
+                merged.update(tr.normalize_glossary_dict(vault.read_json_locked(p, {}) or {}))
                 break
     return merged
 
@@ -77,7 +83,14 @@ def get_glossary(series: str):
     p, is_priv = _glossary_file_for(series)
     if not p.exists():
         return {"series": series, "entries": {}, "private": is_priv}
-    return {"series": series, "entries": vault.read_json_locked(p, {}) or {}, "private": is_priv}
+    raw = vault.read_json_locked(p, {}) or {}
+    if (
+        isinstance(raw, dict)
+        and not isinstance(raw.get("ar"), str)
+        and any(isinstance(raw.get(k), dict) for k in ("characters", "terms", "flat_map"))
+    ):
+        raw = tr.normalize_glossary_dict(raw)
+    return {"series": series, "entries": raw, "private": is_priv}
 
 
 @router.put("/api/glossaries/{series}")

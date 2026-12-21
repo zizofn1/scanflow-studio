@@ -359,6 +359,28 @@ def start_llm(
         args = build_llama_server_args(eff_profile, eff_slots, model_path=model_path, port=port)
         creationflags = (_CREATE_NO_WINDOW | _BELOW_NORMAL_PRIORITY_CLASS) if sys.platform == "win32" else 0
 
+        # Guardrail for 7B quality profile on laptops: free idle parked OCR buffers before loading weights
+        try:
+            if eff_profile == "quality":
+                avail_bytes = psutil.virtual_memory().available
+                if avail_bytes < int(3.2 * 1024 * 1024 * 1024):
+                    prog_mod = sys.modules.get("core.pipeline.progress")
+                    jobs_active = False
+                    if prog_mod is not None and hasattr(prog_mod, "is_any_pipeline_job_active"):
+                        jobs_active = bool(prog_mod.is_any_pipeline_job_active())
+                    if not jobs_active:
+                        from core.pipeline.ocr_stage import unload_ocr_engines
+
+                        unloaded = unload_ocr_engines()
+                        if unloaded:
+                            logger.info(
+                                "Unloaded %s idle OCR engine(s) to free RAM before starting quality 7B LLM",
+                                unloaded,
+                            )
+            trim_process_memory()
+        except Exception as exc:
+            logger.debug("Pre-launch RAM trim/guardrail skipped: %s", exc)
+
         try:
             proc = subprocess.Popen(
                 [exe, *args],
@@ -466,6 +488,7 @@ def get_memory_stats() -> Dict[str, Any]:
         "llm_pid": llm_pid,
         "ocr_loaded_count": get_loaded_ocr_count(),
         "system_used_mb": round(vm.used / (1024 * 1024), 1),
+        "system_available_mb": round(vm.available / (1024 * 1024), 1),
         "system_total_mb": round(vm.total / (1024 * 1024), 1),
         "system_percent": round(float(vm.percent), 1),
     }

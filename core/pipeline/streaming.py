@@ -28,6 +28,7 @@ from core.pipeline.repair_merge import (
     match_and_reuse_translations,
     recover_missed_ocr_bubbles,
 )
+from core.pipeline.translate_stage import _call_translate_one, load_sibling_series_context_card
 from core.pipeline.typeset_stage import sync_chapter_to_drive_sync
 from core.settings import load_settings
 from core.storage import atomic_write_json, folder_lock, natural_sort_key, read_capture_json
@@ -135,6 +136,9 @@ def run_streaming_pipeline_sync(
     tr_lang = to_translator_lang(resolved_lang)
     series_name = req.series or meta.get("series")
     glossary = resolve_series_glossary(series_name, None)
+    eff_ctx_window = tr.resolve_effective_ctx_window(req.ctx_window)
+    max_ctx_chars = tr.DEFAULT_MAX_CTX_CHARS
+    inherited_card = load_sibling_series_context_card(target_dir, series_name)
     ensure_llm_running()
     pool = tr.ThreadLocalHTTPPool(LLAMA_SERVER_URL)
     srv_info = tr.fetch_server_info(pool)
@@ -153,6 +157,20 @@ def run_streaming_pipeline_sync(
         if isinstance(existing_tr, list)
         else (read_capture_json(prev_tr_path, None) if is_repair_mode else read_capture_json(target_dir / "ocr_bubbles.json", None))
     )
+
+    seed_texts: List[str] = []
+    if has_resumed_ocr and isinstance(existing_ocr, list):
+        for pg in existing_ocr:
+            for b in pg.get("bubbles", []):
+                bt = (b.get("text") or "").strip()
+                if bt:
+                    seed_texts.append(bt)
+    chapter_card = tr.build_chapter_context_card(
+        seed_texts,
+        glossary,
+        prev_card_meta=inherited_card,
+    )
+    glossary_ar_phrases = tr.extract_glossary_ar_phrases(glossary, chapter_card)
 
     stream_t0 = time.time()
     pct_span = 100 - pct_offset
@@ -232,8 +250,10 @@ def run_streaming_pipeline_sync(
     ocr_pages_snapshot: List[Optional[dict]] = [None] * total_pages
     ocr_saved_to_disk = has_resumed_ocr
     translated_pages: List[dict] = []
-    flat_texts: List[str] = []
+    dialogue_history: List[str] = []
+    flat_idx = 0
     flat_results: List[dict] = []
+    card_seeded_from_p0 = bool(seed_texts)
 
     enqueued_pages: Dict[int, tuple] = {}
     dedup_futs: Dict[tuple, Future] = {}
@@ -286,12 +306,14 @@ def run_streaming_pipeline_sync(
         def _llm_worker(g_idx: int, txt: str, eff_ctx: list, b_lang: str, use_ctx: bool):
             if _cancelled():
                 raise RuntimeError("Job cancelled by user")
-            return tr.translate_one_instrumented(
-                pool, g_idx, txt, eff_ctx, b_lang, use_ctx, 120, glossary, tm_cache, tm_lock, model=model_id,
+            return _call_translate_one(
+                tr.translate_one_instrumented,
+                pool, g_idx, txt, eff_ctx, b_lang, use_ctx, max_ctx_chars,
+                glossary, tm_cache, tm_lock, model=model_id, chapter_card=chapter_card,
             )
 
         def _enqueue_page_for_llm(p_idx: int, page_ocr_raw: dict) -> None:
-            nonlocal ocr_saved_to_disk
+            nonlocal ocr_saved_to_disk, flat_idx, chapter_card, glossary_ar_phrases, card_seeded_from_p0
             if _cancelled():
                 return
             f_path = files[p_idx]
@@ -300,6 +322,13 @@ def run_streaming_pipeline_sync(
             if not req.overwrite_manual_edits and isinstance(prev_manual_pages, list) and p_idx < len(prev_manual_pages):
                 _merge_manual_edits_into_page(page_ocr, prev_manual_pages[p_idx])
             ocr_pages_snapshot[p_idx] = json.loads(json.dumps(page_ocr))
+
+            if not card_seeded_from_p0:
+                p0_texts = [(b.get("text") or "").strip() for b in page_ocr.get("bubbles", []) if (b.get("text") or "").strip()]
+                if p0_texts:
+                    chapter_card = tr.build_chapter_context_card(p0_texts, glossary, prev_card_meta=inherited_card)
+                    glossary_ar_phrases = tr.extract_glossary_ar_phrases(glossary, chapter_card)
+                    card_seeded_from_p0 = True
 
             if not ocr_saved_to_disk and all(x is not None for x in ocr_pages_snapshot):
                 atomic_write_json(target_dir / "ocr_bubbles.json", ocr_pages_snapshot)
@@ -317,7 +346,10 @@ def run_streaming_pipeline_sync(
             ):
                 prev_page = existing_tr[p_idx]
                 for pb in prev_page.get("bubbles", []):
-                    flat_texts.append((pb.get("text") or "").strip())
+                    pt = (pb.get("text") or "").strip()
+                    if tr.is_dialogue_context_worthy(pt):
+                        dialogue_history.append(pt)
+                    flat_idx += 1
                 enqueued_pages[p_idx] = (f_path, prev_page, True, [], [])
                 return
 
@@ -328,11 +360,13 @@ def run_streaming_pipeline_sync(
                 txt = (bubble.get("text") or "").strip()
                 raw_script = (bubble.get("script") or "").strip()
                 b_lang = to_translator_lang(raw_script) if raw_script else tr_lang
-                prev_ctx = flat_texts[max(0, len(flat_texts) - req.ctx_window):] if req.ctx_window > 0 else []
-                use_ctx = bool(prev_ctx) and len(txt) > 12
+                prev_ctx = dialogue_history[-eff_ctx_window:] if eff_ctx_window > 0 else []
+                use_ctx = bool(prev_ctx) and eff_ctx_window > 0
                 eff_ctx = tuple(prev_ctx) if use_ctx else ()
-                g_idx = len(flat_texts)
-                flat_texts.append(txt)
+                g_idx = flat_idx
+                flat_idx += 1
+                if tr.is_dialogue_context_worthy(txt):
+                    dialogue_history.append(txt)
 
                 if bubble.get("reused_from_prev") and (
                     str(bubble.get("translation") or "").strip() or bool(bubble.get("skip"))
@@ -456,10 +490,12 @@ def run_streaming_pipeline_sync(
                 base_res = bf.result()
                 res = dict(base_res) if base_res else None
                 if use_ctx and res and not res.get("bypassed") and not res.get("cache_hit") and res.get("error") is None:
-                    for prev_r in flat_results[max(0, len(flat_results) - req.ctx_window):]:
-                        if prev_r and tr.has_context_bleed(prev_r["ar"], res["ar"], prev_r["src"], res["src"]):
-                            res = tr.translate_one_instrumented(
-                                pool, g_idx, txt, [], b_lang, False, 120, glossary, None, None, model=model_id,
+                    for prev_r in flat_results[max(0, len(flat_results) - eff_ctx_window):]:
+                        if prev_r and tr.has_context_bleed(prev_r["ar"], res["ar"], prev_r["src"], res["src"], glossary_ar_phrases):
+                            res = _call_translate_one(
+                                tr.translate_one_instrumented,
+                                pool, g_idx, txt, [], b_lang, False, max_ctx_chars,
+                                glossary, None, None, model=model_id, chapter_card=chapter_card,
                             )
                             if res["ar"].strip() and not res.get("needs_review"):
                                 with tm_lock:
@@ -515,6 +551,20 @@ def run_streaming_pipeline_sync(
         gc.collect()
 
     tr.save_json_dict(tm_cache_path, tm_cache)
+    if not _cancelled() and len(translated_pages) == total_pages:
+        final_texts = [
+            (b.get("text") or "").strip()
+            for pg in translated_pages
+            for b in pg.get("bubbles", [])
+            if (b.get("text") or "").strip()
+        ]
+        final_card = tr.build_chapter_context_card(final_texts, glossary, prev_card_meta=inherited_card)
+        if final_card.entity_map:
+            with folder_lock(target_dir):
+                cur_meta = read_capture_json(meta_path, {}) or {}
+                if isinstance(cur_meta, dict):
+                    cur_meta["context_card"] = final_card.to_metadata_dict()
+                    atomic_write_json(meta_path, cur_meta)
     if is_repair_mode and not _cancelled() and len(translated_pages) == total_pages:
         try:
             prev_tr_path.unlink(missing_ok=True)
