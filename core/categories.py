@@ -9,32 +9,32 @@ CANONICAL_CATEGORIES: tuple[dict, ...] = (
     {
         "id": "action_fantasy",
         "label": "Action / Fantasy / System",
-        "targets": {"kr": 100, "cn": 80, "en": 70, "total": 250},
+        "targets": {"kr": 148, "cn": 117, "en": 64, "total": 329},
     },
     {
         "id": "murim_cultivation",
         "label": "Murim / Cultivation / Historical",
-        "targets": {"kr": 70, "cn": 100, "en": 30, "total": 200},
+        "targets": {"kr": 84, "cn": 120, "en": 40, "total": 244},
     },
     {
         "id": "modern_drama",
         "label": "Modern / Drama / School / Business",
-        "targets": {"kr": 65, "cn": 65, "en": 70, "total": 200},
+        "targets": {"kr": 85, "cn": 85, "en": 90, "total": 260},
     },
     {
         "id": "romance_rofan",
         "label": "Romance / Rofan",
-        "targets": {"kr": 60, "cn": 45, "en": 45, "total": 150},
+        "targets": {"kr": 75, "cn": 53, "en": 67, "total": 195},
     },
     {
         "id": "comedy_parody",
         "label": "Comedy / Parody",
-        "targets": {"kr": 20, "cn": 25, "en": 55, "total": 100},
+        "targets": {"kr": 23, "cn": 35, "en": 78, "total": 136},
     },
     {
         "id": "thriller_scifi",
         "label": "Thriller / Mystery / Horror / Sci-Fi",
-        "targets": {"kr": 20, "cn": 20, "en": 60, "total": 100},
+        "targets": {"kr": 20, "cn": 25, "en": 91, "total": 136},
     },
 )
 

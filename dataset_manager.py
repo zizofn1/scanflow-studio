@@ -1222,7 +1222,7 @@ def get_category_progress(
             )
         ck = category_key_for_stats(cat_raw)
         lg = _lang_to_quota_key(s.get("script") or meta.get("lang") or "kr")
-        dedupe_key = (s_key, ch_tag)
+        dedupe_key = (s_key, lg, ch_tag)
         seen_ds_keys.add(dedupe_key)
         ds_matrix[ck]["chapters"][lg] += 1
         ds_matrix[ck]["chapters"]["total"] += 1
@@ -1282,7 +1282,8 @@ def get_category_progress(
             raw_series = str(meta.get("series") or zf_path.parent.name).strip()
             s_key = normalize_auto_series_key(raw_series) or normalize_auto_series_key(zf_path.parent.name)
             _, ch_tag = extract_series_and_chapter(zf_path.stem, meta)
-            dedupe_key = (s_key, ch_tag)
+            lg = _infer_archive_lang(zf_path.parent.name, meta)
+            dedupe_key = (s_key, lg, ch_tag)
             if dedupe_key in seen_ds_keys:
                 continue
             seen_ds_keys.add(dedupe_key)
@@ -1299,7 +1300,6 @@ def get_category_progress(
                 )
 
             ck = category_key_for_stats(cat_raw)
-            lg = _infer_archive_lang(zf_path.parent.name, meta)
             ds_matrix[ck]["chapters"][lg] += 1
             ds_matrix[ck]["chapters"]["total"] += 1
             ds_ch_totals[lg] += 1

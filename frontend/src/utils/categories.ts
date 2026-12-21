@@ -35,7 +35,7 @@ export const DATASET_CATEGORIES: readonly CategoryDefinition[] = [
     shortLabel: 'Action / Fantasy',
     badgeClass: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border-indigo-500/30',
     barClass: 'bg-indigo-500',
-    targets: { kr: 100, cn: 80, en: 70, total: 250 },
+    targets: { kr: 148, cn: 117, en: 64, total: 329 },
   },
   {
     id: 'murim_cultivation',
@@ -43,7 +43,7 @@ export const DATASET_CATEGORIES: readonly CategoryDefinition[] = [
     shortLabel: 'Murim / Cult.',
     badgeClass: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
     barClass: 'bg-amber-500',
-    targets: { kr: 70, cn: 100, en: 30, total: 200 },
+    targets: { kr: 84, cn: 120, en: 40, total: 244 },
   },
   {
     id: 'modern_drama',
@@ -51,7 +51,7 @@ export const DATASET_CATEGORIES: readonly CategoryDefinition[] = [
     shortLabel: 'Modern / Drama',
     badgeClass: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
     barClass: 'bg-sky-500',
-    targets: { kr: 65, cn: 65, en: 70, total: 200 },
+    targets: { kr: 85, cn: 85, en: 90, total: 260 },
   },
   {
     id: 'romance_rofan',
@@ -59,7 +59,7 @@ export const DATASET_CATEGORIES: readonly CategoryDefinition[] = [
     shortLabel: 'Romance / Rofan',
     badgeClass: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
     barClass: 'bg-rose-500',
-    targets: { kr: 60, cn: 45, en: 45, total: 150 },
+    targets: { kr: 75, cn: 53, en: 67, total: 195 },
   },
   {
     id: 'comedy_parody',
@@ -67,7 +67,7 @@ export const DATASET_CATEGORIES: readonly CategoryDefinition[] = [
     shortLabel: 'Comedy / Parody',
     badgeClass: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
     barClass: 'bg-emerald-500',
-    targets: { kr: 20, cn: 25, en: 55, total: 100 },
+    targets: { kr: 23, cn: 35, en: 78, total: 136 },
   },
   {
     id: 'thriller_scifi',
@@ -75,7 +75,7 @@ export const DATASET_CATEGORIES: readonly CategoryDefinition[] = [
     shortLabel: 'Thriller / Sci-Fi',
     badgeClass: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30',
     barClass: 'bg-violet-500',
-    targets: { kr: 20, cn: 20, en: 60, total: 100 },
+    targets: { kr: 20, cn: 25, en: 91, total: 136 },
   },
 ] as const;
 

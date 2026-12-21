@@ -237,7 +237,7 @@ def test_auto_collector_persists_category_and_progress_counts(cat_env, monkeypat
     prog_res = client.get("/api/dataset/category-progress")
     assert prog_res.status_code == 200
     data = prog_res.json()
-    assert data["totals"]["targets"]["total"] == 1000
+    assert data["totals"]["targets"]["total"] == 1300
     assert data["library_matrix"]["action_fantasy"]["chapters"]["kr"] == 1
     assert data["library_matrix"]["action_fantasy"]["series"]["kr"] == 1
     assert data["library_matrix"]["uncategorized"]["chapters"]["en"] == 1
@@ -395,12 +395,17 @@ def test_recursive_scan_dedupe_lang_inference_and_skip_junk(cat_env):
     client = cat_env["client"]
     auto_dir = cat_env["auto_dir"]
 
-    # Direct root demo/ch01.zip (should win dedupe over v1/en_demo/ch01.zip)
+    # Direct root demo/ch01.zip (kr, should win dedupe over v1/kr_demo/ch01.zip)
     _make_valid_zip(
         auto_dir / "demo" / "ch01.zip",
         {"series": "Demo", "chapter": "1", "lang": "korean", "category": "action_fantasy"},
     )
-    # v1/en_demo/ch01.zip (duplicate of direct demo/ch01.zip -> dropped)
+    # v1/kr_demo/ch01.zip (same series, same lang='kr', same ch01 -> dropped)
+    _make_valid_zip(
+        auto_dir / "v1" / "kr_demo" / "ch01.zip",
+        {"series": "kr_demo", "chapter": "1", "lang": "korean", "category": ""},
+    )
+    # v1/en_demo/ch01.zip (same series, different lang='en' -> counted separately!)
     _make_valid_zip(
         auto_dir / "v1" / "en_demo" / "ch01.zip",
         {"series": "en_demo", "chapter": "1", "lang": "ch", "category": ""},
@@ -425,22 +430,23 @@ def test_recursive_scan_dedupe_lang_inference_and_skip_junk(cat_env):
     ds = data["totals"]["dataset"]
     assert data["skipped_invalid_zips"] == 2
     assert ds["skipped_invalid_zips"] == 2
-    assert ds["chapters"]["total"] == 2
+    assert ds["chapters"]["total"] == 3
     assert ds["chapters"]["kr"] == 1
-    assert ds["chapters"]["en"] == 1
+    assert ds["chapters"]["en"] == 2
     assert ds["classified_chapters"] == 1
-    assert ds["uncategorized_chapters"] == 1
-    # Ensure direct root won dedupe for ch01
+    assert ds["uncategorized_chapters"] == 2
+    # Ensure direct root won dedupe for kr ch01
     action_items = data["dataset_series_by_category"]["action_fantasy"]
     assert len(action_items) == 1
     assert action_items[0]["dir_rel"] == "demo"
     assert action_items[0]["from_v1"] is False
-    # Ensure v1/en_demo/ch02 is grouped under uncategorized with from_v1=True & lang='en'
+    # Ensure v1/en_demo (ch01 + ch02) is grouped under uncategorized with from_v1=True & lang='en'
     uncat_items = data["dataset_series_by_category"]["uncategorized"]
     assert len(uncat_items) == 1
     assert uncat_items[0]["dir_rel"] == "v1/en_demo"
     assert uncat_items[0]["from_v1"] is True
     assert uncat_items[0]["lang"] == "en"
+    assert uncat_items[0]["chapters"] == 2
 
 
 def test_tag_v1_writes_sidecar_only_and_never_touches_zip(cat_env):

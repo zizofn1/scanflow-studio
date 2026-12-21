@@ -323,7 +323,7 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              Suivi Catégories (1000 ch)
+              Suivi Catégories (1300 ch)
             </button>
             <button
               type="button"
@@ -377,7 +377,7 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Suivi Catégories (Plan 1 000 chapitres — 200 séries × 5 ch)
+                Suivi Catégories (Plan 1 300 chapitres — v1 inclus)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 Progression par catégorie et par langue (KR / CN / EN) vs objectifs par défaut.
