@@ -2,6 +2,7 @@ import type {
   CaptureDetail,
   CapturePageData,
   CaptureSummary,
+  DatasetCategoryProgressResponse,
   DatasetStats,
   ImagesIntegrity,
   SeriesFlaggedResponse,
@@ -63,6 +64,7 @@ export async function importChapterToWorkspace(payload: {
   lang: string;
   series: string;
   chapter: string;
+  category?: string;
   cover_url?: string;
   referer?: string;
   images: Array<{ url?: string; data_url?: string }>;
@@ -211,6 +213,7 @@ export async function fetchDatasetStats(): Promise<DatasetStats> {
       folder: String(s.folder ?? ''),
       series: String(s.series ?? ''),
       chapter: String(s.chapter ?? ''),
+      category: String(s.category ?? ''),
       lang: derivedLang,
       page_idx: Number(s.page_idx ?? 0),
       crop_url: resolveBackendUrl(String(s.crop_url ?? '')),
@@ -223,17 +226,56 @@ export async function fetchDatasetStats(): Promise<DatasetStats> {
   });
   const byScript = (data.by_script || {}) as Record<string, number>;
   const byLangRaw = (data.by_lang || {}) as Record<string, number>;
+  const chapters = Array.isArray(data.chapters) ? data.chapters : [];
   return {
     total_crops: Number(data.total_crops ?? data.rec_samples ?? samples.length),
-    total_chapters: Number(data.total_chapters ?? (Array.isArray(data.chapters) ? data.chapters.length : 0)),
+    total_chapters: Number(data.total_chapters ?? chapters.length),
     verified_count: Number(data.verified_count ?? samples.filter((s) => s.verified).length),
     by_lang: {
       KR: Number(byLangRaw.KR ?? byScript.korean ?? 0),
       CN: Number(byLangRaw.CN ?? byScript.ch ?? 0),
       EN: Number(byLangRaw.EN ?? byScript.en ?? 0),
     },
+    chapters,
     samples,
   };
+}
+
+export async function updateChapterCategory(
+  folder: string,
+  category: string
+): Promise<{ ok: boolean; folder: string; category: string }> {
+  const res = await apiRequest(
+    `/api/captures/${encodeURIComponent(folder)}/category`,
+    jsonInit('PUT', { category })
+  );
+  if (!res.ok) {
+    throw await readJsonDetailError(res, `Category update failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function updateSeriesCategory(
+  series: string,
+  category: string,
+  applyToChapters = true
+): Promise<{ ok: boolean; series: string; category: string; updated_chapters: number }> {
+  const res = await apiRequest(
+    '/api/library/series/category',
+    jsonInit('PUT', { series, category, apply_to_chapters: applyToChapters })
+  );
+  if (!res.ok) {
+    throw await readJsonDetailError(res, `Series category update failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchDatasetCategoryProgress(): Promise<DatasetCategoryProgressResponse> {
+  const res = await apiRequest('/api/dataset/category-progress', {}, 10000);
+  if (!res.ok) {
+    throw await readJsonDetailError(res, `Category progress failed (${res.status})`);
+  }
+  return res.json();
 }
 
 export async function collectChapterToDataset(folder: string): Promise<{ ok: boolean }> {

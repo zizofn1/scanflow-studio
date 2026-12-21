@@ -36,7 +36,15 @@ import {
   startPipelineJob,
   subscribeToPipelineJob,
   syncCaptureToDrive,
+  updateChapterCategory,
+  updateSeriesCategory,
 } from '../../services/api';
+import {
+  DATASET_CATEGORIES,
+  getCategoryLabel,
+  normalizeCategoryId,
+  UNCATEGORIZED_LABEL,
+} from '../../utils/categories';
 import { useExtensionVersion } from '../../hooks/useExtensionVersion';
 import {
   fetchRemoteChaptersWithFallback,
@@ -114,6 +122,8 @@ export function SeriesDetail({
   const [driveSyncFolder, setDriveSyncFolder] = useState<string | null>(null);
   const [driveMsg, setDriveMsg] = useState<Record<string, string>>({});
   const [flaggedInfo, setFlaggedInfo] = useState<SeriesFlaggedResponse | null>(null);
+  const [categoryBusy, setCategoryBusy] = useState(false);
+  const [chapterCategoryBusy, setChapterCategoryBusy] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<'local' | 'remote'>(
     series.chapters.length === 0 ? 'remote' : 'local'
   );
@@ -585,6 +595,41 @@ export function SeriesDetail({
                 ))}
               </select>
 
+              <select
+                aria-label="Catégorie dataset de la série"
+                disabled={categoryBusy}
+                value={normalizeCategoryId(series.category)}
+                onChange={async (e) => {
+                  const nextCat = normalizeCategoryId(e.target.value);
+                  setCategoryBusy(true);
+                  try {
+                    const res = await updateSeriesCategory(series.name, nextCat, true);
+                    await onRefreshCaptures?.();
+                    onNotify?.(
+                      'Catégorie mise à jour',
+                      `${getCategoryLabel(nextCat)} appliqué à "${series.name}" (${res.updated_chapters} ch).`,
+                      'success'
+                    );
+                  } catch (err) {
+                    onNotify?.(
+                      'Erreur catégorie',
+                      err instanceof Error ? err.message : 'Impossible de mettre à jour la catégorie.',
+                      'error'
+                    );
+                  } finally {
+                    setCategoryBusy(false);
+                  }
+                }}
+                className="px-3 py-2.5 rounded-lg border border-slate-300 dark:border-[#2a3146] bg-white/80 dark:bg-[#1a2030]/80 text-slate-800 dark:text-slate-100 text-xs font-semibold disabled:opacity-50"
+              >
+                <option value="">Catégorie: {UNCATEGORIZED_LABEL}</option>
+                {DATASET_CATEGORIES.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.label}
+                  </option>
+                ))}
+              </select>
+
               {series.sourceUrl && (
                 <a
                   href={series.sourceUrl}
@@ -914,6 +959,41 @@ export function SeriesDetail({
                             <span className="text-violet-600 dark:text-violet-400 font-medium">Dataset ✓</span>
                           </>
                         )}
+                        <span aria-hidden="true">·</span>
+                        <select
+                          aria-label={`Catégorie pour ${chapter.title}`}
+                          disabled={chapterCategoryBusy === chapter.folder}
+                          value={normalizeCategoryId(chapter.category || series.category)}
+                          onChange={async (e) => {
+                            const nextCat = normalizeCategoryId(e.target.value);
+                            setChapterCategoryBusy(chapter.folder);
+                            try {
+                              await updateChapterCategory(chapter.folder, nextCat);
+                              await onRefreshCaptures?.();
+                              onNotify?.(
+                                'Catégorie chapitre',
+                                `${formatChapterLabel(chapter)} → ${getCategoryLabel(nextCat)}.`,
+                                'success'
+                              );
+                            } catch (err) {
+                              onNotify?.(
+                                'Erreur catégorie',
+                                err instanceof Error ? err.message : 'Impossible de modifier la catégorie.',
+                                'error'
+                              );
+                            } finally {
+                              setChapterCategoryBusy(null);
+                            }
+                          }}
+                          className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-[11px] font-medium text-slate-700 dark:text-slate-300 disabled:opacity-50"
+                        >
+                          <option value="">{UNCATEGORIZED_LABEL}</option>
+                          {DATASET_CATEGORIES.map((cat) => (
+                            <option key={cat.id} value={cat.id}>
+                              {cat.shortLabel}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     </div>
                   </div>

@@ -7,6 +7,11 @@ import type {
   SeriesGroup,
 } from '../types/scanflow';
 import { normalizeLangCode } from './lang';
+import {
+  normalizeCategoryId,
+  UNCATEGORIZED_ID,
+  type CategoryFilterValue,
+} from './categories';
 
 export { normalizeLangCode } from './lang';
 
@@ -167,10 +172,12 @@ export function groupCapturesBySeries(captures: CaptureSummary[]): SeriesGroup[]
       return (a.folder || '').localeCompare(b.folder || '');
     });
     const primary = sorted[0];
+    const firstCat = sorted.map((c) => normalizeCategoryId(c.category)).find(Boolean) || '';
     groups.push({
       id: toSeriesId(primary.series),
       name: primary.series,
       lang: normalizeLangCode(primary.lang),
+      category: firstCat,
       coverUrl: primary.cover_url,
       chapters: sorted,
       latestChapters: sorted.slice(0, 2),
@@ -211,6 +218,7 @@ export function mergeLibrarySeries(
     const existing = byKey.get(key);
     if (existing) {
       existing.isPersisted = true;
+      if (ps.category) existing.category = normalizeCategoryId(ps.category);
       if (!existing.coverUrl && ps.cover_url) existing.coverUrl = ps.cover_url;
       if (!existing.sourceUrl && ps.source_url) existing.sourceUrl = ps.source_url;
       if (!existing.sourceId && ps.source_id) existing.sourceId = ps.source_id;
@@ -224,6 +232,7 @@ export function mergeLibrarySeries(
         id: toSeriesId(cleanName),
         name: cleanName,
         lang: normalizeLangCode(ps.lang),
+        category: normalizeCategoryId(ps.category),
         coverUrl: ps.cover_url || '',
         chapters: [],
         latestChapters: [],
@@ -331,13 +340,22 @@ export function filterSeriesGroups(
   groups: SeriesGroup[],
   query: string,
   langFilter: 'ALL' | LangCode,
-  datasetFilter: DatasetFilterMode
+  datasetFilter: DatasetFilterMode,
+  categoryFilter: CategoryFilterValue = 'ALL'
 ): SeriesGroup[] {
   const q = query.trim().toLowerCase();
   return groups.filter((group) => {
     if (langFilter !== 'ALL' && group.lang !== langFilter) return false;
     if (datasetFilter === 'in_dataset' && group.inDatasetCount === 0) return false;
     if (datasetFilter === 'not_in_dataset' && group.inDatasetCount === group.totalChapters) return false;
+    if (categoryFilter !== 'ALL') {
+      const normCat = normalizeCategoryId(group.category);
+      if (categoryFilter === UNCATEGORIZED_ID) {
+        if (normCat !== '') return false;
+      } else if (normCat !== categoryFilter) {
+        return false;
+      }
+    }
     if (!q) return true;
     if (group.name.toLowerCase().includes(q)) return true;
     return group.chapters.some(

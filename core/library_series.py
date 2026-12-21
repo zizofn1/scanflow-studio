@@ -10,6 +10,7 @@ import threading
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import core.config as core_config
+from core.categories import normalize_category
 from core.storage import atomic_write_json, read_capture_json, safe_segment
 from sites.utils import sanitize_synopsis
 import vault
@@ -202,6 +203,8 @@ def _merge_entry(
     lang: str = "",
     adult: Optional[bool] = None,
     synopsis: str = "",
+    category: str = "",
+    overwrite_category: bool = False,
     now_iso: str,
 ) -> Tuple[Dict[str, Any], bool]:
     prev = dict(existing) if isinstance(existing, dict) else {}
@@ -210,6 +213,9 @@ def _merge_entry(
     eff_lang = (lang or "").strip() or str(prev.get("lang") or "").strip()
     eff_synopsis = sanitize_synopsis(synopsis) or sanitize_synopsis(str(prev.get("synopsis") or ""))
     eff_local_cover = (local_cover_file or "").strip() or str(prev.get("local_cover_file") or "").strip()
+    prev_cat = normalize_category(prev.get("category"), strict=False)
+    norm_cat = normalize_category(category, strict=False)
+    eff_category = norm_cat if overwrite_category else (prev_cat or norm_cat)
 
     if eff_local_cover:
         eff_cover_url = f"/api/library/series-cover/{eff_local_cover}"
@@ -227,6 +233,7 @@ def _merge_entry(
         "source_url": eff_source_url,
         "source_id": eff_source_id,
         "lang": eff_lang,
+        "category": eff_category,
         "adult": eff_adult,
         "synopsis": eff_synopsis,
         "added_at": str(prev.get("added_at") or now_iso),
@@ -243,6 +250,7 @@ def _merge_entry(
         "source_url",
         "source_id",
         "lang",
+        "category",
         "adult",
         "synopsis",
     )
@@ -262,6 +270,8 @@ def upsert_library_series(
     lang: str = "",
     adult: Optional[bool] = None,
     synopsis: str = "",
+    category: str = "",
+    overwrite_category: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Insert or merge a library series record in LIBRARY_SERIES_PATH."""
     clean_name = clean_series_name(name)
@@ -282,6 +292,8 @@ def upsert_library_series(
             lang=lang,
             adult=adult,
             synopsis=synopsis,
+            category=category,
+            overwrite_category=overwrite_category,
             now_iso=now_iso,
         )
         if changed:
@@ -322,6 +334,7 @@ def upsert_series_from_chapter_dir(
         source_url=source_url,
         lang=lang,
         adult=adult,
+        category=normalize_category(meta.get("category"), strict=False),
     )
 
 
@@ -351,6 +364,7 @@ def seed_library_series_from_captures() -> Dict[str, Any]:
                 "local_cover_file": local_cover_file,
                 "source_url": _derive_source_url(raw_url),
                 "lang": str(meta.get("lang") or "").strip(),
+                "category": normalize_category(meta.get("category"), strict=False),
                 "adult": bool(meta.get("adult")) if meta.get("adult") is not None else None,
             })
 
@@ -367,6 +381,7 @@ def seed_library_series_from_captures() -> Dict[str, Any]:
                 local_cover_file=item["local_cover_file"],
                 source_url=item["source_url"],
                 lang=item["lang"],
+                category=item["category"],
                 adult=item["adult"],
                 now_iso=now_iso,
             )
@@ -404,6 +419,39 @@ def list_library_series() -> List[Dict[str, Any]]:
 
     items.sort(key=lambda x: str(x.get("updated_at") or x.get("added_at") or ""), reverse=True)
     return items
+
+
+def get_series_category(series_name: str) -> str:
+    """Return the saved canonical category for a series name, or '' if unset."""
+    key = normalize_series_key(series_name)
+    if not key or key == "untitled series":
+        return ""
+    with _library_series_lock:
+        data = _read_registry_unlocked()
+        entry = data.get(key)
+        if not isinstance(entry, dict):
+            return ""
+        return normalize_category(entry.get("category"), strict=False)
+
+
+def get_series_category_map() -> Dict[str, str]:
+    """Return a dict mapping normalized series keys to non-empty canonical category IDs."""
+    with _library_series_lock:
+        data = _read_registry_unlocked()
+        out: Dict[str, str] = {}
+        for k, entry in data.items():
+            if not isinstance(entry, dict):
+                continue
+            cat = normalize_category(entry.get("category"), strict=False)
+            if cat:
+                out[k] = cat
+        return out
+
+
+def set_series_category(series_name: str, category: str) -> Optional[Dict[str, Any]]:
+    """Explicitly set (or clear to '') the canonical category for a series."""
+    norm_cat = normalize_category(category, strict=True)
+    return upsert_library_series(series_name, category=norm_cat, overwrite_category=True)
 
 
 def delete_library_series(series_name: str) -> bool:

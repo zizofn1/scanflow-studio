@@ -69,6 +69,7 @@ export interface CaptureSummary {
   title: string;
   series: string;
   chapter: string;
+  category?: string;
   url: string;
   lang: string; // canonical 'kr' | 'zh' | 'en' (or legacy aliases)
   image_count: number;
@@ -96,6 +97,7 @@ export interface PersistedLibrarySeries {
   source_url?: string;
   source_id?: string;
   lang?: string;
+  category?: string;
   adult?: boolean;
   synopsis?: string;
   added_at?: string;
@@ -106,6 +108,7 @@ export interface SeriesGroup {
   id: string;
   name: string;
   lang: LangCode;
+  category?: string;
   coverUrl: string;
   chapters: CaptureSummary[];
   latestChapters: CaptureSummary[];
@@ -156,6 +159,7 @@ export interface CaptureDetail {
   title: string;
   series?: string;
   chapter?: string;
+  category?: string;
   url: string;
   lang: string;
   using_prepared: boolean;
@@ -313,6 +317,7 @@ export interface DatasetSample {
   folder: string;
   series: string;
   chapter: string;
+  category?: string;
   lang: LangCode;
   page_idx: number;
   crop_url: string;
@@ -321,6 +326,17 @@ export interface DatasetSample {
   confidence: number;
   verified: boolean;
   bubble_box?: [number, number, number, number];
+}
+
+export interface DatasetChapterSummary {
+  folder: string;
+  series: string;
+  chapter: string;
+  category?: string;
+  crops: number;
+  bubbles: number;
+  pages: number;
+  tr_pairs: number;
 }
 
 export interface DatasetStats {
@@ -332,7 +348,46 @@ export interface DatasetStats {
     CN: number;
     EN: number;
   };
+  chapters?: DatasetChapterSummary[];
   samples: DatasetSample[];
+}
+
+export interface CategoryLangCounts {
+  kr: number;
+  cn: number;
+  en: number;
+  total: number;
+}
+
+export interface CategoryMatrixEntry {
+  chapters: CategoryLangCounts;
+  series: CategoryLangCounts;
+}
+
+export interface DatasetCategoryProgressResponse {
+  ok: boolean;
+  categories: Array<{
+    id: string;
+    label: string;
+    targets: CategoryLangCounts;
+  }>;
+  library_matrix: Record<string, CategoryMatrixEntry>;
+  dataset_matrix: Record<string, CategoryMatrixEntry>;
+  totals: {
+    targets: CategoryLangCounts;
+    library: {
+      chapters: CategoryLangCounts;
+      series: CategoryLangCounts;
+      uncategorized_chapters: number;
+      pct: number;
+    };
+    dataset: {
+      chapters: CategoryLangCounts;
+      series: CategoryLangCounts;
+      uncategorized_chapters: number;
+      pct: number;
+    };
+  };
 }
 
 export interface SeriesFlaggedChapterInfo {
@@ -672,6 +727,7 @@ export interface AutoCollectorArchiveItem {
   title: string;
   chapter: string;
   lang: string;
+  category?: string;
   total_pages: number;
   total_bubbles: number;
   size_mb: number;
@@ -691,6 +747,7 @@ export interface AutoCollectorProcessRequest {
   series: string;
   chapter: string;
   lang: ConcretePipelineLang;
+  category?: string;
   auto_stitch: boolean;
   webp_quality?: number;
   images: Array<{ url: string }>;
@@ -700,6 +757,7 @@ export interface AutoCollectorProcessResponse {
   ok: boolean;
   series: string;
   filename: string;
+  category?: string;
   total_pages: number;
   total_bubbles: number;
   zip_bytes: number;

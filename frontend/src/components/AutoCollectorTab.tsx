@@ -16,6 +16,13 @@ import type {
   AutoCollectorChapterRef,
 } from '../types/scanflow';
 import type { ConcretePipelineLang } from '../utils/lang';
+import {
+  DATASET_CATEGORIES,
+  getCategoryMeta,
+  normalizeCategoryId,
+  UNCATEGORIZED_LABEL,
+  type CategoryOrEmpty,
+} from '../utils/categories';
 import { parseChapterRange } from '../utils/grouping';
 import {
   detectSeriesAndChapterFromUrl,
@@ -49,6 +56,7 @@ interface QueueJob {
   url: string;
   chapters: AutoCollectorChapterRef[];
   lang: ConcretePipelineLang;
+  category: CategoryOrEmpty;
   autoStitch: boolean;
   status: 'pending' | 'running' | 'done' | 'stopped';
   statusText: string;
@@ -65,6 +73,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
   const [inputUrl, setInputUrl] = useState('');
   const [chapterSpec, setChapterSpec] = useState('1-3');
   const [selectedLang, setSelectedLang] = useState<ConcretePipelineLang>('kr');
+  const [selectedCategory, setSelectedCategory] = useState<CategoryOrEmpty>('');
   const [autoStitch, setAutoStitch] = useState(true);
 
   const [loadingChapters, setLoadingChapters] = useState(false);
@@ -179,6 +188,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
       url: trimmed,
       chapters,
       lang: selectedLang,
+      category: selectedCategory,
       autoStitch,
       status: 'pending',
       statusText: 'Pending',
@@ -198,6 +208,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
       url: trimmed,
       chapters: picked,
       lang: selectedLang,
+      category: selectedCategory,
       autoStitch,
       status: 'pending',
       statusText: `${picked.length} chapters selected`,
@@ -235,6 +246,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
             url,
             chapters: picked,
             lang: selectedLang,
+            category: selectedCategory,
             autoStitch,
             status: 'pending',
             statusText: `Smart-6 (${picked.map((c) => c.chapter).join(', ')}) / ${allChs.length} total`,
@@ -306,6 +318,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
             series: job.series,
             chapter: chLabel,
             lang: job.lang,
+            category: job.category || undefined,
             auto_stitch: job.autoStitch,
             images: urls.map((u) => ({ url: u })),
           });
@@ -442,6 +455,28 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
               <option value="kr">KR (Manhwa)</option>
               <option value="zh">ZH (Manhua)</option>
               <option value="en">EN (English)</option>
+            </select>
+          </div>
+
+          <div className="lg:col-span-2 space-y-1">
+            <label
+              htmlFor="ac-select-category"
+              className="text-xs font-semibold text-slate-600 dark:text-slate-300"
+            >
+              Catégorie
+            </label>
+            <select
+              id="ac-select-category"
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(normalizeCategoryId(e.target.value))}
+              className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+            >
+              <option value="">{UNCATEGORIZED_LABEL}</option>
+              {DATASET_CATEGORIES.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.shortLabel}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -623,11 +658,20 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
                   className="p-3 rounded-lg bg-slate-50 dark:bg-[#0b0d14] border border-slate-200 dark:border-[#23293a] flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <p className="font-semibold text-slate-900 dark:text-white truncate">
-                      {job.series}{' '}
+                    <p className="font-semibold text-slate-900 dark:text-white truncate flex flex-wrap items-center gap-1.5">
+                      <span>{job.series}</span>
                       <span className="text-indigo-600 dark:text-indigo-400 uppercase font-mono">
                         [{job.lang}]
                       </span>
+                      {(() => {
+                        const catMeta = getCategoryMeta(job.category);
+                        if (!catMeta) return null;
+                        return (
+                          <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold ${catMeta.badgeClass}`}>
+                            {catMeta.shortLabel}
+                          </span>
+                        );
+                      })()}
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                       {job.chapters.length} chapters: {job.chapters.map((c) => c.chapter).join(', ')}
@@ -747,6 +791,15 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
                     {item.lang}
                   </span>
                 </div>
+                {(() => {
+                  const catMeta = getCategoryMeta(item.category);
+                  if (!catMeta) return null;
+                  return (
+                    <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold ${catMeta.badgeClass}`}>
+                      {catMeta.shortLabel}
+                    </span>
+                  );
+                })()}
                 <p className="font-semibold text-slate-900 dark:text-white truncate">
                   {item.filename} — {item.total_bubbles} bubbles
                 </p>

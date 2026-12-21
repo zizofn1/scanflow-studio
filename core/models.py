@@ -4,6 +4,7 @@ from enum import Enum
 from typing import List, Optional
 from pydantic import BaseModel, field_validator
 
+from core.categories import normalize_category
 from core.config import LLAMA_SERVER_URL
 
 
@@ -89,6 +90,7 @@ class CapturePayload(BaseModel):
     series: str = ""
     chapter: str = ""
     cover_url: str = ""
+    category: str = ""
     lang: LangEnum = LangEnum.KR
     slice_index: int = 1
     filename: str
@@ -102,6 +104,11 @@ class CapturePayload(BaseModel):
     @classmethod
     def _validate_lang(cls, v: object) -> LangEnum:
         return resolve_lang(v, allow_auto=False)
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _validate_category(cls, v: object) -> str:
+        return normalize_category(v, strict=True)
 
 
 class ImportImageItem(BaseModel):
@@ -117,12 +124,18 @@ class ImportChapterRequest(BaseModel):
     series: str = ""
     chapter: str = ""
     cover_url: str = ""
+    category: str = ""
     images: List[ImportImageItem]
 
     @field_validator("lang", mode="before")
     @classmethod
     def _validate_lang(cls, v: object) -> LangEnum:
         return resolve_lang(v, allow_auto=False)
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _validate_category(cls, v: object) -> str:
+        return normalize_category(v, strict=True)
 
 
 class ReimportChapterImagesRequest(BaseModel):
@@ -232,6 +245,7 @@ class AutoCollectChapterRequest(BaseModel):
     series: str = ""
     chapter: str = "01"
     lang: LangEnum = LangEnum.KR
+    category: str = ""
     auto_stitch: bool = True
     webp_quality: int = 80
     images: List[ImportImageItem]
@@ -240,6 +254,31 @@ class AutoCollectChapterRequest(BaseModel):
     @classmethod
     def _validate_lang(cls, v: object) -> LangEnum:
         return resolve_lang(v, allow_auto=False)
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _validate_category(cls, v: object) -> str:
+        return normalize_category(v, strict=True)
+
+
+class ChapterCategoryUpdateRequest(BaseModel):
+    category: str = ""
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _validate_category(cls, v: object) -> str:
+        return normalize_category(v, strict=True)
+
+
+class SeriesCategoryUpdateRequest(BaseModel):
+    series: str
+    category: str = ""
+    apply_to_chapters: bool = True
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _validate_category(cls, v: object) -> str:
+        return normalize_category(v, strict=True)
 
 
 class PipelineJobRequest(BaseModel):

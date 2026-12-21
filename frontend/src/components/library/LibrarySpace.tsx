@@ -12,6 +12,12 @@ import type {
 } from '../../types/scanflow';
 import { LANG_FILTER_OPTIONS } from '../../utils/lang';
 import {
+  DATASET_CATEGORIES,
+  UNCATEGORIZED_ID,
+  UNCATEGORIZED_LABEL,
+  type CategoryFilterValue,
+} from '../../utils/categories';
+import {
   CATALOG_TAG_TO_LIBRARY_LABEL,
   filterSeriesGroups,
   isAdultSeries,
@@ -109,6 +115,7 @@ export function LibrarySpace({
 }: LibrarySpaceProps) {
   const [query, setQuery] = useState('');
   const [langFilter, setLangFilter] = useState<'ALL' | LangCode>('ALL');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilterValue>('ALL');
   const [datasetFilter, setDatasetFilter] = useState<DatasetFilterMode>('all');
   const [tagFilter, setTagFilter] = useState<string>('ALL');
   const [showAdult, setShowAdult] = useState<boolean>(() => {
@@ -288,7 +295,7 @@ export function LibrarySpace({
   }, [favorites, seriesGroups]);
 
   const filteredGroups = useMemo(() => {
-    let base = filterSeriesGroups(seriesGroups, query, langFilter, datasetFilter);
+    let base = filterSeriesGroups(seriesGroups, query, langFilter, datasetFilter, categoryFilter);
     if (!showAdult) base = base.filter((g) => !isAdultSeries(g));
     if (tagFilter === 'ALL') return base;
     if (tagFilter === 'FAV') return base.filter((g) => g.id in favorites);
@@ -297,7 +304,7 @@ export function LibrarySpace({
       const mappedCatalogTag = g.catalogTag ? CATALOG_TAG_TO_LIBRARY_LABEL[g.catalogTag] : '';
       return localTag === tagFilter || mappedCatalogTag === tagFilter;
     });
-  }, [seriesGroups, query, langFilter, datasetFilter, showAdult, tagFilter, favorites, seriesTags]);
+  }, [seriesGroups, query, langFilter, datasetFilter, categoryFilter, showAdult, tagFilter, favorites, seriesTags]);
 
   const activeSeries: SeriesGroup | null = useMemo(
     () => (selectedSeriesId ? seriesGroups.find((g) => g.id === selectedSeriesId) || null : null),
@@ -374,7 +381,10 @@ export function LibrarySpace({
         onBatchOcr={onBatchOcr}
         onSeriesAutoAll={onSeriesAutoAll}
         onUnmarkChapterRead={onUnmarkChapterRead}
-        onRefreshCaptures={onRefreshCaptures}
+        onRefreshCaptures={async () => {
+          await onRefreshCaptures?.();
+          await refreshLibraryMetadata();
+        }}
         onRemoveFromLibrary={handleRemoveFromLibrary}
         onNotify={onNotify}
       />
@@ -460,6 +470,21 @@ export function LibrarySpace({
             {SERIES_TAGS.map((t) => (
               <option key={t} value={t}>
                 {t}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by dataset category"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value as CategoryFilterValue)}
+            className="px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] text-slate-700 dark:text-slate-200"
+          >
+            <option value="ALL">Catégorie: Toutes</option>
+            <option value={UNCATEGORIZED_ID}>{UNCATEGORIZED_LABEL}</option>
+            {DATASET_CATEGORIES.map((cat) => (
+              <option key={cat.id} value={cat.id}>
+                {cat.label}
               </option>
             ))}
           </select>

@@ -25,6 +25,13 @@ import cv2
 import numpy as np
 
 import vault
+from core.categories import (
+    UNCATEGORIZED_ID,
+    category_key_for_stats,
+    get_category_definitions,
+    get_target_totals,
+    normalize_category,
+)
 from smart_stitcher import load_image_safe, save_image_safe
 
 DATASET_ROOT = Path("data") / "training_dataset"
@@ -115,6 +122,7 @@ def rebuild_export_manifests(index_data: Optional[dict] = None) -> dict:
                     "ar": ar,
                     "script": sc,
                     "folder": s.get("folder", ""),
+                    "category": normalize_category(s.get("category"), strict=False),
                 }, ensure_ascii=False)
                 tr_lines.append(jline)
                 tr_by_script.setdefault(sc, []).append(jline)
@@ -227,7 +235,18 @@ def _compute_by_lang(samples: List[dict]) -> Dict[str, int]:
     return counts
 
 
+def _lang_to_quota_key(raw: object) -> str:
+    try:
+        from core.models import resolve_lang, to_translator_lang
+
+        return to_translator_lang(resolve_lang(raw, allow_auto=False))
+    except Exception:
+        return "kr"
+
+
 def _resolve_chapter_meta(capture_dir: Path, pages: List[dict]) -> tuple:
+    from core.library_series import get_series_category
+
     meta_p = capture_dir / "chapter_info.json"
     meta = {}
     if meta_p.exists():
@@ -244,7 +263,11 @@ def _resolve_chapter_meta(capture_dir: Path, pages: List[dict]) -> tuple:
         if bs:
             script = bs[0].get("script", script)
             break
-    return _script_to_lang_dir(script), series_slug, ch_tag
+    category = normalize_category(meta.get("category"), strict=False)
+    if not category:
+        series_name = str(meta.get("series") or meta.get("title") or capture_dir.name).strip()
+        category = get_series_category(series_name)
+    return _script_to_lang_dir(script), series_slug, ch_tag, category
 
 
 def _load_chapter_page_image(
@@ -347,7 +370,7 @@ def collect_from_chapter(
         det_pages: Dict[str, dict] = idx["det_pages"]
 
         folder = capture_dir.name
-        lang_dir, series_slug, ch_tag = _resolve_chapter_meta(capture_dir, pages)
+        lang_dir, series_slug, ch_tag, category = _resolve_chapter_meta(capture_dir, pages)
         org_ch_dir = RAW_ORGANIZED_ROOT / lang_dir / series_slug / ch_tag
         org_ch_dir.mkdir(parents=True, exist_ok=True)
         raw_dir_rel = org_ch_dir.relative_to(DATASET_ROOT).as_posix()
@@ -432,13 +455,14 @@ def collect_from_chapter(
                     save_image_safe(crop_img, str(crop_out))
                     org_rec_lines.append(f"ocr_rec/{crop_rel}\t{txt}")
                     if ar_tr:
-                        org_tr_lines.append(json.dumps({"src": txt, "ar": ar_tr, "script": script}, ensure_ascii=False))
+                        org_tr_lines.append(json.dumps({"src": txt, "ar": ar_tr, "script": script, "category": category}, ensure_ascii=False))
 
                     entry = {
                         "id": sid,
                         "folder": folder,
                         "series": series_slug,
                         "chapter": ch_tag,
+                        "category": category,
                         "raw_dir": raw_dir_rel,
                         "page_name": img_name,
                         "page_idx": p_i,
@@ -617,13 +641,24 @@ def get_dataset_folders_set() -> set:
     return set(folders)
 
 
-def get_dataset_summary(limit: int = 120, script: str = "all", series: str = "all", chapter_folder: str = "all") -> dict:
+def get_dataset_summary(
+    limit: int = 120,
+    script: str = "all",
+    series: str = "all",
+    chapter_folder: str = "all",
+    category: str = "all",
+) -> dict:
     idx = _load_index()
     all_samples = idx.get("samples", [])
     det_pages = idx.get("det_pages", {})
     sc_filter = normalize_script_filter(script)
     series_filter = (series or "all").strip()
     ch_filter = (chapter_folder or "all").strip()
+    cat_filter_raw = (category or "all").strip().lower()
+    cat_filter = "all" if cat_filter_raw in ("", "all") else category_key_for_stats(cat_filter_raw)
+    from core.library_series import get_series_category_map, normalize_series_key
+
+    series_cat_map = get_series_category_map()
 
     def _norm_sample_series(s: dict) -> tuple:
         f = s.get("folder", "unknown")
@@ -634,6 +669,12 @@ def get_dataset_summary(limit: int = 120, script: str = "all", series: str = "al
             if not ch_tag or ch_tag == "ch":
                 ch_tag = ch_parsed
         return f, ser, ch_tag or "ch01"
+
+    def _norm_sample_cat(s: dict, ser: str) -> str:
+        c = normalize_category(s.get("category"), strict=False)
+        if c:
+            return c
+        return series_cat_map.get(normalize_series_key(ser), "")
 
     by_script: Dict[str, int] = {}
     series_map: Dict[str, dict] = {}
@@ -665,17 +706,35 @@ def get_dataset_summary(limit: int = 120, script: str = "all", series: str = "al
             continue
         if ch_filter != "all" and f != ch_filter:
             continue
-        filtered_samples.append(s)
+        s_cat = _norm_sample_cat(s, ser)
+        if cat_filter != "all" and category_key_for_stats(s_cat) != cat_filter:
+            continue
+        filtered_samples.append((s, s_cat))
 
     by_chapter: Dict[str, dict] = {}
     unique_bubbles = set()
     tr_count = 0
     matching_folders = set()
 
-    for s in filtered_samples:
+    for s, s_cat in filtered_samples:
         f, ser, ch_tag = _norm_sample_series(s)
         matching_folders.add(f)
-        ch = by_chapter.setdefault(f, {"folder": f, "series": ser, "chapter": ch_tag, "crops": 0, "bubbles": 0, "pages": 0, "tr_pairs": 0, "_bset": set()})
+        ch = by_chapter.setdefault(
+            f,
+            {
+                "folder": f,
+                "series": ser,
+                "chapter": ch_tag,
+                "category": s_cat,
+                "crops": 0,
+                "bubbles": 0,
+                "pages": 0,
+                "tr_pairs": 0,
+                "_bset": set(),
+            },
+        )
+        if s_cat and not ch.get("category"):
+            ch["category"] = s_cat
         ch["crops"] += 1
         b_key = (f, s.get("page_name", ""), s.get("bubble_id", s.get("id")))
         unique_bubbles.add(b_key)
@@ -687,7 +746,7 @@ def get_dataset_summary(limit: int = 120, script: str = "all", series: str = "al
     det_count = 0
     for dp in det_pages.values():
         f = dp.get("folder", "unknown")
-        if (sc_filter != "all" or series_filter != "all" or ch_filter != "all") and f not in matching_folders:
+        if (sc_filter != "all" or series_filter != "all" or ch_filter != "all" or cat_filter != "all") and f not in matching_folders:
             continue
         det_count += 1
         if f in by_chapter:
@@ -705,10 +764,11 @@ def get_dataset_summary(limit: int = 120, script: str = "all", series: str = "al
 
     samples_rev = list(reversed(filtered_samples))
     normalized_samples = []
-    for s in samples_rev[:limit]:
+    for s, s_cat in samples_rev[:limit]:
         txt = s.get("text") or s.get("ground_truth") or ""
         normalized_samples.append({
             **s,
+            "category": s_cat,
             "lang": s.get("lang") or _script_to_ui_lang(s.get("script", "korean")),
             "ocr_text": s.get("ocr_text", txt),
             "ground_truth": s.get("ground_truth", txt),
@@ -717,7 +777,7 @@ def get_dataset_summary(limit: int = 120, script: str = "all", series: str = "al
         })
 
     by_lang = _compute_by_lang(all_samples)
-    verified_count = sum(1 for s in filtered_samples if s.get("verified"))
+    verified_count = sum(1 for s, _ in filtered_samples if s.get("verified"))
 
     return {
         "ok": True,
@@ -814,6 +874,9 @@ def sync_manual_edits_to_dataset(captures_root: Path) -> dict:
         chapters_scanned = 0
         manual_unique: Dict[tuple, dict] = {}
         added = 0
+        from core.library_series import get_series_category_map, normalize_series_key
+
+        series_cat_map = get_series_category_map()
 
         if captures_root.exists():
             for d in sorted(captures_root.iterdir()):
@@ -834,6 +897,10 @@ def sync_manual_edits_to_dataset(captures_root: Path) -> dict:
                 except Exception:
                     continue
                 chapters_scanned += 1
+                ch_cat = normalize_category(meta.get("category"), strict=False)
+                if not ch_cat:
+                    series_name = str(meta.get("series") or meta.get("title") or d.name).strip()
+                    ch_cat = series_cat_map.get(normalize_series_key(series_name), "")
 
                 for page in pages:
                     if not isinstance(page, dict):
@@ -856,6 +923,7 @@ def sync_manual_edits_to_dataset(captures_root: Path) -> dict:
                             "ar": ar,
                             "script": sc,
                             "folder": d.name,
+                            "category": ch_cat,
                             "source": "manual_edit",
                         }
                         if key not in manual_unique:
@@ -863,6 +931,8 @@ def sync_manual_edits_to_dataset(captures_root: Path) -> dict:
                         if key not in existing_records:
                             existing_records[key] = rec
                             added += 1
+                        elif ch_cat and not normalize_category(existing_records[key].get("category"), strict=False):
+                            existing_records[key]["category"] = ch_cat
 
         all_lines = [json.dumps(rec, ensure_ascii=False) for rec in existing_records.values()]
         by_script: Dict[str, List[str]] = {"korean": [], "ch": [], "en": []}
@@ -884,6 +954,196 @@ def sync_manual_edits_to_dataset(captures_root: Path) -> dict:
             "chapters_scanned": chapters_scanned,
             "path": str(pairs_path),
         }
+
+
+def get_category_progress(
+    captures_root: Path,
+    auto_dataset_dir: Optional[Path] = None,
+) -> dict:
+    """Compute live (category, lang) chapter & unique series progress for Library and Dataset."""
+    categories = get_category_definitions()
+    targets = get_target_totals()
+    all_cat_keys = [c["id"] for c in categories] + [UNCATEGORIZED_ID]
+    from core.library_series import get_series_category_map, normalize_series_key
+
+    series_cat_map = get_series_category_map()
+
+    def _new_matrix() -> Dict[str, dict]:
+        return {
+            ck: {
+                "chapters": {"kr": 0, "cn": 0, "en": 0, "total": 0},
+                "series": {"kr": 0, "cn": 0, "en": 0, "total": 0},
+            }
+            for ck in all_cat_keys
+        }
+
+    def _new_series_sets() -> Dict[str, Dict[str, set]]:
+        return {ck: {"kr": set(), "cn": set(), "en": set(), "all": set()} for ck in all_cat_keys}
+
+    lib_matrix = _new_matrix()
+    lib_series = _new_series_sets()
+    lib_all_series: Dict[str, set] = {"kr": set(), "cn": set(), "en": set(), "all": set()}
+    lib_ch_totals = {"kr": 0, "cn": 0, "en": 0, "total": 0}
+
+    if captures_root and captures_root.exists():
+        for d in sorted(captures_root.iterdir()):
+            if not d.is_dir():
+                continue
+            meta_p = d / "chapter_info.json"
+            meta = {}
+            if meta_p.exists():
+                try:
+                    loaded = vault.read_json_locked(meta_p, {})
+                    if isinstance(loaded, dict):
+                        meta = loaded
+                except Exception:
+                    meta = {}
+            series_slug, _ch_tag = extract_series_and_chapter(d.name, meta)
+            raw_series = str(meta.get("series") or meta.get("title") or d.name).strip()
+            cat_raw = normalize_category(meta.get("category"), strict=False) or series_cat_map.get(
+                normalize_series_key(raw_series), ""
+            )
+            ck = category_key_for_stats(cat_raw)
+            lg = _lang_to_quota_key(meta.get("lang") or "kr")
+            lib_matrix[ck]["chapters"][lg] += 1
+            lib_matrix[ck]["chapters"]["total"] += 1
+            lib_ch_totals[lg] += 1
+            lib_ch_totals["total"] += 1
+            s_key = normalize_series_key(raw_series) or series_slug
+            lib_series[ck][lg].add(s_key)
+            lib_series[ck]["all"].add(s_key)
+            lib_all_series[lg].add(s_key)
+            lib_all_series["all"].add(s_key)
+
+    ds_matrix = _new_matrix()
+    ds_series = _new_series_sets()
+    ds_all_series: Dict[str, set] = {"kr": set(), "cn": set(), "en": set(), "all": set()}
+    ds_ch_totals = {"kr": 0, "cn": 0, "en": 0, "total": 0}
+    seen_ds_keys: set = set()
+
+    # 1. Count unique chapters indexed in samples.json
+    idx = _load_index()
+    samples_by_folder: Dict[str, dict] = {}
+    for s in idx.get("samples", []):
+        folder = str(s.get("folder") or "").strip()
+        if not folder:
+            continue
+        existing = samples_by_folder.get(folder)
+        if existing is None or (not existing.get("category") and s.get("category")):
+            samples_by_folder[folder] = s
+
+    for folder, s in samples_by_folder.items():
+        meta = {}
+        if captures_root and captures_root.exists():
+            meta_p = captures_root / folder / "chapter_info.json"
+            if meta_p.exists():
+                try:
+                    loaded = vault.read_json_locked(meta_p, {})
+                    if isinstance(loaded, dict):
+                        meta = loaded
+                except Exception:
+                    meta = {}
+        series_slug, ch_tag = extract_series_and_chapter(folder, meta)
+        raw_series = str(meta.get("series") or s.get("series") or meta.get("title") or folder).strip()
+        cat_raw = (
+            normalize_category(s.get("category"), strict=False)
+            or normalize_category(meta.get("category"), strict=False)
+            or series_cat_map.get(normalize_series_key(raw_series), "")
+        )
+        ck = category_key_for_stats(cat_raw)
+        lg = _lang_to_quota_key(s.get("script") or meta.get("lang") or "kr")
+        dedupe_key = (normalize_series_key(raw_series) or series_slug, ch_tag)
+        seen_ds_keys.add(dedupe_key)
+        ds_matrix[ck]["chapters"][lg] += 1
+        ds_matrix[ck]["chapters"]["total"] += 1
+        ds_ch_totals[lg] += 1
+        ds_ch_totals["total"] += 1
+        s_key = dedupe_key[0]
+        ds_series[ck][lg].add(s_key)
+        ds_series[ck]["all"].add(s_key)
+        ds_all_series[lg].add(s_key)
+        ds_all_series["all"].add(s_key)
+
+    # 2. Count auto-collector ZIP archives (avoiding double-counting same series+chapter)
+    if auto_dataset_dir and auto_dataset_dir.exists():
+        for s_dir in sorted(auto_dataset_dir.iterdir()):
+            if not s_dir.is_dir():
+                continue
+            for zf_path in sorted(s_dir.glob("*.zip")):
+                meta = {}
+                try:
+                    with zipfile.ZipFile(zf_path, "r") as zf:
+                        if "chapter_info.json" in zf.namelist():
+                            loaded = json.loads(zf.read("chapter_info.json").decode("utf-8"))
+                            if isinstance(loaded, dict):
+                                meta = loaded
+                except Exception:
+                    meta = {}
+                raw_series = str(meta.get("series") or s_dir.name).strip()
+                series_slug, ch_tag = extract_series_and_chapter(zf_path.stem, meta)
+                s_key = normalize_series_key(raw_series) or series_slug
+                dedupe_key = (s_key, ch_tag)
+                if dedupe_key in seen_ds_keys:
+                    continue
+                seen_ds_keys.add(dedupe_key)
+                cat_raw = normalize_category(meta.get("category"), strict=False) or series_cat_map.get(s_key, "")
+                ck = category_key_for_stats(cat_raw)
+                lg = _lang_to_quota_key(meta.get("lang") or "kr")
+                ds_matrix[ck]["chapters"][lg] += 1
+                ds_matrix[ck]["chapters"]["total"] += 1
+                ds_ch_totals[lg] += 1
+                ds_ch_totals["total"] += 1
+                ds_series[ck][lg].add(s_key)
+                ds_series[ck]["all"].add(s_key)
+                ds_all_series[lg].add(s_key)
+                ds_all_series["all"].add(s_key)
+
+    for ck in all_cat_keys:
+        lib_matrix[ck]["series"] = {
+            "kr": len(lib_series[ck]["kr"]),
+            "cn": len(lib_series[ck]["cn"]),
+            "en": len(lib_series[ck]["en"]),
+            "total": len(lib_series[ck]["all"]),
+        }
+        ds_matrix[ck]["series"] = {
+            "kr": len(ds_series[ck]["kr"]),
+            "cn": len(ds_series[ck]["cn"]),
+            "en": len(ds_series[ck]["en"]),
+            "total": len(ds_series[ck]["all"]),
+        }
+
+    total_target = max(1, targets["total"])
+    return {
+        "ok": True,
+        "categories": categories,
+        "library_matrix": lib_matrix,
+        "dataset_matrix": ds_matrix,
+        "totals": {
+            "targets": targets,
+            "library": {
+                "chapters": lib_ch_totals,
+                "series": {
+                    "kr": len(lib_all_series["kr"]),
+                    "cn": len(lib_all_series["cn"]),
+                    "en": len(lib_all_series["en"]),
+                    "total": len(lib_all_series["all"]),
+                },
+                "uncategorized_chapters": lib_matrix[UNCATEGORIZED_ID]["chapters"]["total"],
+                "pct": round((lib_ch_totals["total"] / total_target) * 100, 1),
+            },
+            "dataset": {
+                "chapters": ds_ch_totals,
+                "series": {
+                    "kr": len(ds_all_series["kr"]),
+                    "cn": len(ds_all_series["cn"]),
+                    "en": len(ds_all_series["en"]),
+                    "total": len(ds_all_series["all"]),
+                },
+                "uncategorized_chapters": ds_matrix[UNCATEGORIZED_ID]["chapters"]["total"],
+                "pct": round((ds_ch_totals["total"] / total_target) * 100, 1),
+            },
+        },
+    }
 
 
 def build_dataset_zip_bytes(script: str = "all") -> bytes:

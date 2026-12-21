@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, Response
 
 import dataset_manager as dm
+from core.categories import normalize_category
 from core.config import AUTO_DATASET_DIR, CAPTURES_DIR, DEFAULT_UA, VALID_IMG_EXTS
 from core.http_images import fetch_image_bytes_smart, infer_referer
 from core.models import (
@@ -73,6 +74,7 @@ def _auto_collect_ocr_and_compress(
         "series": req.series or series_slug,
         "chapter": req.chapter,
         "lang": ocr_lang,
+        "category": req.category,
         "total_pages": len(pages),
         "total_bubbles": total_bubbles,
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -111,6 +113,7 @@ def _auto_collect_ocr_and_compress(
         "ok": True,
         "series": series_slug,
         "filename": zip_out.name,
+        "category": req.category,
         "total_pages": len(pages),
         "total_bubbles": total_bubbles,
         "zip_bytes": zip_out.stat().st_size,
@@ -202,6 +205,7 @@ def auto_collect_list():
                 "title": meta.get("title", zf_path.stem),
                 "chapter": meta.get("chapter", zf_path.stem),
                 "lang": meta.get("lang", "?"),
+                "category": normalize_category(meta.get("category"), strict=False),
                 "total_pages": meta.get("total_pages", 0),
                 "total_bubbles": meta.get("total_bubbles", 0),
                 "size_mb": round(sz / (1024 * 1024), 2),
@@ -228,8 +232,19 @@ def auto_collect_delete(series: str, filename: str):
 
 
 @router.get("/api/dataset/stats")
-async def dataset_stats(limit: int = 120, script: str = "all", series: str = "all", chapter_folder: str = "all"):
-    return await asyncio.to_thread(dm.get_dataset_summary, limit, script, series, chapter_folder)
+async def dataset_stats(
+    limit: int = 120,
+    script: str = "all",
+    series: str = "all",
+    chapter_folder: str = "all",
+    category: str = "all",
+):
+    return await asyncio.to_thread(dm.get_dataset_summary, limit, script, series, chapter_folder, category)
+
+
+@router.get("/api/dataset/category-progress")
+async def dataset_category_progress():
+    return await asyncio.to_thread(dm.get_category_progress, CAPTURES_DIR, AUTO_DATASET_DIR)
 
 
 def _write_collect_pages_sync(target_dir: Path, save_target: Path, pages: list) -> None:

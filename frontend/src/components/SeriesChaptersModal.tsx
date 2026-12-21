@@ -36,6 +36,12 @@ import {
 } from '../utils/extensionBridge';
 import { toConcretePipelineLang } from '../utils/lang';
 import {
+  DATASET_CATEGORIES,
+  normalizeCategoryId,
+  UNCATEGORIZED_LABEL,
+  type CategoryOrEmpty,
+} from '../utils/categories';
+import {
   applyGroupFilter,
   buildImportedChapterMatcher,
   extractAvailableGroups,
@@ -103,6 +109,7 @@ export function SeriesChaptersModal({
   const [selectedGroup, setSelectedGroup] = useState('auto');
   const [rangeInput, setRangeInput] = useState('');
   const [hideImported, setHideImported] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState<CategoryOrEmpty>('');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const forceRefreshRef = useRef(false);
   const [extPhase, setExtPhase] = useState<ExtFetchPhase>({ phase: 'idle', message: '' });
@@ -116,7 +123,12 @@ export function SeriesChaptersModal({
     setImportedChapterKeys([]);
     setExtPhase({ phase: 'idle', message: '' });
     forceRefreshRef.current = false;
-  }, [series?.url, series?.title]);
+    const targetName = (series?.title || '').trim().toLowerCase();
+    const matched = targetName
+      ? libraryGroups.find((g) => g.name.trim().toLowerCase() === targetName)
+      : undefined;
+    setSelectedCategory(normalizeCategoryId(matched?.category));
+  }, [series?.url, series?.title, libraryGroups]);
 
   useEffect(() => {
     if (!series) {
@@ -341,6 +353,7 @@ export function SeriesChaptersModal({
         series: series.title,
         chapter: ch.chapter,
         lang: pipelineLang,
+        category: selectedCategory || undefined,
         coverUrl: series.cover || undefined,
         extensionInstalled: extVersion.installed || isWebtoonSnapInstalled(),
         onProgress: (st) => {
@@ -455,6 +468,7 @@ export function SeriesChaptersModal({
           series: series.title,
           chapter: ch.chapter,
           lang: pipelineLang,
+          category: selectedCategory || undefined,
           coverUrl: series.cover || undefined,
           extensionInstalled: extVersion.installed || isWebtoonSnapInstalled(),
           onProgress: (st) => {
@@ -583,6 +597,23 @@ export function SeriesChaptersModal({
               {visibleChapters.length}/{chaptersData.chapters.length} chapitres
             </span>
           )}
+
+          <label className="inline-flex items-center gap-1.5 ml-auto text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            <span>Catégorie</span>
+            <select
+              aria-label="Catégorie dataset"
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(normalizeCategoryId(e.target.value))}
+              className="px-2 py-1 rounded-md border border-slate-200 dark:border-[#2a3147] bg-white dark:bg-[#131722] text-slate-800 dark:text-slate-100 text-[11px] font-medium"
+            >
+              <option value="">{UNCATEGORIZED_LABEL}</option>
+              {DATASET_CATEGORIES.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.label}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-3">

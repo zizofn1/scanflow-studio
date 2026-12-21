@@ -1,9 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, CheckCircle2, Database, Download, Loader2, RefreshCw, Trash2 } from 'lucide-react';
-import type { DatasetSample, DatasetStats, LangCode } from '../types/scanflow';
+import { AlertTriangle, Check, CheckCircle2, Database, Download, Loader2, RefreshCw, Trash2 } from 'lucide-react';
+import type {
+  DatasetCategoryProgressResponse,
+  DatasetSample,
+  DatasetStats,
+  LangCode,
+} from '../types/scanflow';
 import { LANG_FILTER_OPTIONS } from '../utils/lang';
 import {
+  DATASET_CATEGORIES,
+  getCategoryMeta,
+  normalizeCategoryId,
+  UNCATEGORIZED_ID,
+  UNCATEGORIZED_LABEL,
+  type CategoryFilterValue,
+} from '../utils/categories';
+import {
   deleteDatasetSample,
+  fetchDatasetCategoryProgress,
   fetchDatasetStats,
   getDatasetExportUrl,
   syncManualEditsToDataset,
@@ -11,7 +25,7 @@ import {
 } from '../services/api';
 import { AutoCollectorTab } from './AutoCollectorTab';
 
-export type DatasetTab = 'crops' | 'auto-collector';
+export type DatasetTab = 'crops' | 'quotas' | 'auto-collector';
 
 const PAGE_SIZE = 50;
 
@@ -26,6 +40,10 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
   const [stats, setStats] = useState<DatasetStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [langFilter, setLangFilter] = useState<'ALL' | LangCode>('ALL');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilterValue>('ALL');
+  const [quotaData, setQuotaData] = useState<DatasetCategoryProgressResponse | null>(null);
+  const [quotaLoading, setQuotaLoading] = useState(false);
+  const [quotaSource, setQuotaSource] = useState<'library' | 'dataset'>('dataset');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [draftTexts, setDraftTexts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -56,19 +74,44 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
     }
   };
 
+  const loadQuotaProgress = async () => {
+    setQuotaLoading(true);
+    try {
+      const data = await fetchDatasetCategoryProgress();
+      setQuotaData(data);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load category quota progress.';
+      onLog('Dataset', msg, 'error');
+      onNotify('Quota Error', msg, 'error');
+    } finally {
+      setQuotaLoading(false);
+    }
+  };
+
   useEffect(() => {
     loadStats();
+    void loadQuotaProgress();
   }, []);
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [langFilter]);
+  }, [langFilter, categoryFilter]);
 
   const visibleSamples = useMemo(() => {
     if (!stats) return [];
-    if (langFilter === 'ALL') return stats.samples;
-    return stats.samples.filter((s) => s.lang === langFilter);
-  }, [langFilter, stats]);
+    return stats.samples.filter((s) => {
+      if (langFilter !== 'ALL' && s.lang !== langFilter) return false;
+      if (categoryFilter !== 'ALL') {
+        const norm = normalizeCategoryId(s.category);
+        if (categoryFilter === UNCATEGORIZED_ID) {
+          if (norm !== '') return false;
+        } else if (norm !== categoryFilter) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [langFilter, categoryFilter, stats]);
 
   const paginatedSamples = useMemo(
     () => visibleSamples.slice(0, visibleCount),
@@ -185,6 +228,20 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
             </button>
             <button
               type="button"
+              onClick={() => {
+                setActiveTab('quotas');
+                void loadQuotaProgress();
+              }}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                activeTab === 'quotas'
+                  ? 'bg-white dark:bg-[#22293e] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Suivi Catégories (1000 ch)
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('auto-collector')}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                 activeTab === 'auto-collector'
@@ -227,6 +284,207 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
 
       {activeTab === 'auto-collector' ? (
         <AutoCollectorTab onNotify={onNotify} onLog={onLog} />
+      ) : activeTab === 'quotas' ? (
+        <section className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                Suivi Catégories (Plan 1 000 chapitres — 200 séries × 5 ch)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Progression par catégorie et par langue (KR / CN / EN) vs objectifs par défaut.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex p-1 rounded-lg bg-slate-200/70 dark:bg-[#0b0d14] border border-slate-200 dark:border-[#23293a]">
+                <button
+                  type="button"
+                  onClick={() => setQuotaSource('library')}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                    quotaSource === 'library'
+                      ? 'bg-white dark:bg-[#22293e] text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Bibliothèque (captures)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuotaSource('dataset')}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                    quotaSource === 'dataset'
+                      ? 'bg-white dark:bg-[#22293e] text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Dataset
+                </button>
+              </div>
+              <button
+                type="button"
+                disabled={quotaLoading}
+                onClick={() => void loadQuotaProgress()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#23293a] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1a2030] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${quotaLoading ? 'animate-spin' : ''}`} />
+                <span>Actualiser</span>
+              </button>
+            </div>
+          </div>
+
+          {quotaData && (() => {
+            const matrix = quotaSource === 'library' ? quotaData.library_matrix : quotaData.dataset_matrix;
+            const srcTotals = quotaSource === 'library' ? quotaData.totals.library : quotaData.totals.dataset;
+            const targets = quotaData.totals.targets;
+            const uncatCount = srcTotals.uncategorized_chapters;
+            const overallPct = Math.min(100, srcTotals.pct);
+
+            return (
+              <div className="space-y-4">
+                <div className="rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] p-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-800 dark:text-slate-100">
+                      Progression globale ({quotaSource === 'library' ? 'Bibliothèque' : 'Dataset'}) :{' '}
+                      <span className="font-mono-tabular">{srcTotals.chapters.total} / {targets.total}</span> ch
+                      {' · '}
+                      <span className="font-mono-tabular text-slate-500 dark:text-slate-400">
+                        {srcTotals.series.total} séries
+                      </span>
+                    </span>
+                    <span className="font-mono-tabular font-bold text-indigo-600 dark:text-indigo-400">
+                      {srcTotals.pct}%
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-[#1a2030] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-indigo-600 transition-all"
+                      style={{ width: `${overallPct}%` }}
+                    />
+                  </div>
+                  {uncatCount > 0 && (
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                      <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {uncatCount} chapitre(s) &laquo; {UNCATEGORIZED_LABEL} &raquo; — assignez une catégorie pour les comptabiliser dans le quota.
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-[#23293a] text-left text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        <th className="py-2 pr-3 font-semibold">Catégorie</th>
+                        <th className="py-2 px-2 font-semibold text-center">KR</th>
+                        <th className="py-2 px-2 font-semibold text-center">CN</th>
+                        <th className="py-2 px-2 font-semibold text-center">EN</th>
+                        <th className="py-2 px-2 font-semibold text-center">Total</th>
+                        <th className="py-2 px-2 font-semibold text-center">Séries</th>
+                        <th className="py-2 px-2 font-semibold text-center">Restant</th>
+                        <th className="py-2 pl-3 font-semibold w-36">Progression</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/70 dark:divide-[#1f2536]">
+                      {DATASET_CATEGORIES.map((cat) => {
+                        const row = matrix[cat.id];
+                        const cur = row?.chapters ?? { kr: 0, cn: 0, en: 0, total: 0 };
+                        const ser = row?.series ?? { kr: 0, cn: 0, en: 0, total: 0 };
+                        const pct = Math.min(100, Math.round((cur.total / Math.max(1, cat.targets.total)) * 100));
+                        const rem = Math.max(0, cat.targets.total - cur.total);
+                        return (
+                          <tr key={cat.id} className="hover:bg-slate-50/70 dark:hover:bg-[#181d2b]">
+                            <td className="py-2.5 pr-3 font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                              <span className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-semibold ${cat.badgeClass}`}>
+                                {cat.label}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-mono-tabular text-slate-700 dark:text-slate-200">
+                              {cur.kr} <span className="text-slate-400">/ {cat.targets.kr}</span>
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-mono-tabular text-slate-700 dark:text-slate-200">
+                              {cur.cn} <span className="text-slate-400">/ {cat.targets.cn}</span>
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-mono-tabular text-slate-700 dark:text-slate-200">
+                              {cur.en} <span className="text-slate-400">/ {cat.targets.en}</span>
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-mono-tabular font-bold text-slate-900 dark:text-white">
+                              {cur.total} <span className="text-slate-400 font-normal">/ {cat.targets.total}</span>
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-mono-tabular text-slate-500 dark:text-slate-400">
+                              {ser.total}
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-mono-tabular text-slate-600 dark:text-slate-300">
+                              {rem}
+                            </td>
+                            <td className="py-2.5 pl-3">
+                              <div className="flex items-center gap-2">
+                                <div className="flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-[#1a2030] overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full ${cat.barClass} transition-all`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                                <span className="text-[11px] font-mono-tabular w-9 text-right text-slate-500 dark:text-slate-400">
+                                  {pct}%
+                                </span>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {uncatCount > 0 && (() => {
+                        const row = matrix[UNCATEGORIZED_ID];
+                        const cur = row?.chapters ?? { kr: 0, cn: 0, en: 0, total: 0 };
+                        const ser = row?.series ?? { kr: 0, cn: 0, en: 0, total: 0 };
+                        return (
+                          <tr className="bg-amber-500/5">
+                            <td className="py-2.5 pr-3 font-semibold text-amber-700 dark:text-amber-300">
+                              {UNCATEGORIZED_LABEL}
+                            </td>
+                            <td className="py-2.5 px-2 text-center font-mono-tabular">{cur.kr}</td>
+                            <td className="py-2.5 px-2 text-center font-mono-tabular">{cur.cn}</td>
+                            <td className="py-2.5 px-2 text-center font-mono-tabular">{cur.en}</td>
+                            <td className="py-2.5 px-2 text-center font-mono-tabular font-bold">{cur.total}</td>
+                            <td className="py-2.5 px-2 text-center font-mono-tabular">{ser.total}</td>
+                            <td className="py-2.5 px-2 text-center font-mono-tabular text-slate-400">—</td>
+                            <td className="py-2.5 pl-3 text-[11px] text-amber-600 dark:text-amber-400">À classer</td>
+                          </tr>
+                        );
+                      })()}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t-2 border-slate-200 dark:border-[#23293a] font-bold text-slate-900 dark:text-white">
+                        <td className="py-2.5 pr-3">Total</td>
+                        <td className="py-2.5 px-2 text-center font-mono-tabular">
+                          {srcTotals.chapters.kr} <span className="text-slate-400 font-normal">/ {targets.kr}</span>
+                        </td>
+                        <td className="py-2.5 px-2 text-center font-mono-tabular">
+                          {srcTotals.chapters.cn} <span className="text-slate-400 font-normal">/ {targets.cn}</span>
+                        </td>
+                        <td className="py-2.5 px-2 text-center font-mono-tabular">
+                          {srcTotals.chapters.en} <span className="text-slate-400 font-normal">/ {targets.en}</span>
+                        </td>
+                        <td className="py-2.5 px-2 text-center font-mono-tabular">
+                          {srcTotals.chapters.total} <span className="text-slate-400 font-normal">/ {targets.total}</span>
+                        </td>
+                        <td className="py-2.5 px-2 text-center font-mono-tabular">{srcTotals.series.total}</td>
+                        <td className="py-2.5 px-2 text-center font-mono-tabular">
+                          {Math.max(0, targets.total - srcTotals.chapters.total)}
+                        </td>
+                        <td className="py-2.5 pl-3 font-mono-tabular text-right">{srcTotals.pct}%</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
+
+          {!quotaData && quotaLoading && (
+            <div className="py-10 text-center text-xs text-slate-500">Chargement du suivi catégories...</div>
+          )}
+        </section>
       ) : (
         <>
           {/* Stats Strip */}
@@ -275,22 +533,39 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
       )}
 
       {/* Filter Bar */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="inline-flex p-1 rounded-lg bg-slate-200/70 dark:bg-[#131722] border border-slate-200 dark:border-[#23293a]">
-          {LANG_FILTER_OPTIONS.map((lang) => (
-            <button
-              key={lang}
-              type="button"
-              onClick={() => setLangFilter(lang)}
-              className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors ${
-                langFilter === lang
-                  ? 'bg-white dark:bg-[#22293e] text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {lang === 'ALL' ? 'All Languages' : lang}
-            </button>
-          ))}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex p-1 rounded-lg bg-slate-200/70 dark:bg-[#131722] border border-slate-200 dark:border-[#23293a]">
+            {LANG_FILTER_OPTIONS.map((lang) => (
+              <button
+                key={lang}
+                type="button"
+                onClick={() => setLangFilter(lang)}
+                className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors ${
+                  langFilter === lang
+                    ? 'bg-white dark:bg-[#22293e] text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {lang === 'ALL' ? 'All Languages' : lang}
+              </button>
+            ))}
+          </div>
+
+          <select
+            aria-label="Filter dataset samples by category"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value as CategoryFilterValue)}
+            className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] text-slate-700 dark:text-slate-200"
+          >
+            <option value="ALL">Catégorie: Toutes</option>
+            <option value={UNCATEGORIZED_ID}>{UNCATEGORIZED_LABEL}</option>
+            {DATASET_CATEGORIES.map((cat) => (
+              <option key={cat.id} value={cat.id}>
+                {cat.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         <span className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400">
@@ -331,7 +606,7 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
               {/* Ground truth editor */}
               <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                     <span className="truncate font-medium">
                       {sample.series} · {sample.chapter}
                     </span>
@@ -339,6 +614,15 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
                       {sample.lang} · {Math.round(sample.confidence * 100)}%
                     </span>
                   </div>
+                  {(() => {
+                    const catMeta = getCategoryMeta(sample.category);
+                    if (!catMeta) return null;
+                    return (
+                      <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold ${catMeta.badgeClass}`}>
+                        {catMeta.shortLabel}
+                      </span>
+                    );
+                  })()}
 
                   <label className="block">
                     <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">

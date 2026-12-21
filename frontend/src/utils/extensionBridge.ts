@@ -328,6 +328,7 @@ export interface ExtractAndImportParams {
   series: string;
   chapter: string;
   lang: string;
+  category?: string;
   coverUrl?: string;
   extensionInstalled: boolean;
   onProgress?: (status: ExtExtractProgress & { via: 'backend' | 'extension' }) => void;
@@ -361,6 +362,7 @@ function buildExtensionCaptureSummary(
     title: params.title,
     series: params.series,
     chapter: params.chapter,
+    category: params.category || '',
     url: params.url,
     lang: params.lang,
     image_count: imageCount,
@@ -403,6 +405,7 @@ export async function extractAndImportChapter(
       lang: params.lang,
       series: params.series,
       chapter: params.chapter,
+      category: params.category || undefined,
       cover_url: params.coverUrl || undefined,
       referer,
       images: imageUrls.map((u) => ({ url: u })),

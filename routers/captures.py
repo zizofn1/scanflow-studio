@@ -29,12 +29,14 @@ import dataset_manager as dm
 import gdrive_sync
 import vault
 from core.captures_cache import get_captures_list, invalidate_captures_cache
+from core.categories import normalize_category
 from core.config import CAPTURES_DIR, DEFAULT_UA, THUMBS_CACHE_DIR, VALID_IMG_EXTS
 from core.http_images import fetch_image_bytes_smart, infer_referer
-from core.library_series import resolve_series_cover_path, upsert_series_from_chapter_dir
+from core.library_series import get_series_category, resolve_series_cover_path, upsert_series_from_chapter_dir
 from core.models import (
     BubblesUpdateRequest,
     CapturePayload,
+    ChapterCategoryUpdateRequest,
     ImportChapterRequest,
     ImportImageItem,
     ReimportChapterImagesRequest,
@@ -185,6 +187,13 @@ def receive_capture(payload: CapturePayload):
             meta["series"] = payload.series
         if payload.chapter and not meta.get("chapter"):
             meta["chapter"] = payload.chapter
+        eff_cat = (
+            payload.category
+            or normalize_category(meta.get("category"), strict=False)
+            or get_series_category(payload.series or str(meta.get("series") or payload.title or ""))
+        )
+        if eff_cat:
+            meta["category"] = eff_cat
         if norm_cover and not meta.get("cover_url"):
             meta["cover_url"] = norm_cover
         if norm_cover and not meta.get("_cover_attempted"):
@@ -322,13 +331,15 @@ def _finalize_import_sync(
     req: ImportChapterRequest,
     saved_files: list,
     images_integrity: dict,
-) -> tuple[str | None, bool, bool]:
+) -> tuple[str | None, bool, bool, str]:
+    eff_cat = req.category or get_series_category(req.series or req.title)
     meta_out = {
         "title": req.title,
         "url": req.url,
         "lang": req.lang,
         "series": req.series,
         "chapter": req.chapter,
+        "category": eff_cat,
         "files": saved_files,
         "images_integrity": images_integrity,
     }
@@ -346,7 +357,7 @@ def _finalize_import_sync(
     is_locked = (target_dir / vault.VAULT_FILENAME).exists()
     gdrive_ok = gdrive_sync.is_authorized()
     invalidate_captures_cache(folder, CAPTURES_DIR)
-    return cover_url_out, is_locked, gdrive_ok
+    return cover_url_out, is_locked, gdrive_ok, eff_cat
 
 
 @router.post("/api/chapters/import")
@@ -385,7 +396,7 @@ async def import_chapter(req: ImportChapterRequest):
         verify_chapter_images_integrity, target_dir, requested_count, failed_count
     )
 
-    cover_url_out, is_locked, gdrive_ok = await asyncio.to_thread(
+    cover_url_out, is_locked, gdrive_ok, eff_cat = await asyncio.to_thread(
         _finalize_import_sync, target_dir, folder, req, saved_files, images_integrity
     )
 
@@ -401,6 +412,7 @@ async def import_chapter(req: ImportChapterRequest):
         "title": req.title or folder,
         "series": req.series or "",
         "chapter": req.chapter or "",
+        "category": eff_cat,
         "url": req.url or "",
         "lang": req.lang.value,
         "image_count": saved_count,
@@ -582,6 +594,14 @@ async def reimport_chapter_images(folder: str, req: ReimportChapterImagesRequest
     }
 
 
+def _resolve_effective_category(meta: dict, folder_name: str = "") -> str:
+    ch_cat = normalize_category(meta.get("category"), strict=False)
+    if ch_cat:
+        return ch_cat
+    series_name = str(meta.get("series") or meta.get("title") or folder_name).strip()
+    return get_series_category(series_name)
+
+
 def _build_capture_summary(d: Path) -> dict:
     all_files = vault.list_vault_files(d)
     imgs = sorted((Path(f).name for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
@@ -615,6 +635,7 @@ def _build_capture_summary(d: Path) -> dict:
         "title": meta.get("title", d.name),
         "series": meta.get("series", ""),
         "chapter": meta.get("chapter", ""),
+        "category": _resolve_effective_category(meta, d.name),
         "url": meta.get("url", ""),
         "lang": meta.get("lang", "korean"),
         "image_count": len(prep_imgs) if prep_imgs else len(imgs),
@@ -728,6 +749,9 @@ def get_capture_detail(folder: str):
         "ok": True,
         "folder": target_dir.name,
         "title": meta.get("title", target_dir.name),
+        "series": meta.get("series", ""),
+        "chapter": meta.get("chapter", ""),
+        "category": _resolve_effective_category(meta, target_dir.name),
         "url": meta.get("url", ""),
         "lang": meta.get("lang", "korean"),
         "using_prepared": use_prep,
@@ -738,6 +762,24 @@ def get_capture_detail(folder: str):
         "ocr_pages": ocr_pages,
         "translated_pages": translated_pages,
     }
+
+
+@router.put("/api/captures/{folder}/category")
+def update_capture_category(folder: str, req: ChapterCategoryUpdateRequest):
+    """Update the canonical dataset category for a single chapter."""
+    target_dir = resolve_capture_dir(folder)
+    meta_path = target_dir / "chapter_info.json"
+    with folder_lock(target_dir.name):
+        try:
+            meta = read_capture_json(meta_path, {}, raise_on_error=True) or {}
+        except StorageReadError as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to read chapter metadata: {exc}")
+        if not isinstance(meta, dict):
+            meta = {}
+        meta["category"] = req.category
+        vault.write_json_locked(meta_path, meta)
+    invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
+    return {"ok": True, "folder": target_dir.name, "category": req.category}
 
 
 @router.delete("/api/captures/{folder}")

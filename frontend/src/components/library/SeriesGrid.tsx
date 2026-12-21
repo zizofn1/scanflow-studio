@@ -1,6 +1,7 @@
 import { AlertTriangle, BookOpen, Heart, RefreshCw, Search } from 'lucide-react';
 import type { CaptureSummary, SeriesGroup, StudioViewMode } from '../../types/scanflow';
 import { CATALOG_TAG_TO_LIBRARY_LABEL, formatChapterLabel } from '../../utils/grouping';
+import { getCategoryMeta } from '../../utils/categories';
 import { getCaptureThumbUrl } from '../../services/api';
 import { CoverImage } from '../CoverImage';
 
@@ -117,6 +118,7 @@ export function SeriesGrid({
         const seriesTag =
           seriesTags[series.id] ||
           (series.catalogTag ? CATALOG_TAG_TO_LIBRARY_LABEL[series.catalogTag] || series.catalogTag : '');
+        const catMeta = getCategoryMeta(series.category);
         return (
           <article key={series.id} className="group flex flex-col relative">
             {/* Heart favorite button on poster corner */}
@@ -152,7 +154,7 @@ export function SeriesGrid({
               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-black/35 pointer-events-none" />
 
               {/* Top corner metadata */}
-              <div className="absolute top-2.5 left-2.5 right-10 flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-white">
+              <div className="absolute top-2.5 left-2.5 right-10 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold tracking-wide text-white">
                 <span className="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-sm font-mono-tabular">
                   {series.lang}
                 </span>
@@ -162,6 +164,13 @@ export function SeriesGrid({
                 {hasNew && (
                   <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-extrabold tracking-wider shadow-sm">
                     NEW{upd?.online_latest_ch ? ` · ${upd.online_latest_ch}` : ''}
+                  </span>
+                )}
+                {catMeta && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded border text-[9px] font-bold backdrop-blur-sm ${catMeta.badgeClass}`}
+                  >
+                    {catMeta.shortLabel}
                   </span>
                 )}
               </div>
