@@ -13,6 +13,7 @@ Folder layout under `data/training_dataset/`:
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -21,7 +22,7 @@ import time
 import uuid
 import zipfile
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 import cv2
 import numpy as np
@@ -45,11 +46,16 @@ DET_IMGS_DIR = DET_DIR / "images"
 TR_DIR = DATASET_ROOT / "translation"
 SAMPLES_INDEX = DATASET_ROOT / "samples.json"
 DATASET_CATEGORIES_MAP_PATH = Path("data") / "dataset_categories_map.json"
+_DEFAULT_AUTO_DATASET_DIR = Path("data") / "auto_dataset"
+_DEFAULT_DRIVE_INDEX_PATH = Path("data") / "auto_dataset_drive_index.json"
+AUTO_DATASET_DRIVE_INDEX_PATH = _DEFAULT_DRIVE_INDEX_PATH
 MIN_VALID_ARCHIVE_BYTES = 10 * 1024
 
 _INDEX_LOCK = threading.RLock()
 _CATEGORIES_MAP_LOCK = threading.RLock()
+_DRIVE_INDEX_LOCK = threading.RLock()
 _LANG_PREFIX_RE = re.compile(r"^(?:en|kr|cn|zh)[_\s-]+", re.I)
+_LOGGER = logging.getLogger(__name__)
 
 
 def ensure_dataset_dirs() -> None:
@@ -1103,6 +1109,8 @@ def sync_manual_edits_to_dataset(captures_root: Path) -> dict:
 def get_category_progress(
     captures_root: Path,
     auto_dataset_dir: Optional[Path] = None,
+    *,
+    drive_index_path: Optional[Path] = None,
 ) -> dict:
     """Compute live (category, lang) chapter & unique series progress for Library and Dataset."""
     categories = get_category_definitions()
@@ -1112,6 +1120,10 @@ def get_category_progress(
 
     series_cat_map = get_series_category_map()
     sidecar_entries = load_dataset_categories_map().get("entries", {})
+    drive_entries = load_auto_dataset_drive_index(
+        index_path=drive_index_path,
+        auto_dataset_dir=auto_dataset_dir,
+    ).get("entries", {})
 
     def _new_matrix() -> Dict[str, dict]:
         return {
@@ -1310,6 +1322,9 @@ def get_category_progress(
             ds_all_series["all"].add(s_key)
 
             item_id = dir_rel
+            rel_posix = zf_path.relative_to(auto_dataset_dir).as_posix()
+            d_entry = drive_entries.get(rel_posix)
+            is_drive_synced = bool(isinstance(d_entry, dict) and str(d_entry.get("drive_file_id") or "").strip())
             existing_item = ds_series_items[ck].get(item_id)
             if existing_item is None:
                 display_series = strip_series_lang_prefix(raw_series) or raw_series
@@ -1322,9 +1337,93 @@ def get_category_progress(
                     "from_v1": from_v1,
                     "source_type": "auto_v1" if from_v1 else "auto_direct",
                     "category": cat_raw,
+                    "drive_synced": is_drive_synced,
+                    "offloaded_chapters": 0,
                 }
             else:
                 existing_item["chapters"] += 1
+                if is_drive_synced:
+                    existing_item["drive_synced"] = True
+
+    # 3. Include verified Drive-offloaded entries (direct wins over v1/; deduplicated against local!)
+    if drive_entries:
+        direct_drive: List[tuple] = []
+        v1_drive: List[tuple] = []
+        for raw_rel, entry in sorted(drive_entries.items(), key=lambda kv: kv[0]):
+            if not isinstance(entry, dict):
+                continue
+            if not str(entry.get("drive_file_id") or "").strip():
+                continue
+            norm_rel = normalize_auto_rel_path(raw_rel)
+            if not norm_rel:
+                continue
+            if bool(entry.get("is_v1")) or _is_under_v1(norm_rel):
+                v1_drive.append((norm_rel, entry))
+            else:
+                direct_drive.append((norm_rel, entry))
+
+        for norm_rel, entry in (*direct_drive, *v1_drive):
+            rel_p = Path(norm_rel)
+            dir_rel = rel_p.parent.as_posix()
+            if dir_rel == ".":
+                dir_rel = ""
+            from_v1 = bool(entry.get("is_v1")) or _is_under_v1(dir_rel)
+            raw_series = str(entry.get("series") or rel_p.parent.name).strip()
+            s_key = (
+                str(entry.get("series_key") or "").strip()
+                or normalize_auto_series_key(raw_series)
+                or normalize_auto_series_key(rel_p.parent.name)
+            )
+            ch_raw = str(entry.get("chapter") or rel_p.stem).strip()
+            _, ch_tag = extract_series_and_chapter(ch_raw, {"chapter": ch_raw})
+            lg = _infer_archive_lang(rel_p.parent.name, {"lang": entry.get("lang", "kr"), "url": entry.get("source_url", "")})
+            dedupe_key = (s_key, lg, ch_tag)
+            if dedupe_key in seen_ds_keys:
+                continue
+            seen_ds_keys.add(dedupe_key)
+
+            manual_cat, auto_cat = _resolve_sidecar_category(sidecar_entries, dir_rel, s_key)
+            if manual_cat is not None:
+                cat_raw = manual_cat
+            else:
+                cat_raw = (
+                    normalize_category(entry.get("category"), strict=False)
+                    or series_cat_map.get(s_key, "")
+                    or (auto_cat or "")
+                )
+
+            ck = category_key_for_stats(cat_raw)
+            ds_matrix[ck]["chapters"][lg] += 1
+            ds_matrix[ck]["chapters"]["total"] += 1
+            ds_ch_totals[lg] += 1
+            ds_ch_totals["total"] += 1
+            ds_series[ck][lg].add(s_key)
+            ds_series[ck]["all"].add(s_key)
+            ds_all_series[lg].add(s_key)
+            ds_all_series["all"].add(s_key)
+
+            is_offloaded = str(entry.get("local_status") or "") == "offloaded_deleted"
+            item_id = dir_rel
+            existing_item = ds_series_items[ck].get(item_id)
+            if existing_item is None:
+                display_series = strip_series_lang_prefix(raw_series) or raw_series
+                ds_series_items[ck][item_id] = {
+                    "series": display_series,
+                    "series_key": s_key,
+                    "dir_rel": dir_rel,
+                    "lang": lg,
+                    "chapters": 1,
+                    "from_v1": from_v1,
+                    "source_type": "auto_v1" if from_v1 else "auto_direct",
+                    "category": cat_raw,
+                    "drive_synced": True,
+                    "offloaded_chapters": 1 if is_offloaded else 0,
+                }
+            else:
+                existing_item["chapters"] += 1
+                existing_item["drive_synced"] = True
+                if is_offloaded:
+                    existing_item["offloaded_chapters"] = int(existing_item.get("offloaded_chapters") or 0) + 1
 
     for ck in all_cat_keys:
         lib_matrix[ck]["series"] = {
@@ -1565,6 +1664,27 @@ def update_auto_series_category(
                             del entries[d_rel]
                             save_dataset_categories_map(smap)
 
+    # Sync matching direct entries in auto_dataset_drive_index.json (never touches v1/ ZIPs)
+    if target_series_keys or matched_direct_dirs:
+        didx_path = _resolve_drive_index_path(auto_dataset_dir=auto_dataset_dir)
+        with _DRIVE_INDEX_LOCK:
+            didx = load_auto_dataset_drive_index(index_path=didx_path, auto_dataset_dir=auto_dataset_dir)
+            d_entries = didx.get("entries", {})
+            d_changed = False
+            for rel_k, rec in d_entries.items():
+                if not isinstance(rec, dict):
+                    continue
+                if bool(rec.get("is_v1")) or _is_under_v1(rel_k):
+                    continue
+                rec_dir = Path(normalize_auto_rel_path(rel_k)).parent.as_posix()
+                rec_skey = str(rec.get("series_key") or "").strip() or normalize_auto_series_key(rec.get("series", ""))
+                if rec_dir in matched_direct_dirs or (rec_skey and rec_skey in target_series_keys):
+                    if normalize_category(rec.get("category"), strict=False) != norm_cat:
+                        rec["category"] = norm_cat
+                        d_changed = True
+            if d_changed:
+                save_auto_dataset_drive_index(didx, index_path=didx_path, auto_dataset_dir=auto_dataset_dir)
+
     # Sync matching entries in samples.json
     updated_samples = 0
     if target_series_keys:
@@ -1648,3 +1768,620 @@ def build_dataset_zip_bytes(script: str = "all") -> bytes:
                 if crop_rel and crop_p.is_file():
                     zf.write(crop_p, arcname=f"training_dataset/ocr_rec/{crop_rel}")
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# Google Drive Auto-Dataset Index & Safe Offload Engine
+# ---------------------------------------------------------------------------
+
+def normalize_auto_rel_path(rel_path: str) -> str:
+    """Normalize an auto_dataset archive relative path to forward slashes without leading/trailing '/'."""
+    return (rel_path or "").replace("\\", "/").strip("/")
+
+
+def _resolve_drive_index_path(
+    auto_dataset_dir: Optional[Path] = None,
+    index_path: Optional[Path] = None,
+) -> Path:
+    if index_path is not None:
+        return index_path
+    if AUTO_DATASET_DRIVE_INDEX_PATH != _DEFAULT_DRIVE_INDEX_PATH:
+        return AUTO_DATASET_DRIVE_INDEX_PATH
+    if auto_dataset_dir is not None:
+        try:
+            if auto_dataset_dir.resolve() != _DEFAULT_AUTO_DATASET_DIR.resolve():
+                return auto_dataset_dir.parent / "auto_dataset_drive_index.json"
+        except Exception:
+            pass
+    return AUTO_DATASET_DRIVE_INDEX_PATH
+
+
+def load_auto_dataset_drive_index(
+    index_path: Optional[Path] = None,
+    auto_dataset_dir: Optional[Path] = None,
+) -> dict:
+    """Load `data/auto_dataset_drive_index.json` under lock."""
+    target = _resolve_drive_index_path(auto_dataset_dir=auto_dataset_dir, index_path=index_path)
+    with _DRIVE_INDEX_LOCK:
+        if not target.exists():
+            return {"version": 1, "entries": {}}
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                entries = data.get("entries")
+                if not isinstance(entries, dict):
+                    entries = {}
+                return {"version": int(data.get("version") or 1), "entries": dict(entries)}
+        except Exception:
+            pass
+        return {"version": 1, "entries": {}}
+
+
+def save_auto_dataset_drive_index(
+    data: dict,
+    index_path: Optional[Path] = None,
+    auto_dataset_dir: Optional[Path] = None,
+) -> None:
+    """Atomically write `data/auto_dataset_drive_index.json` under lock."""
+    target = _resolve_drive_index_path(auto_dataset_dir=auto_dataset_dir, index_path=index_path)
+    payload = {
+        "version": int(data.get("version") or 1),
+        "entries": data.get("entries") if isinstance(data.get("entries"), dict) else {},
+    }
+    with _DRIVE_INDEX_LOCK:
+        _atomic_write_json(target, payload)
+
+
+def upsert_auto_dataset_drive_entry(
+    rel_path: str,
+    entry: dict,
+    *,
+    index_path: Optional[Path] = None,
+    auto_dataset_dir: Optional[Path] = None,
+) -> dict:
+    """Atomically insert or update a single archive entry in the Drive index."""
+    norm_rel = normalize_auto_rel_path(rel_path)
+    if not norm_rel:
+        raise ValueError("rel_path must not be empty")
+    target = _resolve_drive_index_path(auto_dataset_dir=auto_dataset_dir, index_path=index_path)
+    with _DRIVE_INDEX_LOCK:
+        data = load_auto_dataset_drive_index(index_path=target, auto_dataset_dir=auto_dataset_dir)
+        entries = data.setdefault("entries", {})
+        merged = dict(entries.get(norm_rel) or {})
+        merged.update(entry)
+        entries[norm_rel] = merged
+        save_auto_dataset_drive_index(data, index_path=target, auto_dataset_dir=auto_dataset_dir)
+        return merged
+
+
+def auto_dataset_chapter_exists(
+    auto_dataset_dir: Path,
+    series_slug: str,
+    ch_tag: str,
+    *,
+    fallback_category: str = "",
+    index_path: Optional[Path] = None,
+) -> Optional[dict]:
+    """Check if an auto_dataset chapter already exists locally OR in the verified Drive index."""
+    filename = f"{ch_tag}.zip"
+    zip_out = auto_dataset_dir / series_slug / filename
+    if zip_out.is_file():
+        try:
+            sz = zip_out.stat().st_size
+        except OSError:
+            sz = 0
+        if sz > 0:
+            meta: dict = {}
+            try:
+                with zipfile.ZipFile(zip_out, "r") as zf:
+                    if "chapter_info.json" in zf.namelist():
+                        loaded = json.loads(zf.read("chapter_info.json").decode("utf-8"))
+                        if isinstance(loaded, dict):
+                            meta = loaded
+            except Exception:
+                pass
+            return {
+                "ok": True,
+                "skipped": True,
+                "source": "local",
+                "series": series_slug,
+                "filename": filename,
+                "category": meta.get("category", fallback_category),
+                "total_pages": int(meta.get("total_pages", 0) or 0),
+                "total_bubbles": int(meta.get("total_bubbles", 0) or 0),
+                "zip_bytes": sz,
+                "download_url": f"/api/auto-collector/download/{series_slug}/{filename}",
+            }
+
+    drive_entries = load_auto_dataset_drive_index(
+        index_path=index_path, auto_dataset_dir=auto_dataset_dir
+    ).get("entries", {})
+    if not drive_entries:
+        return None
+
+    exact_key = normalize_auto_rel_path(f"{series_slug}/{filename}")
+    target_skey = normalize_auto_series_key(series_slug)
+    matched: Optional[dict] = None
+    cand = drive_entries.get(exact_key)
+    if isinstance(cand, dict) and str(cand.get("drive_file_id") or "").strip():
+        matched = cand
+    else:
+        for rel_k, entry in drive_entries.items():
+            if not isinstance(entry, dict):
+                continue
+            if not str(entry.get("drive_file_id") or "").strip():
+                continue
+            if bool(entry.get("is_v1")) or _is_under_v1(rel_k):
+                continue
+            e_skey = str(entry.get("series_key") or "").strip() or normalize_auto_series_key(entry.get("series", ""))
+            e_ch = str(entry.get("chapter") or "").strip()
+            if e_skey == target_skey and e_ch == ch_tag:
+                matched = entry
+                break
+
+    if matched is None:
+        return None
+
+    return {
+        "ok": True,
+        "skipped": True,
+        "source": "drive",
+        "drive_status": "synced",
+        "drive_file_id": str(matched.get("drive_file_id") or ""),
+        "local_status": str(matched.get("local_status") or "offloaded_deleted"),
+        "series": series_slug,
+        "filename": filename,
+        "category": matched.get("category", fallback_category),
+        "total_pages": int(matched.get("total_pages", 0) or 0),
+        "total_bubbles": int(matched.get("bubble_count", 0) or 0),
+        "zip_bytes": int(matched.get("size_bytes", 0) or 0),
+        "download_url": f"/api/auto-collector/download/{series_slug}/{filename}",
+    }
+
+
+def _extract_auto_zip_metadata(zip_path: Path, auto_dataset_dir: Path) -> dict:
+    """Read-only inspection of an auto_dataset ZIP archive (never mutates bytes)."""
+    rel_posix = normalize_auto_rel_path(zip_path.relative_to(auto_dataset_dir).as_posix())
+    dir_rel = zip_path.parent.relative_to(auto_dataset_dir).as_posix()
+    if dir_rel == ".":
+        dir_rel = ""
+    is_v1 = _is_under_v1(rel_posix)
+    size_bytes = zip_path.stat().st_size
+
+    meta: dict = {}
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            if "chapter_info.json" in zf.namelist():
+                loaded = json.loads(zf.read("chapter_info.json").decode("utf-8"))
+                if isinstance(loaded, dict):
+                    meta = loaded
+    except Exception:
+        meta = {}
+
+    raw_series = str(meta.get("series") or zip_path.parent.name).strip()
+    series_key = normalize_auto_series_key(raw_series) or normalize_auto_series_key(zip_path.parent.name)
+    _, ch_tag = extract_series_and_chapter(zip_path.stem, meta)
+    lang = _infer_archive_lang(zip_path.parent.name, meta)
+    category = normalize_category(meta.get("category"), strict=False)
+
+    return {
+        "rel_path": rel_posix,
+        "dir_rel": dir_rel,
+        "filename": zip_path.name,
+        "series": raw_series,
+        "series_key": series_key,
+        "chapter": ch_tag,
+        "title": str(meta.get("title") or zip_path.stem),
+        "lang": lang,
+        "category": category,
+        "total_pages": int(meta.get("total_pages", 0) or 0),
+        "bubble_count": int(meta.get("total_bubbles", 0) or 0),
+        "source_url": str(meta.get("url") or ""),
+        "is_v1": is_v1,
+        "size_bytes": size_bytes,
+    }
+
+
+def _prune_empty_auto_parent_dirs(folder: Path, auto_dataset_dir: Path) -> None:
+    """Remove empty series folders strictly inside auto_dataset_dir (never removes root or v1/)."""
+    try:
+        root_resolved = auto_dataset_dir.resolve()
+        v1_resolved = (auto_dataset_dir / "v1").resolve()
+        curr = folder.resolve()
+        while curr != root_resolved and curr != v1_resolved and root_resolved in curr.parents:
+            if curr.exists() and curr.is_dir():
+                try:
+                    if not any(curr.iterdir()):
+                        curr.rmdir()
+                    else:
+                        break
+                except OSError:
+                    break
+            curr = curr.parent
+    except Exception:
+        pass
+
+
+def offload_single_archive_to_drive(
+    zip_path: Path,
+    auto_dataset_dir: Path,
+    *,
+    delete_local: bool = True,
+    delete_local_v1: bool = False,
+    index_path: Optional[Path] = None,
+    uploader=None,
+) -> dict:
+    """Upload a single auto_dataset ZIP to Drive, verify it, update index, and optionally remove local file.
+
+    Strictly refuses to delete local file unless upload succeeded AND remote size matches local size.
+    v1/ archives require explicit `delete_local_v1=True` to be deleted locally.
+    """
+    if not zip_path.is_file():
+        return {
+            "ok": False,
+            "drive_status": "error",
+            "error": f"Archive missing: {zip_path}",
+            "reclaimed_bytes": 0,
+            "local_status": "missing",
+        }
+    local_size = zip_path.stat().st_size
+    if local_size <= 0:
+        return {
+            "ok": False,
+            "drive_status": "error",
+            "error": f"Archive empty (0 bytes): {zip_path}",
+            "reclaimed_bytes": 0,
+            "local_status": "full",
+        }
+
+    meta = _extract_auto_zip_metadata(zip_path, auto_dataset_dir)
+    rel_path = meta["rel_path"]
+    is_v1 = bool(meta["is_v1"])
+
+    if uploader is None:
+        import gdrive_sync
+
+        uploader = gdrive_sync.upload_auto_dataset_archive
+
+    existing_entries = load_auto_dataset_drive_index(
+        index_path=index_path, auto_dataset_dir=auto_dataset_dir
+    ).get("entries", {})
+    existing_fid = ""
+    if isinstance(existing_entries.get(rel_path), dict):
+        existing_fid = str(existing_entries[rel_path].get("drive_file_id") or "").strip()
+
+    try:
+        up_res = uploader(zip_path, rel_path, existing_file_id=existing_fid or None)
+    except Exception as exc:
+        _LOGGER.warning("Drive offload failed for %s: %s", rel_path, exc)
+        return {
+            "ok": False,
+            "drive_status": "error",
+            "error": str(exc),
+            "rel_path": rel_path,
+            "reclaimed_bytes": 0,
+            "local_status": "full",
+        }
+
+    file_id = str((up_res or {}).get("file_id") or "").strip()
+    verified = bool((up_res or {}).get("verified"))
+    remote_size = int((up_res or {}).get("size_bytes") or 0)
+    if not file_id or not verified or remote_size != local_size:
+        msg = (
+            f"Drive verification failed for {rel_path}: "
+            f"file_id={file_id!r}, verified={verified}, local={local_size}, remote={remote_size}"
+        )
+        _LOGGER.warning("%s", msg)
+        return {
+            "ok": False,
+            "drive_status": "error",
+            "error": msg,
+            "rel_path": rel_path,
+            "reclaimed_bytes": 0,
+            "local_status": "full",
+        }
+
+    entry = {
+        "series": meta["series"],
+        "series_key": meta["series_key"],
+        "chapter": meta["chapter"],
+        "title": meta["title"],
+        "lang": meta["lang"],
+        "category": meta["category"],
+        "total_pages": meta["total_pages"],
+        "bubble_count": meta["bubble_count"],
+        "source_url": meta["source_url"],
+        "is_v1": is_v1,
+        "drive_file_id": file_id,
+        "drive_folder_path": str(up_res.get("drive_folder_path") or "ScanFlow_AutoDataset"),
+        "size_bytes": local_size,
+        "md5": str(up_res.get("md5") or ""),
+        "sha256": str(up_res.get("sha256") or ""),
+        "uploaded_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "local_status": "full",
+    }
+    # Crash-safe: persist verified Drive entry BEFORE deleting local file
+    upsert_auto_dataset_drive_entry(
+        rel_path, entry, index_path=index_path, auto_dataset_dir=auto_dataset_dir
+    )
+
+    should_delete = delete_local_v1 if is_v1 else delete_local
+    reclaimed_bytes = 0
+    local_status = "full"
+    if should_delete:
+        try:
+            zip_path.unlink()
+            reclaimed_bytes = local_size
+            local_status = "offloaded_deleted"
+            _prune_empty_auto_parent_dirs(zip_path.parent, auto_dataset_dir)
+            upsert_auto_dataset_drive_entry(
+                rel_path,
+                {"local_status": "offloaded_deleted"},
+                index_path=index_path,
+                auto_dataset_dir=auto_dataset_dir,
+            )
+            _LOGGER.info("Drive offload reclaimed %d bytes for %s (file_id=%s)", reclaimed_bytes, rel_path, file_id)
+        except OSError as exc:
+            _LOGGER.warning("Verified on Drive but failed to delete local %s: %s", rel_path, exc)
+
+    return {
+        "ok": True,
+        "drive_status": "synced",
+        "rel_path": rel_path,
+        "drive_file_id": file_id,
+        "drive_folder_path": entry["drive_folder_path"],
+        "size_bytes": local_size,
+        "reclaimed_bytes": reclaimed_bytes,
+        "local_status": local_status,
+        "is_v1": is_v1,
+    }
+
+
+def get_auto_dataset_drive_status(
+    auto_dataset_dir: Path,
+    *,
+    index_path: Optional[Path] = None,
+) -> dict:
+    """Return local vs Drive-synced/offloaded counts and byte totals for auto_dataset."""
+    import gdrive_sync
+
+    drive_entries = load_auto_dataset_drive_index(
+        index_path=index_path, auto_dataset_dir=auto_dataset_dir
+    ).get("entries", {})
+
+    local_total_count = 0
+    local_direct_count = 0
+    local_v1_count = 0
+    local_total_bytes = 0
+    local_direct_bytes = 0
+    local_v1_bytes = 0
+    pending_upload_count = 0
+    pending_upload_bytes = 0
+    reclaimable_direct_bytes = 0
+    reclaimable_v1_bytes = 0
+
+    if auto_dataset_dir and auto_dataset_dir.exists():
+        for zp in sorted(auto_dataset_dir.rglob("*.zip")):
+            try:
+                sz = zp.stat().st_size
+            except OSError:
+                continue
+            if sz <= 0:
+                continue
+            rel_posix = normalize_auto_rel_path(zp.relative_to(auto_dataset_dir).as_posix())
+            is_v1 = _is_under_v1(rel_posix)
+            local_total_count += 1
+            local_total_bytes += sz
+            if is_v1:
+                local_v1_count += 1
+                local_v1_bytes += sz
+                reclaimable_v1_bytes += sz
+            else:
+                local_direct_count += 1
+                local_direct_bytes += sz
+                reclaimable_direct_bytes += sz
+
+            d_entry = drive_entries.get(rel_posix)
+            already_verified = bool(
+                isinstance(d_entry, dict)
+                and str(d_entry.get("drive_file_id") or "").strip()
+                and int(d_entry.get("size_bytes") or 0) == sz
+            )
+            if not already_verified:
+                pending_upload_count += 1
+                pending_upload_bytes += sz
+
+    drive_synced_count = sum(
+        1 for e in drive_entries.values()
+        if isinstance(e, dict) and str(e.get("drive_file_id") or "").strip()
+    )
+    offloaded_deleted_count = sum(
+        1 for e in drive_entries.values()
+        if isinstance(e, dict)
+        and str(e.get("drive_file_id") or "").strip()
+        and str(e.get("local_status") or "") == "offloaded_deleted"
+    )
+
+    return {
+        "ok": True,
+        "drive_authorized": gdrive_sync.is_authorized(),
+        "local_total_count": local_total_count,
+        "local_direct_count": local_direct_count,
+        "local_v1_count": local_v1_count,
+        "local_total_bytes": local_total_bytes,
+        "local_direct_bytes": local_direct_bytes,
+        "local_v1_bytes": local_v1_bytes,
+        "drive_synced_count": drive_synced_count,
+        "offloaded_deleted_count": offloaded_deleted_count,
+        "pending_upload_count": pending_upload_count,
+        "pending_upload_bytes": pending_upload_bytes,
+        "reclaimable_direct_bytes": reclaimable_direct_bytes,
+        "reclaimable_v1_bytes": reclaimable_v1_bytes,
+        "reclaimable_total_bytes": reclaimable_direct_bytes + reclaimable_v1_bytes,
+    }
+
+
+def offload_auto_dataset_batch(
+    auto_dataset_dir: Path,
+    *,
+    dry_run: bool = True,
+    include_v1: bool = True,
+    delete_local: bool = False,
+    delete_local_v1: bool = False,
+    limit: Optional[int] = None,
+    index_path: Optional[Path] = None,
+    uploader=None,
+    progress_cb: Optional[Callable[[dict], None]] = None,
+) -> dict:
+    """Dry-run preview or resumable batch offload of local auto_dataset ZIPs to Google Drive."""
+    drive_entries = load_auto_dataset_drive_index(
+        index_path=index_path, auto_dataset_dir=auto_dataset_dir
+    ).get("entries", {})
+
+    direct_zips: List[tuple] = []
+    v1_zips: List[tuple] = []
+    if auto_dataset_dir and auto_dataset_dir.exists():
+        for zp in sorted(auto_dataset_dir.rglob("*.zip"), key=lambda p: p.relative_to(auto_dataset_dir).as_posix()):
+            try:
+                sz = zp.stat().st_size
+            except OSError:
+                continue
+            if sz <= 0:
+                continue
+            rel_posix = normalize_auto_rel_path(zp.relative_to(auto_dataset_dir).as_posix())
+            if _is_under_v1(rel_posix):
+                if include_v1:
+                    v1_zips.append((rel_posix, zp, sz, True))
+            else:
+                direct_zips.append((rel_posix, zp, sz, False))
+
+    all_items = [*direct_zips, *v1_zips]
+    if limit is not None and limit >= 0:
+        all_items = all_items[:limit]
+
+    already_synced_count = 0
+    to_upload_count = 0
+    to_upload_bytes = 0
+    reclaimable_direct_bytes = 0
+    reclaimable_v1_bytes = 0
+
+    for rel_posix, _zp, sz, is_v1 in all_items:
+        d_entry = drive_entries.get(rel_posix)
+        is_verified = bool(
+            isinstance(d_entry, dict)
+            and str(d_entry.get("drive_file_id") or "").strip()
+            and int(d_entry.get("size_bytes") or 0) == sz
+        )
+        if is_verified:
+            already_synced_count += 1
+        else:
+            to_upload_count += 1
+            to_upload_bytes += sz
+        if is_v1:
+            reclaimable_v1_bytes += sz
+        else:
+            reclaimable_direct_bytes += sz
+
+    reclaimable_bytes = (
+        (reclaimable_direct_bytes if delete_local else 0)
+        + (reclaimable_v1_bytes if delete_local_v1 else 0)
+    )
+
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "include_v1": include_v1,
+            "delete_local": delete_local,
+            "delete_local_v1": delete_local_v1,
+            "total_zips": len(all_items),
+            "direct_count": sum(1 for x in all_items if not x[3]),
+            "v1_count": sum(1 for x in all_items if x[3]),
+            "already_synced_count": already_synced_count,
+            "to_upload_count": to_upload_count,
+            "to_upload_bytes": to_upload_bytes,
+            "reclaimable_direct_bytes": reclaimable_direct_bytes,
+            "reclaimable_v1_bytes": reclaimable_v1_bytes,
+            "reclaimable_bytes": reclaimable_bytes,
+            "uploaded_count": 0,
+            "deleted_local_count": 0,
+            "reclaimed_bytes": 0,
+            "errors": [],
+        }
+
+    uploaded_count = 0
+    skipped_already_synced = 0
+    deleted_local_count = 0
+    reclaimed_bytes_actual = 0
+    errors: List[dict] = []
+
+    for idx, (rel_posix, zp, sz, is_v1) in enumerate(all_items, 1):
+        d_entry = drive_entries.get(rel_posix)
+        is_verified = bool(
+            isinstance(d_entry, dict)
+            and str(d_entry.get("drive_file_id") or "").strip()
+            and int(d_entry.get("size_bytes") or 0) == sz
+        )
+        if is_verified:
+            skipped_already_synced += 1
+            should_delete = delete_local_v1 if is_v1 else delete_local
+            if should_delete and zp.is_file():
+                try:
+                    zp.unlink()
+                    deleted_local_count += 1
+                    reclaimed_bytes_actual += sz
+                    _prune_empty_auto_parent_dirs(zp.parent, auto_dataset_dir)
+                    upsert_auto_dataset_drive_entry(
+                        rel_posix,
+                        {"local_status": "offloaded_deleted"},
+                        index_path=index_path,
+                        auto_dataset_dir=auto_dataset_dir,
+                    )
+                except OSError as exc:
+                    errors.append({"rel_path": rel_posix, "error": str(exc)})
+            if progress_cb:
+                progress_cb({"index": idx, "total": len(all_items), "rel_path": rel_posix, "status": "already_synced"})
+            continue
+
+        res = offload_single_archive_to_drive(
+            zp,
+            auto_dataset_dir,
+            delete_local=delete_local,
+            delete_local_v1=delete_local_v1,
+            index_path=index_path,
+            uploader=uploader,
+        )
+        if res.get("ok"):
+            uploaded_count += 1
+            rec = int(res.get("reclaimed_bytes") or 0)
+            if rec > 0:
+                deleted_local_count += 1
+                reclaimed_bytes_actual += rec
+            if progress_cb:
+                progress_cb({"index": idx, "total": len(all_items), "rel_path": rel_posix, "status": "uploaded", "reclaimed_bytes": rec})
+        else:
+            errors.append({"rel_path": rel_posix, "error": str(res.get("error") or "Upload failed")})
+            if progress_cb:
+                progress_cb({"index": idx, "total": len(all_items), "rel_path": rel_posix, "status": "error", "error": res.get("error")})
+
+    return {
+        "ok": len(errors) == 0,
+        "dry_run": False,
+        "include_v1": include_v1,
+        "delete_local": delete_local,
+        "delete_local_v1": delete_local_v1,
+        "total_zips": len(all_items),
+        "direct_count": sum(1 for x in all_items if not x[3]),
+        "v1_count": sum(1 for x in all_items if x[3]),
+        "already_synced_count": skipped_already_synced,
+        "to_upload_count": to_upload_count,
+        "to_upload_bytes": to_upload_bytes,
+        "reclaimable_direct_bytes": reclaimable_direct_bytes,
+        "reclaimable_v1_bytes": reclaimable_v1_bytes,
+        "reclaimable_bytes": reclaimable_bytes,
+        "uploaded_count": uploaded_count,
+        "skipped_already_synced": skipped_already_synced,
+        "deleted_local_count": deleted_local_count,
+        "reclaimed_bytes": reclaimed_bytes_actual,
+        "errors": errors,
+    }

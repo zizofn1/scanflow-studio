@@ -73,6 +73,7 @@ class SettingsUpdateRequest(BaseModel):
     llm_slots: Optional[Literal[2, 4, 6]] = None
     auto_purge_enabled: Optional[bool] = None
     purge_after_days: Optional[int] = Field(default=None, ge=1, le=365)
+    auto_dataset_drive_offload: Optional[bool] = None
 
 
 class SystemRestartRequest(BaseModel):

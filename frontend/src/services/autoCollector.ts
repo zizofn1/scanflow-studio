@@ -3,6 +3,8 @@ import type {
   AutoCollectorListResponse,
   AutoCollectorProcessRequest,
   AutoCollectorProcessResponse,
+  AutoDatasetDriveStatusResponse,
+  AutoDatasetOffloadResponse,
 } from '../types/scanflow';
 import {
   apiRequest,
@@ -55,6 +57,38 @@ export async function deleteAutoCollectorArchive(
   );
   if (!res.ok) {
     throw await readJsonDetailError(res, `Delete archive failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchDatasetDriveStatus(): Promise<AutoDatasetDriveStatusResponse> {
+  const res = await apiRequest('/api/dataset/drive-status', { method: 'GET' }, 15000);
+  if (!res.ok) {
+    throw await readJsonDetailError(res, `Drive status failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function offloadDatasetToDrive(opts: {
+  dry_run?: boolean;
+  include_v1?: boolean;
+  delete_local?: boolean;
+  delete_local_v1?: boolean;
+  limit?: number;
+}): Promise<AutoDatasetOffloadResponse> {
+  const params = new URLSearchParams();
+  if (opts.dry_run !== undefined) params.set('dry_run', String(opts.dry_run));
+  if (opts.include_v1 !== undefined) params.set('include_v1', String(opts.include_v1));
+  if (opts.delete_local !== undefined) params.set('delete_local', String(opts.delete_local));
+  if (opts.delete_local_v1 !== undefined) params.set('delete_local_v1', String(opts.delete_local_v1));
+  if (opts.limit !== undefined) params.set('limit', String(opts.limit));
+  const res = await apiRequest(
+    `/api/dataset/offload-to-drive?${params.toString()}`,
+    { method: 'POST' },
+    opts.dry_run === false ? 0 : 30000
+  );
+  if (!res.ok) {
+    throw await readJsonDetailError(res, `Drive offload failed (${res.status})`);
   }
   return res.json();
 }

@@ -373,6 +373,8 @@ export interface CategorySeriesItem {
   from_v1: boolean;
   source_type: 'auto_v1' | 'auto_direct' | 'samples' | 'library' | string;
   category: string;
+  drive_synced?: boolean;
+  offloaded_chapters?: number;
 }
 
 export interface DatasetCategoryProgressResponse {
@@ -767,12 +769,17 @@ export interface AutoCollectorArchiveItem {
   total_bubbles: number;
   size_mb: number;
   download_url: string;
+  drive_synced?: boolean;
+  drive_file_id?: string;
+  local_status?: 'full' | 'images_purged' | 'offloaded_deleted';
 }
 
 export interface AutoCollectorListResponse {
   ok: boolean;
   total_archives: number;
   total_mb: number;
+  drive_synced_count?: number;
+  offloaded_count?: number;
   items: AutoCollectorArchiveItem[];
 }
 
@@ -786,6 +793,7 @@ export interface AutoCollectorProcessRequest {
   auto_stitch: boolean;
   webp_quality?: number;
   skip_existing?: boolean;
+  offload_to_drive?: boolean;
   images: Array<{ url: string }>;
 }
 
@@ -799,6 +807,54 @@ export interface AutoCollectorProcessResponse {
   total_bubbles: number;
   zip_bytes: number;
   download_url: string;
+  drive_status?: string;
+  drive_file_id?: string;
+  local_status?: 'full' | 'images_purged' | 'offloaded_deleted';
+  reclaimed_bytes?: number;
+  drive_error?: string;
+}
+
+export interface AutoDatasetDriveStatusResponse {
+  ok: boolean;
+  drive_authorized: boolean;
+  auto_offload_enabled?: boolean;
+  running?: boolean;
+  local_total_count: number;
+  local_direct_count: number;
+  local_v1_count: number;
+  local_total_bytes: number;
+  local_direct_bytes: number;
+  local_v1_bytes: number;
+  drive_synced_count: number;
+  offloaded_deleted_count: number;
+  pending_upload_count: number;
+  pending_upload_bytes: number;
+  reclaimable_direct_bytes: number;
+  reclaimable_v1_bytes: number;
+  reclaimable_total_bytes: number;
+}
+
+export interface AutoDatasetOffloadResponse {
+  ok: boolean;
+  dry_run: boolean;
+  include_v1: boolean;
+  delete_local: boolean;
+  delete_local_v1: boolean;
+  total_zips: number;
+  direct_count: number;
+  v1_count: number;
+  already_synced_count: number;
+  to_upload_count: number;
+  to_upload_bytes: number;
+  reclaimable_direct_bytes: number;
+  reclaimable_v1_bytes: number;
+  reclaimable_bytes: number;
+  uploaded_count: number;
+  skipped_already_synced?: number;
+  deleted_local_count: number;
+  reclaimed_bytes: number;
+  errors: Array<{ rel_path: string; error: string }>;
+  status?: AutoDatasetDriveStatusResponse;
 }
 
 export interface AutoCollectorChapterRef {

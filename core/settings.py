@@ -51,6 +51,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "llm_slots": 2,
     "auto_purge_enabled": False,
     "purge_after_days": 3,
+    "auto_dataset_drive_offload": True,
 }
 
 
@@ -75,11 +76,15 @@ def _sanitize_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
         purge_days = DEFAULT_SETTINGS["purge_after_days"]
     purge_days = max(1, min(365, purge_days))
 
+    auto_offload_raw = raw.get("auto_dataset_drive_offload", DEFAULT_SETTINGS["auto_dataset_drive_offload"])
+    auto_dataset_drive_offload = bool(auto_offload_raw)
+
     return {
         "llm_profile": profile,
         "llm_slots": llm_slots,
         "auto_purge_enabled": auto_purge_enabled,
         "purge_after_days": purge_days,
+        "auto_dataset_drive_offload": auto_dataset_drive_offload,
     }
 
 

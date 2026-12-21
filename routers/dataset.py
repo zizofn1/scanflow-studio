@@ -7,17 +7,20 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 import uuid
 import zipfile
 from pathlib import Path
+from typing import Optional
 from urllib.parse import parse_qs, urlparse
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 
 import dataset_manager as dm
+import gdrive_sync
 from core.categories import normalize_category
 from core.config import AUTO_DATASET_DIR, CAPTURES_DIR, DEFAULT_UA, VALID_IMG_EXTS
 from core.http_images import fetch_image_bytes_smart, infer_referer
@@ -30,6 +33,7 @@ from core.models import (
     to_ocr_lang,
 )
 from core.pipeline_runtime import get_ocr_engine, ocr_lock, run_ocr_sync
+from core.settings import load_settings
 from core.storage import (
     StorageReadError,
     atomic_write_json,
@@ -41,6 +45,9 @@ from core.storage import (
 )
 
 router = APIRouter()
+
+_OFFLOAD_LOCK = threading.Lock()
+_offload_running = False
 
 _GENERIC_SERIES_SLUGS = frozenset({
     "list",
@@ -288,7 +295,13 @@ async def auto_collect_process_chapter(req: AutoCollectChapterRequest):
     zip_out = AUTO_DATASET_DIR / series_slug / f"{ch_tag}.zip"
 
     if req.skip_existing:
-        existing = await asyncio.to_thread(_inspect_existing_archive, zip_out, series_slug, req.category)
+        existing = await asyncio.to_thread(
+            dm.auto_dataset_chapter_exists,
+            AUTO_DATASET_DIR,
+            series_slug,
+            ch_tag,
+            fallback_category=req.category,
+        )
         if existing is not None:
             return existing
 
@@ -335,9 +348,40 @@ async def auto_collect_process_chapter(req: AutoCollectChapterRequest):
             raise HTTPException(status_code=502, detail="Failed to download any images for chapter")
 
         async with ocr_lock:
-            return await asyncio.to_thread(
+            result = await asyncio.to_thread(
                 _auto_collect_ocr_and_compress, work_dir, zip_out, req, series_slug, ch_tag
             )
+
+        settings = await asyncio.to_thread(load_settings)
+        auto_offload = (
+            req.offload_to_drive
+            if req.offload_to_drive is not None
+            else bool(settings.get("auto_dataset_drive_offload", True))
+        )
+        if auto_offload:
+            authorized = await asyncio.to_thread(gdrive_sync.is_authorized)
+            if authorized:
+                offload_res = await asyncio.to_thread(
+                    dm.offload_single_archive_to_drive,
+                    zip_out,
+                    AUTO_DATASET_DIR,
+                    delete_local=True,
+                    delete_local_v1=False,
+                )
+                result["drive_status"] = offload_res.get("drive_status", "error")
+                result["local_status"] = offload_res.get("local_status", "full")
+                if offload_res.get("ok"):
+                    result["drive_file_id"] = offload_res.get("drive_file_id", "")
+                    result["reclaimed_bytes"] = int(offload_res.get("reclaimed_bytes") or 0)
+                else:
+                    result["drive_error"] = offload_res.get("error", "Upload failed")
+            else:
+                result["drive_status"] = "pending"
+                result["local_status"] = "full"
+        else:
+            result["drive_status"] = "disabled"
+            result["local_status"] = "full"
+        return result
     except HTTPException:
         raise
     except Exception as e:
@@ -348,14 +392,26 @@ async def auto_collect_process_chapter(req: AutoCollectChapterRequest):
 @router.get("/api/auto-collector/list")
 def auto_collect_list():
     AUTO_DATASET_DIR.mkdir(parents=True, exist_ok=True)
+    drive_entries = dm.load_auto_dataset_drive_index(auto_dataset_dir=AUTO_DATASET_DIR).get("entries", {})
     items = []
+    seen_rel: set = set()
     total_bytes = 0
+    drive_synced_count = 0
+    offloaded_count = 0
+
     for s_dir in sorted(AUTO_DATASET_DIR.iterdir()):
-        if not s_dir.is_dir():
+        if not s_dir.is_dir() or s_dir.name == "v1":
             continue
         for zf_path in sorted(s_dir.glob("*.zip")):
             sz = zf_path.stat().st_size
             total_bytes += sz
+            rel_posix = dm.normalize_auto_rel_path(f"{s_dir.name}/{zf_path.name}")
+            seen_rel.add(rel_posix)
+            d_entry = drive_entries.get(rel_posix)
+            d_fid = str(d_entry.get("drive_file_id") or "").strip() if isinstance(d_entry, dict) else ""
+            is_synced = bool(d_fid)
+            if is_synced:
+                drive_synced_count += 1
             meta = {}
             try:
                 with zipfile.ZipFile(zf_path, "r") as zf:
@@ -374,8 +430,52 @@ def auto_collect_list():
                 "total_bubbles": meta.get("total_bubbles", 0),
                 "size_mb": round(sz / (1024 * 1024), 2),
                 "download_url": f"/api/auto-collector/download/{s_dir.name}/{zf_path.name}",
+                "drive_synced": is_synced,
+                "drive_file_id": d_fid,
+                "local_status": "full",
             })
-    return {"ok": True, "total_archives": len(items), "total_mb": round(total_bytes / (1024 * 1024), 2), "items": items}
+
+    # Include offloaded direct archives so Auto-Collector stays aware of them (0 MB local)
+    for raw_rel, entry in sorted(drive_entries.items(), key=lambda kv: kv[0]):
+        if not isinstance(entry, dict):
+            continue
+        norm_rel = dm.normalize_auto_rel_path(raw_rel)
+        if not norm_rel or norm_rel in seen_rel:
+            continue
+        if bool(entry.get("is_v1")) or dm._is_under_v1(norm_rel):
+            continue
+        d_fid = str(entry.get("drive_file_id") or "").strip()
+        if not d_fid:
+            continue
+        rel_p = Path(norm_rel)
+        ser_name = rel_p.parent.name or str(entry.get("series") or "misc")
+        fname = rel_p.name
+        drive_synced_count += 1
+        offloaded_count += 1
+        items.append({
+            "series": ser_name,
+            "filename": fname,
+            "title": entry.get("title", rel_p.stem),
+            "chapter": entry.get("chapter", rel_p.stem),
+            "lang": entry.get("lang", "?"),
+            "category": normalize_category(entry.get("category"), strict=False),
+            "total_pages": int(entry.get("total_pages", 0) or 0),
+            "total_bubbles": int(entry.get("bubble_count", 0) or 0),
+            "size_mb": round(int(entry.get("size_bytes", 0) or 0) / (1024 * 1024), 2),
+            "download_url": f"/api/auto-collector/download/{ser_name}/{fname}",
+            "drive_synced": True,
+            "drive_file_id": d_fid,
+            "local_status": str(entry.get("local_status") or "offloaded_deleted"),
+        })
+
+    return {
+        "ok": True,
+        "total_archives": len(items),
+        "total_mb": round(total_bytes / (1024 * 1024), 2),
+        "drive_synced_count": drive_synced_count,
+        "offloaded_count": offloaded_count,
+        "items": items,
+    }
 
 
 @router.get("/api/auto-collector/download/{series}/{filename}")
@@ -409,6 +509,69 @@ async def dataset_stats(
 @router.get("/api/dataset/category-progress")
 async def dataset_category_progress():
     return await asyncio.to_thread(dm.get_category_progress, CAPTURES_DIR, AUTO_DATASET_DIR)
+
+
+@router.get("/api/dataset/drive-status")
+async def dataset_drive_status():
+    status = await asyncio.to_thread(dm.get_auto_dataset_drive_status, AUTO_DATASET_DIR)
+    settings = await asyncio.to_thread(load_settings)
+    with _OFFLOAD_LOCK:
+        running = _offload_running
+    return {
+        **status,
+        "auto_offload_enabled": bool(settings.get("auto_dataset_drive_offload", True)),
+        "running": running,
+    }
+
+
+@router.post("/api/dataset/offload-to-drive")
+async def dataset_offload_to_drive(
+    dry_run: bool = Query(default=True),
+    include_v1: bool = Query(default=True),
+    delete_local: bool = Query(default=False),
+    delete_local_v1: bool = Query(default=False),
+    limit: Optional[int] = Query(default=None, ge=1),
+):
+    global _offload_running
+    if dry_run:
+        res = await asyncio.to_thread(
+            dm.offload_auto_dataset_batch,
+            AUTO_DATASET_DIR,
+            dry_run=True,
+            include_v1=include_v1,
+            delete_local=delete_local,
+            delete_local_v1=delete_local_v1,
+            limit=limit,
+        )
+        return res
+
+    authorized = await asyncio.to_thread(gdrive_sync.is_authorized)
+    if not authorized:
+        raise HTTPException(
+            status_code=400,
+            detail="Google Drive non connecté — cliquez sur 'Connecter Drive' d'abord.",
+        )
+
+    with _OFFLOAD_LOCK:
+        if _offload_running:
+            raise HTTPException(status_code=409, detail="Un envoi vers Google Drive est déjà en cours.")
+        _offload_running = True
+
+    try:
+        res = await asyncio.to_thread(
+            dm.offload_auto_dataset_batch,
+            AUTO_DATASET_DIR,
+            dry_run=False,
+            include_v1=include_v1,
+            delete_local=delete_local,
+            delete_local_v1=delete_local_v1,
+            limit=limit,
+        )
+        status = await asyncio.to_thread(dm.get_auto_dataset_drive_status, AUTO_DATASET_DIR)
+        return {**res, "status": status}
+    finally:
+        with _OFFLOAD_LOCK:
+            _offload_running = False
 
 
 @router.put("/api/dataset/auto-series/category")

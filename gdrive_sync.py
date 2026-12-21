@@ -14,7 +14,7 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 def _replace_with_retry(tmp_path: Path, dest_path: Path, attempts: int = 8, delay: float = 0.05) -> None:
@@ -56,6 +56,7 @@ TOKEN_PATH = Path("data") / "gdrive_token.json"
 DEFAULT_CREDS_PATH = Path("data") / "gdrive_credentials.json"
 ROOT_FOLDER_NAME = "ScanFlow_Vault"
 DATA_ROOT_FOLDER_NAME = "ScanFlow_Data"
+AUTO_DATASET_ROOT_FOLDER_NAME = "ScanFlow_AutoDataset"
 
 _AUTH_LOCK = threading.Lock()
 _FOLDER_CACHE: Dict[str, str] = {}
@@ -382,3 +383,175 @@ def sync_training_data_to_drive(data_dir: Path = Path("data")) -> Dict[str, Any]
             pass
 
     return {"ok": True, "uploaded": uploaded, "count": len(uploaded)}
+
+
+def compute_file_hashes(file_path: Path, chunk_size: int = 1024 * 1024) -> Tuple[str, str]:
+    """Stream file in chunks and return (md5_hex, sha256_hex)."""
+    import hashlib
+
+    md5_h = hashlib.md5()
+    sha256_h = hashlib.sha256()
+    with open(file_path, "rb") as fh:
+        while True:
+            chunk = fh.read(chunk_size)
+            if not chunk:
+                break
+            md5_h.update(chunk)
+            sha256_h.update(chunk)
+    return md5_h.hexdigest(), sha256_h.hexdigest()
+
+
+def _ensure_folder_path(
+    service,
+    rel_parent_parts: List[str],
+    root_name: str = AUTO_DATASET_ROOT_FOLDER_NAME,
+) -> Tuple[str, str]:
+    """Ensure `<root_name>/<part1>/<part2>/...` exists on Drive and return (leaf_id, folder_path)."""
+    root_id = _ensure_folder(service, root_name, parent_id=None)
+    curr_id = root_id
+    sanitized_parts: List[str] = []
+    for raw_part in rel_parent_parts:
+        cleaned = _safe_folder_name(raw_part, "")
+        if not cleaned or cleaned in (".", ".."):
+            continue
+        curr_id = _ensure_folder(service, cleaned, parent_id=curr_id)
+        sanitized_parts.append(cleaned)
+    full_path = "/".join([root_name, *sanitized_parts]) if sanitized_parts else root_name
+    return curr_id, full_path
+
+
+def upload_auto_dataset_archive(
+    zip_path: Path,
+    rel_path: str,
+    existing_file_id: Optional[str] = None,
+    *,
+    max_retries: int = 3,
+) -> Dict[str, Any]:
+    """Upload or replace an auto_dataset ZIP under `ScanFlow_AutoDataset/<rel_parent>/<name>`.
+
+    Performs strict post-upload verification: non-empty `id`, exact remote `size`,
+    and matching `md5Checksum` (when provided by Drive API).
+    """
+    if not zip_path.is_file():
+        raise FileNotFoundError(f"Archive missing: {zip_path}")
+    local_size = zip_path.stat().st_size
+    if local_size <= 0:
+        raise ValueError(f"Archive is empty (0 bytes): {zip_path}")
+
+    local_md5, local_sha256 = compute_file_hashes(zip_path)
+    norm_rel = (rel_path or zip_path.name).replace("\\", "/").strip("/")
+    parts = [p for p in norm_rel.split("/") if p and p not in (".", "..")]
+    parent_parts = parts[:-1] if len(parts) > 1 else []
+    remote_name = zip_path.name
+
+    from googleapiclient.http import MediaFileUpload
+
+    service = _build_service()
+    parent_id, drive_folder_path = _ensure_folder_path(
+        service, parent_parts, root_name=AUTO_DATASET_ROOT_FOLDER_NAME
+    )
+
+    target_id = (existing_file_id or "").strip() or None
+    if not target_id:
+        q = (
+            f"name = '{_escape_q(remote_name)}' and '{parent_id}' in parents "
+            "and trashed = false"
+        )
+        found = (
+            service.files()
+            .list(q=q, spaces="drive", fields="files(id)", pageSize=1)
+            .execute()
+            .get("files")
+            or []
+        )
+        if found:
+            target_id = found[0]["id"]
+
+    fields = "id, name, size, md5Checksum, modifiedTime"
+    attempts = max(1, int(max_retries))
+    last_exc: Optional[Exception] = None
+    result: Optional[Dict[str, Any]] = None
+    replaced = False
+
+    for attempt in range(attempts):
+        try:
+            media = MediaFileUpload(
+                str(zip_path),
+                mimetype="application/zip",
+                resumable=True,
+                chunksize=8 * 1024 * 1024,
+            )
+            if target_id:
+                try:
+                    result = (
+                        service.files()
+                        .update(
+                            fileId=target_id,
+                            body={"name": remote_name},
+                            media_body=media,
+                            fields=fields,
+                        )
+                        .execute()
+                    )
+                    replaced = True
+                    break
+                except Exception as exc:
+                    status = getattr(getattr(exc, "resp", None), "status", None)
+                    if status != 404:
+                        raise
+                    target_id = None
+                    media = MediaFileUpload(
+                        str(zip_path),
+                        mimetype="application/zip",
+                        resumable=True,
+                        chunksize=8 * 1024 * 1024,
+                    )
+
+            result = (
+                service.files()
+                .create(
+                    body={"name": remote_name, "parents": [parent_id]},
+                    media_body=media,
+                    fields=fields,
+                )
+                .execute()
+            )
+            replaced = False
+            break
+        except Exception as exc:
+            last_exc = exc
+            if attempt < attempts - 1:
+                time.sleep(min(4.0, 0.5 * (2 ** attempt)))
+
+    if result is None:
+        raise RuntimeError(f"Drive upload failed after {attempts} attempt(s): {last_exc}")
+
+    file_id = str(result.get("id") or "").strip()
+    if not file_id:
+        raise RuntimeError(f"Drive upload returned empty file_id for {norm_rel}")
+
+    remote_size = int(result.get("size") or 0)
+    if remote_size != local_size:
+        raise RuntimeError(
+            f"Drive size verification failed for {norm_rel}: local={local_size} != remote={remote_size}"
+        )
+
+    remote_md5 = str(result.get("md5Checksum") or "").strip().lower()
+    if remote_md5 and remote_md5 != local_md5.lower():
+        raise RuntimeError(
+            f"Drive MD5 verification failed for {norm_rel}: local={local_md5} != remote={remote_md5}"
+        )
+
+    return {
+        "ok": True,
+        "verified": True,
+        "file_id": file_id,
+        "name": result.get("name", remote_name),
+        "drive_folder_path": drive_folder_path,
+        "size_bytes": remote_size,
+        "md5": local_md5,
+        "sha256": local_sha256,
+        "remote_md5": remote_md5,
+        "modified_time": result.get("modifiedTime", ""),
+        "replaced": replaced,
+    }

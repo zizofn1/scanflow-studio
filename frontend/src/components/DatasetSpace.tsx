@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Cloud,
   Database,
   Download,
   Loader2,
@@ -14,6 +15,8 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AutoDatasetDriveStatusResponse,
+  AutoDatasetOffloadResponse,
   CategorySeriesItem,
   DatasetCategoryProgressResponse,
   DatasetSample,
@@ -32,15 +35,26 @@ import {
 import {
   deleteDatasetSample,
   fetchDatasetCategoryProgress,
+  fetchDatasetDriveStatus,
   fetchDatasetStats,
   getDatasetExportUrl,
+  offloadDatasetToDrive,
   syncManualEditsToDataset,
   updateAutoSeriesCategory,
   updateDatasetSample,
   updateSeriesCategory,
 } from '../services/api';
 import { AutoCollectorTab } from './AutoCollectorTab';
+import { ConfirmDialog } from './ConfirmDialog';
 import { useAutoCollector } from '../hooks/useAutoCollector';
+
+function formatBytesShort(bytes: number): string {
+  const b = Math.max(0, bytes);
+  if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(2)} Go`;
+  if (b >= 1024 ** 2) return `${(b / 1024 ** 2).toFixed(1)} Mo`;
+  if (b >= 1024) return `${(b / 1024).toFixed(0)} Ko`;
+  return `${b} o`;
+}
 
 export type DatasetTab = 'crops' | 'quotas' | 'auto-collector';
 
@@ -74,6 +88,11 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [syncingEdits, setSyncingEdits] = useState(false);
+  const [driveStatus, setDriveStatus] = useState<AutoDatasetDriveStatusResponse | null>(null);
+  const [offloadPreview, setOffloadPreview] = useState<AutoDatasetOffloadResponse | null>(null);
+  const [offloadDialogOpen, setOffloadDialogOpen] = useState(false);
+  const [deleteLocalV1, setDeleteLocalV1] = useState(false);
+  const [offloadBusy, setOffloadBusy] = useState(false);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -112,10 +131,74 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
     }
   };
 
+  const loadDriveStatus = async () => {
+    try {
+      const ds = await fetchDatasetDriveStatus();
+      setDriveStatus(ds);
+    } catch {
+      // Non-critical status pill
+    }
+  };
+
   useEffect(() => {
     loadStats();
     void loadQuotaProgress();
+    void loadDriveStatus();
   }, []);
+
+  const handleOpenOffloadPreview = async () => {
+    setOffloadBusy(true);
+    try {
+      const preview = await offloadDatasetToDrive({
+        dry_run: true,
+        include_v1: true,
+        delete_local: true,
+        delete_local_v1: false,
+      });
+      setDeleteLocalV1(false);
+      setOffloadPreview(preview);
+      setOffloadDialogOpen(true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur lors du calcul de prévisualisation Drive.';
+      onNotify('Google Drive Offload', msg, 'error');
+    } finally {
+      setOffloadBusy(false);
+    }
+  };
+
+  const handleConfirmOffload = async () => {
+    setOffloadDialogOpen(false);
+    setOffloadBusy(true);
+    try {
+      const res = await offloadDatasetToDrive({
+        dry_run: false,
+        include_v1: true,
+        delete_local: true,
+        delete_local_v1: deleteLocalV1,
+      });
+      if (res.status) setDriveStatus(res.status);
+      else await loadDriveStatus();
+      await loadQuotaProgress();
+      const reclaimed = formatBytesShort(res.reclaimed_bytes);
+      const errNote = res.errors.length > 0 ? ` (${res.errors.length} erreur(s))` : '';
+      onNotify(
+        'Offload Google Drive terminé',
+        `${res.uploaded_count} envoyé(s), ${res.deleted_local_count} supprimé(s) localement, ${reclaimed} libéré(s)${errNote}.`,
+        res.errors.length > 0 ? 'warning' : 'success'
+      );
+      onLog(
+        'Drive',
+        `Offload auto_dataset: ${res.uploaded_count} uploadés, ${reclaimed} libérés${errNote}.`,
+        res.errors.length > 0 ? 'warn' : 'success'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Échec de l’envoi vers Google Drive.';
+      onLog('Drive', msg, 'error');
+      onNotify('Échec Drive Offload', msg, 'error');
+    } finally {
+      setOffloadBusy(false);
+    }
+  };
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
@@ -369,6 +452,80 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
           )}
         </div>
       </div>
+
+      {driveStatus && (
+        <div className="rounded-xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5 text-slate-700 dark:text-slate-300">
+            <span
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                driveStatus.drive_authorized
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{driveStatus.drive_authorized ? 'Drive connecté' : 'Drive non connecté'}</span>
+            </span>
+            <span className="font-mono-tabular">
+              Local : <strong>{formatBytesShort(driveStatus.local_total_bytes)}</strong> ({driveStatus.local_total_count} ZIP)
+            </span>
+            <span className="text-slate-400">·</span>
+            <span className="font-mono-tabular text-sky-600 dark:text-sky-400">
+              Synchronisés : <strong>{driveStatus.drive_synced_count}</strong>
+            </span>
+            {driveStatus.offloaded_deleted_count > 0 && (
+              <>
+                <span className="text-slate-400">·</span>
+                <span className="font-mono-tabular text-emerald-600 dark:text-emerald-400">
+                  Libérés : <strong>{driveStatus.offloaded_deleted_count}</strong>
+                </span>
+              </>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={offloadBusy || !driveStatus.drive_authorized || driveStatus.local_total_count === 0}
+            onClick={() => void handleOpenOffloadPreview()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap transition-colors"
+          >
+            {offloadBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>Envoyer tout vers Drive & Libérer le PC</span>
+          </button>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={offloadDialogOpen}
+        title="Envoyer auto_dataset vers Google Drive"
+        description={
+          offloadPreview
+            ? `${offloadPreview.total_zips} archive(s) détectée(s) (${offloadPreview.direct_count} directe(s), ${offloadPreview.v1_count} v1/). ${offloadPreview.to_upload_count} à envoyer (${formatBytesShort(offloadPreview.to_upload_bytes)}). Les fichiers locaux ne seront supprimés qu'après vérification complète de l'ID et de la taille sur Drive.`
+            : ''
+        }
+        confirmLabel="Envoyer & Libérer"
+        variant="warning"
+        onConfirm={() => void handleConfirmOffload()}
+        onCancel={() => setOffloadDialogOpen(false)}
+      >
+        {offloadPreview && offloadPreview.v1_count > 0 && (
+          <label className="mt-2.5 flex items-start gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={deleteLocalV1}
+              onChange={(e) => setDeleteLocalV1(e.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5 accent-amber-600"
+            />
+            <span>
+              Supprimer aussi les archives locales <code>v1/</code> après vérification Drive (
+              {formatBytesShort(offloadPreview.reclaimable_v1_bytes)})
+            </span>
+          </label>
+        )}
+      </ConfirmDialog>
 
       {activeTab === 'auto-collector' ? (
         <AutoCollectorTab onNotify={onNotify} onLog={onLog} />
@@ -797,6 +954,15 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
                                     className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-[#23293a] text-[10px] font-mono-tabular font-semibold text-slate-600 dark:text-slate-300"
                                   >
                                     v1
+                                  </span>
+                                )}
+                                {(item.drive_synced || (item.offloaded_chapters ?? 0) > 0) && (
+                                  <span
+                                    title="Synchronisé sur Google Drive"
+                                    className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-500/15 text-[10px] font-semibold text-sky-700 dark:text-sky-300"
+                                  >
+                                    <Cloud className="h-2.5 w-2.5" aria-hidden="true" />
+                                    <span>Drive</span>
                                   </span>
                                 )}
                               </div>

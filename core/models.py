@@ -249,6 +249,7 @@ class AutoCollectChapterRequest(BaseModel):
     auto_stitch: bool = True
     webp_quality: int = 80
     skip_existing: bool = True
+    offload_to_drive: Optional[bool] = None
     images: List[ImportImageItem] = []
 
     @field_validator("lang", mode="before")

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  Cloud,
   Download,
   ListChecks,
   Loader2,
@@ -664,9 +665,20 @@ export function AutoCollectorTab({ onNotify }: AutoCollectorTabProps) {
                   <span className="font-bold text-indigo-600 dark:text-indigo-400 truncate">
                     {item.series}
                   </span>
-                  <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-[10px] uppercase font-mono shrink-0">
-                    {item.lang}
-                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {(item.drive_synced || item.local_status === 'offloaded_deleted') && (
+                      <span
+                        title="Sauvegardé et vérifié sur Google Drive"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px] font-semibold"
+                      >
+                        <Cloud className="h-2.5 w-2.5" aria-hidden="true" />
+                        <span>Drive</span>
+                      </span>
+                    )}
+                    <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-[10px] uppercase font-mono">
+                      {item.lang}
+                    </span>
+                  </div>
                 </div>
                 {(() => {
                   const catMeta = getCategoryMeta(item.category);
@@ -684,13 +696,20 @@ export function AutoCollectorTab({ onNotify }: AutoCollectorTabProps) {
                   {item.total_pages} pages · <strong>{item.size_mb} MB</strong>
                 </p>
                 <div className="flex items-center gap-1.5 pt-1">
-                  <a
-                    href={item.download_url}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 text-white"
-                  >
-                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Download</span>
-                  </a>
+                  {item.local_status === 'offloaded_deleted' ? (
+                    <span className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg font-semibold bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[11px]">
+                      <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Sur Drive (0 Mo local)</span>
+                    </span>
+                  ) : (
+                    <a
+                      href={item.download_url}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 text-white"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Download</span>
+                    </a>
+                  )}
                   {confirmDeleteArchiveKey === `${item.series}/${item.filename}` ? (
                     <div className="inline-flex items-center gap-1">
                       <button

@@ -430,8 +430,16 @@ export function useAutoCollectorRunner({
               );
             } else {
               const mb = (res.zip_bytes / (1024 * 1024)).toFixed(2);
+              const driveSuffix =
+                res.drive_status === 'synced'
+                  ? ' · Drive ✓'
+                  : res.drive_status === 'pending'
+                    ? ' · Drive en attente'
+                    : res.drive_status === 'error'
+                      ? ' · Drive erreur (local conservé)'
+                      : '';
               appendLog(
-                `[${job.series}] Ch.${chLabel} ✓ ${res.total_bubbles} bubbles → ${res.filename} (${mb} MB)`,
+                `[${job.series}] Ch.${chLabel} ✓ ${res.total_bubbles} bubbles → ${res.filename} (${mb} MB)${driveSuffix}`,
                 'ok'
               );
               knownArchives = await loadArchives();

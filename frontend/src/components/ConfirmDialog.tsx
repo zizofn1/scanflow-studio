@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 
 export interface ConfirmDialogProps {
@@ -8,6 +8,7 @@ export interface ConfirmDialogProps {
   confirmLabel?: string;
   cancelLabel?: string;
   variant?: 'danger' | 'warning' | 'default';
+  children?: ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -19,6 +20,7 @@ export function ConfirmDialog({
   confirmLabel = 'Confirmer',
   cancelLabel = 'Annuler',
   variant = 'warning',
+  children,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -75,6 +77,7 @@ export function ConfirmDialog({
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 {description}
               </p>
+              {children}
             </div>
           </div>
           <button
