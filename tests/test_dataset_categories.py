@@ -287,3 +287,89 @@ def test_sync_manual_edits_preserves_category(cat_env):
     assert rec["category"] == "romance_rofan"
     assert rec["src"] == "사랑해요"
     assert rec["ar"] == "أحبك"
+
+
+def test_auto_collector_prevents_generic_series_folder_collisions(cat_env, monkeypatch):
+    client = cat_env["client"]
+    auto_dir = cat_env["auto_dir"]
+    data_url = _make_tiny_png_data_url()
+
+    class _FakeOCR:
+        def process_image(self, path, debug_out_path=None):
+            return {"image": Path(path).name, "num_bubbles": 1, "bubbles": []}
+
+    monkeypatch.setattr(dataset_router, "get_ocr_engine", lambda *a, **kw: _FakeOCR())
+
+    # Two distinct Naver titleIds sent with generic series="List" must NOT collide in List/
+    r1 = client.post(
+        "/api/auto-collector/process-chapter",
+        json={
+            "title": "List",
+            "url": "https://comic.naver.com/webtoon/list?titleId=758150",
+            "series": "List",
+            "chapter": "1",
+            "lang": "kr",
+            "auto_stitch": False,
+            "images": [{"data_url": data_url}],
+        },
+    )
+    r2 = client.post(
+        "/api/auto-collector/process-chapter",
+        json={
+            "title": "List",
+            "url": "https://comic.naver.com/webtoon/detail?titleId=812354&no=1",
+            "series": "List",
+            "chapter": "1",
+            "lang": "kr",
+            "auto_stitch": False,
+            "images": [{"data_url": data_url}],
+        },
+    )
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert r1.json()["series"] == "naver_758150"
+    assert r2.json()["series"] == "naver_812354"
+    assert (auto_dir / "naver_758150" / "ch01.zip").is_file()
+    assert (auto_dir / "naver_812354" / "ch01.zip").is_file()
+    assert not (auto_dir / "list").exists()
+    assert not (auto_dir / "List").exists()
+
+    with zipfile.ZipFile(auto_dir / "naver_758150" / "ch01.zip", "r") as zf:
+        meta1 = json.loads(zf.read("chapter_info.json").decode("utf-8"))
+        assert meta1["series"] == "naver_758150"
+
+    # Explicit custom series name is preserved
+    r3 = client.post(
+        "/api/auto-collector/process-chapter",
+        json={
+            "title": "List",
+            "url": "https://comic.naver.com/webtoon/list?titleId=758150",
+            "series": "Teenage Mercenary",
+            "chapter": "1",
+            "lang": "kr",
+            "auto_stitch": False,
+            "images": [{"data_url": data_url}],
+        },
+    )
+    assert r3.status_code == 200
+    assert r3.json()["series"] == "teenage_mercenary"
+    assert (auto_dir / "teenage_mercenary" / "ch01.zip").is_file()
+
+    # Non-Naver generic series="index" gets deterministic host+hash folder
+    r4 = client.post(
+        "/api/auto-collector/process-chapter",
+        json={
+            "title": "Index",
+            "url": "https://example.com/webtoon/index",
+            "series": "index",
+            "chapter": "1",
+            "lang": "en",
+            "auto_stitch": False,
+            "images": [{"data_url": data_url}],
+        },
+    )
+    assert r4.status_code == 200
+    slug4 = r4.json()["series"]
+    assert slug4.startswith("example_")
+    assert slug4 != "index"
+    assert (auto_dir / slug4 / "ch01.zip").is_file()

@@ -2,14 +2,16 @@
 
 import asyncio
 import base64
+import hashlib
 import json
 import os
+import re
 import shutil
 import time
 import uuid
 import zipfile
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -38,6 +40,92 @@ from core.storage import (
 )
 
 router = APIRouter()
+
+_GENERIC_SERIES_SLUGS = frozenset({
+    "list",
+    "index",
+    "webtoon",
+    "comic",
+    "manga",
+    "manhwa",
+    "series",
+    "title",
+    "chapters",
+    "chapter",
+    "detail",
+    "episode",
+})
+
+_QUERY_ID_KEYS = (
+    "titleId",
+    "title_id",
+    "title_no",
+    "id",
+    "comic_id",
+    "manga_id",
+    "series_id",
+    "book_id",
+)
+
+_CHAPTER_QUERY_KEYS = frozenset({"no", "episode_no", "ch", "chapter", "page"})
+
+
+def resolve_auto_collector_series_slug(series: str, url: str = "", title: str = "") -> str:
+    """Return a collision-safe series folder slug, deriving a unique name from URL if series is generic."""
+    cand = safe_segment((series or "").strip().lower().replace(" ", "_"), "")
+    if cand and cand not in _GENERIC_SERIES_SLUGS:
+        return cand
+
+    raw_url = (url or "").strip()
+    if raw_url:
+        try:
+            parsed = urlparse(raw_url if "://" in raw_url else f"https://{raw_url}")
+            hostname = (parsed.hostname or "").lower()
+            qs = parse_qs(parsed.query)
+            parts = [p for p in parsed.path.split("/") if p]
+
+            if "comic.naver.com" in hostname:
+                tid = (qs.get("titleId") or qs.get("title_id") or [""])[0].strip()
+                if tid:
+                    return safe_segment(f"naver_{tid}", "naver")
+            elif "mihumh.com" in hostname:
+                for i, seg in enumerate(parts):
+                    if seg.lower() == "comic" and i + 1 < len(parts):
+                        cid = parts[i + 1].strip()
+                        if cid:
+                            return safe_segment(f"mihumh_{cid}", "mihumh")
+            elif "webtoons.com" in hostname:
+                if len(parts) >= 3:
+                    wslug = safe_segment(parts[2].lower().replace("-", "_"), "")
+                    if wslug and wslug not in _GENERIC_SERIES_SLUGS:
+                        return wslug
+                tno = (qs.get("title_no") or [""])[0].strip()
+                if tno:
+                    return safe_segment(f"webtoons_{tno}", "webtoons")
+
+            if hostname:
+                host_raw = hostname.removeprefix("www.").split(".")[0]
+                host_prefix = re.sub(r"[^a-z0-9]", "", host_raw) or "site"
+                for key in _QUERY_ID_KEYS:
+                    val = (qs.get(key) or [""])[0].strip()
+                    if val:
+                        return safe_segment(f"{host_prefix}_{val}", host_prefix)
+                kept_params = []
+                for k in sorted(qs.keys()):
+                    if k.lower() not in _CHAPTER_QUERY_KEYS:
+                        kept_params.append(f"{k}={qs[k][0]}")
+                hash_input = f"{hostname}{parsed.path}"
+                if kept_params:
+                    hash_input += f"?{'&'.join(kept_params)}"
+                digest = hashlib.sha256(hash_input.encode("utf-8")).hexdigest()[:8]
+                return safe_segment(f"{host_prefix}_{digest}", host_prefix)
+        except Exception:
+            pass
+
+    title_cand = safe_segment((title or "").strip().lower().replace(" ", "_"), "")
+    if title_cand and title_cand not in _GENERIC_SERIES_SLUGS:
+        return title_cand
+    return "manga"
 
 
 def _auto_collect_ocr_and_compress(
@@ -68,10 +156,12 @@ def _auto_collect_ocr_and_compress(
     pages = [eng.process_image(str(f), debug_out_path=None) for f in files]
 
     total_bubbles = sum(p.get("num_bubbles", 0) for p in pages)
+    raw_series_slug = safe_segment((req.series or "").strip().lower().replace(" ", "_"), "")
+    meta_series = req.series if (raw_series_slug and raw_series_slug not in _GENERIC_SERIES_SLUGS) else series_slug
     meta = {
         "title": req.title,
         "url": req.url,
-        "series": req.series or series_slug,
+        "series": meta_series,
         "chapter": req.chapter,
         "lang": ocr_lang,
         "category": req.category,
@@ -126,7 +216,8 @@ async def auto_collect_process_chapter(req: AutoCollectChapterRequest):
     if not req.images:
         raise HTTPException(status_code=400, detail="No images provided")
 
-    series_slug = safe_segment((req.series or req.title or "manga").lower().replace(" ", "_"), "manga")
+    effective_url = req.url or (req.images[0].url if req.images else "")
+    series_slug = resolve_auto_collector_series_slug(req.series, effective_url, req.title)
     ch_clean = req.chapter.strip()
     ch_tag = f"ch{int(ch_clean):02d}" if ch_clean.isdigit() else safe_segment(ch_clean, "ch01")
 

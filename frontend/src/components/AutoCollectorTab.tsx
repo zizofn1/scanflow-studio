@@ -26,7 +26,9 @@ import {
 import { parseChapterRange } from '../utils/grouping';
 import {
   detectSeriesAndChapterFromUrl,
+  parseAutoCollectorLine,
   pickSmart6Chapters,
+  resolveAutoCollectorSeriesName,
   resolveChapterUrlFromTemplate,
 } from '../utils/autoCollector';
 import {
@@ -71,6 +73,8 @@ interface LogEntry {
 
 export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
   const [inputUrl, setInputUrl] = useState('');
+  const [customSeriesName, setCustomSeriesName] = useState('');
+  const [loadedApiTitle, setLoadedApiTitle] = useState('');
   const [chapterSpec, setChapterSpec] = useState('1-3');
   const [selectedLang, setSelectedLang] = useState<ConcretePipelineLang>('kr');
   const [selectedCategory, setSelectedCategory] = useState<CategoryOrEmpty>('');
@@ -106,7 +110,20 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
   const [totalMb, setTotalMb] = useState(0);
   const [loadingArchives, setLoadingArchives] = useState(true);
 
-  const detected = useMemo(() => detectSeriesAndChapterFromUrl(inputUrl), [inputUrl]);
+  const parsedInput = useMemo(() => parseAutoCollectorLine(inputUrl), [inputUrl]);
+  const effectiveInputUrl = parsedInput.url;
+  const effectiveCustomName = customSeriesName.trim() || parsedInput.customName;
+  const detected = useMemo(
+    () => detectSeriesAndChapterFromUrl(effectiveInputUrl),
+    [effectiveInputUrl]
+  );
+  const resolvedInputSeries = useMemo(
+    () =>
+      effectiveInputUrl
+        ? resolveAutoCollectorSeriesName(effectiveCustomName, loadedApiTitle, effectiveInputUrl)
+        : '',
+    [effectiveCustomName, loadedApiTitle, effectiveInputUrl]
+  );
 
   const appendLog = (message: string, level: LogEntry['level'] = 'info') => {
     if (!mountedRef.current) return;
@@ -149,17 +166,19 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
   }, []);
 
   const handleLoadChapters = async () => {
-    const trimmed = inputUrl.trim();
+    const trimmed = effectiveInputUrl;
     if (!trimmed) return;
     setLoadingChapters(true);
     setPickerChapters([]);
     setPickedIndices(new Set());
     try {
-      const chapters = await fetchChaptersForAutoCollector(trimmed);
+      const { chapters, title } = await fetchChaptersForAutoCollector(trimmed);
+      setLoadedApiTitle(title);
       setPickerChapters(chapters);
       setPickedIndices(new Set(chapters.map((_, idx) => idx)));
       setPickerVisible(true);
-      appendLog(`Loaded ${chapters.length} chapters for ${detected.series || trimmed}`, 'ok');
+      const displaySeries = resolveAutoCollectorSeriesName(effectiveCustomName, title, trimmed);
+      appendLog(`Loaded ${chapters.length} chapters for ${displaySeries}`, 'ok');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Chapter loading failed';
       appendLog(`Chapter loading error: ${msg}`, 'err');
@@ -170,7 +189,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
   };
 
   const handleAddManualToQueue = () => {
-    const trimmed = inputUrl.trim();
+    const trimmed = effectiveInputUrl;
     if (!trimmed) return;
     const startCh = detected.chapter ? parseInt(detected.chapter, 10) || 1 : 1;
     const nums = parseChapterRange(chapterSpec, startCh);
@@ -184,7 +203,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
     }));
     const job: QueueJob = {
       id: `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      series: detected.series || 'Manga',
+      series: resolveAutoCollectorSeriesName(effectiveCustomName, loadedApiTitle, trimmed),
       url: trimmed,
       chapters,
       lang: selectedLang,
@@ -195,16 +214,18 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
     };
     setQueue((prev) => [...prev, job]);
     setInputUrl('');
+    setCustomSeriesName('');
+    setLoadedApiTitle('');
     appendLog(`Queued ${job.series} (${chapters.length} chapters)`, 'info');
   };
 
   const handleAddPickedChapters = () => {
-    const trimmed = inputUrl.trim();
+    const trimmed = effectiveInputUrl;
     const picked = pickerChapters.filter((_, idx) => pickedIndices.has(idx));
     if (picked.length === 0) return;
     const job: QueueJob = {
       id: `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      series: detected.series || 'Manga',
+      series: resolveAutoCollectorSeriesName(effectiveCustomName, loadedApiTitle, trimmed),
       url: trimmed,
       chapters: picked,
       lang: selectedLang,
@@ -216,25 +237,29 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
     setQueue((prev) => [...prev, job]);
     setPickerVisible(false);
     setInputUrl('');
+    setCustomSeriesName('');
+    setLoadedApiTitle('');
     appendLog(`Queued ${job.series} (${picked.length} picked chapters)`, 'info');
   };
 
   const handleSmartSample6 = async () => {
-    const urls = multiUrls
+    const entries = multiUrls
       .split(/[\r\n]+/)
-      .map((u) => u.trim())
-      .filter((u) => /^https?:\/\//i.test(u));
-    if (urls.length === 0) return;
+      .map((line) => parseAutoCollectorLine(line))
+      .filter((entry) => /^https?:\/\//i.test(entry.url));
+    if (entries.length === 0) return;
 
     setSampling(true);
     try {
       const added: QueueJob[] = [];
-      for (const url of urls) {
-        const det = detectSeriesAndChapterFromUrl(url);
-        const series = det.series || 'Manga';
-        appendLog(`[Smart-6] Reading chapters for ${series}...`, 'info');
+      for (const entry of entries) {
+        const preliminarySeries = resolveAutoCollectorSeriesName(entry.customName, '', entry.url);
+        appendLog(`[Smart-6] Reading chapters for ${preliminarySeries}...`, 'info');
         try {
-          const allChs = await fetchChaptersForAutoCollector(url);
+          const { chapters: allChs, title: apiTitle } = await fetchChaptersForAutoCollector(
+            entry.url
+          );
+          const series = resolveAutoCollectorSeriesName(entry.customName, apiTitle, entry.url);
           const picked = pickSmart6Chapters(allChs);
           if (picked.length === 0) {
             appendLog(`[Smart-6] ${series}: no chapters found`, 'warn');
@@ -243,7 +268,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
           added.push({
             id: `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
             series,
-            url,
+            url: entry.url,
             chapters: picked,
             lang: selectedLang,
             category: selectedCategory,
@@ -257,7 +282,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
           );
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Sampling failed';
-          appendLog(`[Smart-6] ${series} error: ${msg}`, 'err');
+          appendLog(`[Smart-6] ${preliminarySeries} error: ${msg}`, 'err');
         }
       }
       if (added.length > 0) {
@@ -381,9 +406,9 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
           <h2 className="text-sm font-bold text-slate-900 dark:text-white">
             Add Manga / Manhwa to Queue
           </h2>
-          {detected.series && (
+          {resolvedInputSeries && (
             <span className="px-2.5 py-1 rounded-lg bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 text-xs font-semibold">
-              {detected.series}
+              {resolvedInputSeries}
               {detected.chapter ? ` · Ch.${detected.chapter}` : ''}
             </span>
           )}
@@ -402,13 +427,16 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
                 id="ac-input-url"
                 type="url"
                 value={inputUrl}
-                onChange={(e) => setInputUrl(e.target.value)}
-                placeholder="https://mangadex.org/title/... or series URL"
+                onChange={(e) => {
+                  setInputUrl(e.target.value);
+                  setLoadedApiTitle('');
+                }}
+                placeholder="https://mangadex.org/title/... or URL | Series Name"
                 className="flex-1 min-w-0 px-3 py-2 rounded-lg text-xs border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
               />
               <button
                 type="button"
-                disabled={loadingChapters || !inputUrl.trim()}
+                disabled={loadingChapters || !effectiveInputUrl}
                 onClick={handleLoadChapters}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50 shrink-0"
               >
@@ -422,7 +450,24 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
             </div>
           </div>
 
-          <div className="lg:col-span-3 space-y-1">
+          <div className="lg:col-span-2 space-y-1">
+            <label
+              htmlFor="ac-input-series"
+              className="text-xs font-semibold text-slate-600 dark:text-slate-300"
+            >
+              Series Name (optional)
+            </label>
+            <input
+              id="ac-input-series"
+              type="text"
+              value={customSeriesName}
+              onChange={(e) => setCustomSeriesName(e.target.value)}
+              placeholder="e.g. Teenage Mercenary"
+              className="w-full px-3 py-2 rounded-lg text-xs border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+            />
+          </div>
+
+          <div className="lg:col-span-2 space-y-1">
             <label
               htmlFor="ac-input-chapters"
               className="text-xs font-semibold text-slate-600 dark:text-slate-300"
@@ -439,22 +484,22 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
             />
           </div>
 
-          <div className="lg:col-span-2 space-y-1">
+          <div className="lg:col-span-1 space-y-1">
             <label
               htmlFor="ac-select-lang"
               className="text-xs font-semibold text-slate-600 dark:text-slate-300"
             >
-              OCR Language
+              Lang
             </label>
             <select
               id="ac-select-lang"
               value={selectedLang}
               onChange={(e) => setSelectedLang(e.target.value as ConcretePipelineLang)}
-              className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+              className="w-full px-2 py-2 rounded-lg text-xs font-semibold border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
             >
-              <option value="kr">KR (Manhwa)</option>
-              <option value="zh">ZH (Manhua)</option>
-              <option value="en">EN (English)</option>
+              <option value="kr">KR</option>
+              <option value="zh">ZH</option>
+              <option value="en">EN</option>
             </select>
           </div>
 
@@ -483,7 +528,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
           <div className="lg:col-span-2 flex items-end">
             <button
               type="button"
-              disabled={!inputUrl.trim()}
+              disabled={!effectiveInputUrl}
               onClick={handleAddManualToQueue}
               className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50"
             >
@@ -567,7 +612,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
                 <span>Smart Sampler (6 chapters / series)</span>
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                Paste one URL per line — skips Ch.0, picks Ch.1, Ch.5, and 4 evenly spaced chapters.
+                Paste one URL per line (optional <code className="font-mono">URL | Series Name</code>) — skips Ch.0, picks Ch.1, Ch.5, and 4 evenly spaced chapters.
               </p>
             </div>
             <button
@@ -584,7 +629,7 @@ export function AutoCollectorTab({ onNotify, onLog }: AutoCollectorTabProps) {
             rows={3}
             value={multiUrls}
             onChange={(e) => setMultiUrls(e.target.value)}
-            placeholder={'https://www.webtoons.com/.../list?title_no=4816&page=1\nhttps://mangadex.org/title/...'}
+            placeholder={'https://comic.naver.com/webtoon/list?titleId=758150 | Teenage Mercenary\nhttps://www.webtoons.com/.../list?title_no=4816&page=1'}
             className="w-full p-2.5 rounded-lg font-mono text-xs border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-slate-900 dark:text-white resize-y focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
           />
         </div>

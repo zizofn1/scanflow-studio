@@ -59,10 +59,15 @@ export async function deleteAutoCollectorArchive(
   return res.json();
 }
 
+export interface AutoCollectorChaptersResult {
+  chapters: AutoCollectorChapterRef[];
+  title: string;
+}
+
 function fetchChaptersViaExtension(
   url: string,
   timeoutMs = 45000
-): Promise<AutoCollectorChapterRef[]> {
+): Promise<AutoCollectorChaptersResult> {
   return new Promise((resolve, reject) => {
     const requestId = `ext_ch_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     let settled = false;
@@ -83,7 +88,10 @@ function fetchChaptersViaExtension(
       clearTimeout(timer);
       window.removeEventListener('message', onMsg);
       if (event.data.ok && Array.isArray(event.data.chapters) && event.data.chapters.length > 0) {
-        resolve(event.data.chapters as AutoCollectorChapterRef[]);
+        resolve({
+          chapters: event.data.chapters as AutoCollectorChapterRef[],
+          title: typeof event.data.title === 'string' ? event.data.title.trim() : '',
+        });
       } else {
         reject(new Error(event.data.error || 'Extension found 0 chapters'));
       }
@@ -99,7 +107,7 @@ function fetchChaptersViaExtension(
 
 export async function fetchChaptersForAutoCollector(
   url: string
-): Promise<AutoCollectorChapterRef[]> {
+): Promise<AutoCollectorChaptersResult> {
   const mdMatch = url.match(/mangadex\.org\/title\/([a-f0-9-]{36})/i);
   if (mdMatch) {
     let offset = 0;
@@ -132,16 +140,19 @@ export async function fetchChaptersForAutoCollector(
       if (offset >= total || rawData.length === 0) break;
     }
 
-    return allChs.map((c) => {
-      const a = c.attributes || {};
-      const ch = String(a.chapter ?? '?');
-      return {
-        chapter: ch,
-        title: `Ch.${ch} [${(a.translatedLanguage || '?').toUpperCase()}] (${a.pages || 0}p)`,
-        url: `https://mangadex.org/chapter/${c.id}`,
-        mdId: c.id,
-      };
-    });
+    return {
+      chapters: allChs.map((c) => {
+        const a = c.attributes || {};
+        const ch = String(a.chapter ?? '?');
+        return {
+          chapter: ch,
+          title: `Ch.${ch} [${(a.translatedLanguage || '?').toUpperCase()}] (${a.pages || 0}p)`,
+          url: `https://mangadex.org/chapter/${c.id}`,
+          mdId: c.id,
+        };
+      }),
+      title: '',
+    };
   }
 
   try {
@@ -153,11 +164,14 @@ export async function fetchChaptersForAutoCollector(
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data.chapters) && data.chapters.length > 0) {
-        return data.chapters.map((c: { chapter?: string | number; title?: string; url?: string }) => ({
-          chapter: String(c.chapter ?? ''),
-          title: String(c.title || `Ch.${c.chapter ?? '?'}`),
-          url: c.url,
-        }));
+        return {
+          chapters: data.chapters.map((c: { chapter?: string | number; title?: string; url?: string }) => ({
+            chapter: String(c.chapter ?? ''),
+            title: String(c.title || `Ch.${c.chapter ?? '?'}`),
+            url: c.url,
+          })),
+          title: typeof data.title === 'string' ? data.title.trim() : '',
+        };
       }
     }
   } catch {

@@ -3,8 +3,71 @@ export interface DetectedSeriesInfo {
   chapter: string;
 }
 
+export interface ParsedAutoCollectorLine {
+  url: string;
+  customName: string;
+}
+
+const GENERIC_SERIES_TOKENS = new Set([
+  'list',
+  'index',
+  'comic',
+  'manga',
+  'manhwa',
+  'webtoon',
+  'title',
+  'series',
+  'chapters',
+  'chapter',
+  'detail',
+  'episode',
+]);
+
+const QUERY_ID_PARAMS = [
+  'titleId',
+  'title_id',
+  'title_no',
+  'id',
+  'comic_id',
+  'manga_id',
+  'series_id',
+  'book_id',
+];
+
+const CHAPTER_QUERY_PARAMS = new Set(['no', 'episode_no', 'ch', 'chapter', 'page']);
+
+export function parseAutoCollectorLine(line: string): ParsedAutoCollectorLine {
+  const trimmed = line.trim();
+  if (!trimmed) {
+    return { url: '', customName: '' };
+  }
+  const pipeIdx = trimmed.indexOf('|');
+  if (pipeIdx === -1) {
+    return { url: trimmed, customName: '' };
+  }
+  return {
+    url: trimmed.slice(0, pipeIdx).trim(),
+    customName: trimmed.slice(pipeIdx + 1).trim(),
+  };
+}
+
+export function isGenericSeriesName(name: string): boolean {
+  const normalized = name.trim().toLowerCase().replace(/[\s_-]+/g, '');
+  return !normalized || GENERIC_SERIES_TOKENS.has(normalized);
+}
+
+function shortUrlHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
 export function detectSeriesAndChapterFromUrl(urlStr = ''): DetectedSeriesInfo {
   let series = '';
+  let rawSlug = false;
   let chapter = '';
 
   const trimmed = urlStr.trim();
@@ -12,6 +75,7 @@ export function detectSeriesAndChapterFromUrl(urlStr = ''): DetectedSeriesInfo {
     try {
       const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
       const u = new URL(normalized);
+      const hostname = u.hostname.toLowerCase();
       const epParam =
         u.searchParams.get('episode_no') ||
         u.searchParams.get('ch') ||
@@ -19,15 +83,57 @@ export function detectSeriesAndChapterFromUrl(urlStr = ''): DetectedSeriesInfo {
       if (epParam) chapter = epParam;
 
       const parts = u.pathname.split('/').filter(Boolean);
+
+      // Naver: comic.naver.com/webtoon/list?titleId=758150 or /detail?titleId=758150&no=5
+      if (hostname.includes('comic.naver.com')) {
+        const titleId = u.searchParams.get('titleId') || u.searchParams.get('title_id');
+        if (titleId) {
+          series = `naver_${titleId.trim()}`;
+          rawSlug = true;
+        }
+        if (!chapter) {
+          const noParam = u.searchParams.get('no');
+          if (noParam) chapter = noParam;
+        }
+      }
+      // Mihumh: mihumh.com/comic/<id>
+      else if (hostname.includes('mihumh.com')) {
+        const cIdx = parts.findIndex((p) => /^comic$/i.test(p));
+        if (cIdx >= 0 && parts[cIdx + 1]) {
+          series = `mihumh_${parts[cIdx + 1].trim()}`;
+          rawSlug = true;
+        }
+        for (const seg of parts) {
+          const cm =
+            seg.match(/^(?:chapter|chapitre|ch|ep|episode)[-_]?(\d+(?:\.\d+)?)$/i) ||
+            seg.match(/^(\d+(?:\.\d+)?)$/);
+          if (cm && seg !== parts[cIdx + 1]) {
+            chapter = cm[1];
+          }
+        }
+      }
       // Webtoons: /en/action/doom-breaker/s3-episode-102/...
-      if (u.hostname.includes('webtoons.com') && parts.length >= 3) {
-        series = parts[2];
+      else if (hostname.includes('webtoons.com')) {
+        if (parts.length >= 3 && !isGenericSeriesName(parts[2])) {
+          series = parts[2];
+        } else {
+          const titleNo = u.searchParams.get('title_no');
+          if (titleNo) {
+            series = `webtoons_${titleNo.trim()}`;
+            rawSlug = true;
+          }
+        }
       } else {
         // Generic: /manga/<series>/<chapter>/ or /series/<series>/chapter-59/
         const mIdx = parts.findIndex((p) =>
           /^(?:manga|series|comic|manhwa|webtoon|title)$/i.test(p)
         );
-        if (mIdx >= 0 && parts[mIdx + 1] && !/^[a-f0-9-]{36}$/i.test(parts[mIdx + 1])) {
+        if (
+          mIdx >= 0 &&
+          parts[mIdx + 1] &&
+          !/^[a-f0-9-]{36}$/i.test(parts[mIdx + 1]) &&
+          !isGenericSeriesName(parts[mIdx + 1])
+        ) {
           series = parts[mIdx + 1];
         }
         for (const seg of parts) {
@@ -39,17 +145,65 @@ export function detectSeriesAndChapterFromUrl(urlStr = ''): DetectedSeriesInfo {
           }
         }
       }
+
+      // Generic fallback guard: never return empty or generic collision-prone tokens
+      if (hostname.includes('.') && (!series || (!rawSlug && isGenericSeriesName(series)))) {
+        const hostToken =
+          hostname
+            .replace(/^www\./i, '')
+            .split('.')[0]
+            .replace(/[^a-z0-9]/g, '') || 'site';
+
+        let foundId = '';
+        for (const key of QUERY_ID_PARAMS) {
+          const val = u.searchParams.get(key);
+          if (val && val.trim()) {
+            foundId = val.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+            break;
+          }
+        }
+
+        if (foundId) {
+          series = `${hostToken}_${foundId}`;
+        } else {
+          const keptParams: string[] = [];
+          const sortedKeys = Array.from(new Set(Array.from(u.searchParams.keys()))).sort();
+          for (const k of sortedKeys) {
+            if (!CHAPTER_QUERY_PARAMS.has(k.toLowerCase())) {
+              const v = u.searchParams.get(k) || '';
+              keptParams.push(`${k}=${v}`);
+            }
+          }
+          const hashInput = `${hostname}${u.pathname}${keptParams.length ? `?${keptParams.join('&')}` : ''}`;
+          series = `${hostToken}_${shortUrlHash(hashInput)}`;
+        }
+        rawSlug = true;
+      }
     } catch {
       // Invalid URL while typing
     }
   }
 
-  const prettySeries = series
-    .replace(/[-_]+/g, ' ')
-    .replace(/\b\w/g, (c) => c.toUpperCase())
-    .trim();
+  const finalSeries = rawSlug
+    ? series.trim()
+    : series
+        .replace(/[-_]+/g, ' ')
+        .replace(/\b\w/g, (c) => c.toUpperCase())
+        .trim();
 
-  return { series: prettySeries, chapter };
+  return { series: finalSeries, chapter };
+}
+
+export function resolveAutoCollectorSeriesName(
+  customName: string,
+  apiTitle: string,
+  url: string
+): string {
+  const custom = customName.trim();
+  if (custom) return custom;
+  const api = apiTitle.trim();
+  if (api && !isGenericSeriesName(api)) return api;
+  return detectSeriesAndChapterFromUrl(url).series || 'Manga';
 }
 
 export function resolveChapterUrlFromTemplate(baseUrl: string, ch: string): string {
