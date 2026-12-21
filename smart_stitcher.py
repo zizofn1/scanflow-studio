@@ -12,6 +12,7 @@ import os
 import re
 import statistics
 import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -248,17 +249,19 @@ def stitch_and_slice_chapter(
     safety_margin: int = 24,
     progress_cb: Optional[Callable[[int, int], None]] = None,
     cancel_event: Optional[threading.Event] = None,
+    webp_quality: int = 86,
 ) -> dict:
     """
     Streams chapter images from `input_dir`, stitches them in a sliding vertical
     buffer, and cuts only at safe full-width gutters (or text-free rows) into
-    `out_dir/001.png`, `002.png`, ...
+    `out_dir/001.webp`, `002.webp`, ... using bounded parallel WebP encoding.
     """
     in_path = Path(input_dir)
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
+    eff_quality = max(40, min(95, int(webp_quality)))
 
-    # Clear previous prepared PNGs to avoid stale slices
+    # Clear previous prepared slices to avoid stale files
     for old in out_path.glob("*"):
         if old.is_file() and old.suffix.lower() in VALID_IMG_EXTS:
             old.unlink()
@@ -275,6 +278,9 @@ def stitch_and_slice_chapter(
     buffer: Optional[np.ndarray] = None
     slices_meta: List[dict] = []
     slice_idx = 0
+    encode_workers = min(4, max(1, (os.cpu_count() or 2) // 3))
+    encode_futs: List[Future] = []
+    encode_ex = ThreadPoolExecutor(max_workers=encode_workers) if encode_workers > 1 else None
 
     def _emit_slice(img_arr: np.ndarray, cut_reason: str) -> None:
         nonlocal slice_idx
@@ -282,7 +288,12 @@ def stitch_and_slice_chapter(
             return
         slice_idx += 1
         fname = f"{slice_idx:03d}.webp"
-        save_image_safe(img_arr, str(out_path / fname), webp_quality=86)
+        out_file = str(out_path / fname)
+        if encode_ex is not None:
+            arr_copy = np.ascontiguousarray(img_arr)
+            encode_futs.append(encode_ex.submit(save_image_safe, arr_copy, out_file, eff_quality))
+        else:
+            save_image_safe(img_arr, out_file, webp_quality=eff_quality)
         slices_meta.append({
             "file": fname,
             "width": int(img_arr.shape[1]),
@@ -328,35 +339,41 @@ def stitch_and_slice_chapter(
             buffer = buffer[cut_y:].copy() if cut_y < bh else None
 
     total = len(files)
-    for idx, f in enumerate(files):
-        if cancel_event is not None and cancel_event.is_set():
-            raise RuntimeError("Job cancelled by user")
-        if progress_cb:
-            progress_cb(idx + 1, total)
-        try:
-            img = load_image_safe(str(f))
-        except Exception:
-            continue
+    try:
+        for idx, f in enumerate(files):
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("Job cancelled by user")
+            if progress_cb:
+                progress_cb(idx + 1, total)
+            try:
+                img = load_image_safe(str(f))
+            except Exception:
+                continue
 
-        h, w = img.shape[:2]
-        if w < 100 or h < 20:
-            continue
+            h, w = img.shape[:2]
+            if w < 100 or h < 20:
+                continue
 
-        width_diff_ratio = abs(w - dom_w) / max(1, dom_w)
-        if w != dom_w and width_diff_ratio <= 0.10:
-            new_h = max(1, int(round(h * (dom_w / w))))
-            interp = cv2.INTER_AREA if dom_w < w else cv2.INTER_LINEAR
-            img = cv2.resize(img, (dom_w, new_h), interpolation=interp)
-        elif width_diff_ratio > 0.10:
-            # Drastic width change (e.g., credit banner): flush buffer first, then emit separately
-            _flush_buffer(force_all=True)
-            _emit_slice(img, "width_change_flush")
-            continue
+            width_diff_ratio = abs(w - dom_w) / max(1, dom_w)
+            if w != dom_w and width_diff_ratio <= 0.10:
+                new_h = max(1, int(round(h * (dom_w / w))))
+                interp = cv2.INTER_AREA if dom_w < w else cv2.INTER_LINEAR
+                img = cv2.resize(img, (dom_w, new_h), interpolation=interp)
+            elif width_diff_ratio > 0.10:
+                # Drastic width change (e.g., credit banner): flush buffer first, then emit separately
+                _flush_buffer(force_all=True)
+                _emit_slice(img, "width_change_flush")
+                continue
 
-        buffer = img if buffer is None else np.vstack([buffer, img])
-        _flush_buffer(force_all=False)
+            buffer = img if buffer is None else np.vstack([buffer, img])
+            _flush_buffer(force_all=False)
 
-    _flush_buffer(force_all=True)
+        _flush_buffer(force_all=True)
+        for fut in encode_futs:
+            fut.result()
+    finally:
+        if encode_ex is not None:
+            encode_ex.shutdown(wait=True, cancel_futures=False)
 
     manifest = {
         "dominant_width": dom_w,

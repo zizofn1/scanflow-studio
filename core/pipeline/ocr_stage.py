@@ -26,7 +26,7 @@ from core.storage import (
 
 logger = logging.getLogger(__name__)
 
-_ocr_engines: Dict[Tuple[str, str, str, int], Any] = {}
+_ocr_engines: Dict[tuple, Any] = {}
 _ocr_engine_init_lock = threading.Lock()
 
 
@@ -65,24 +65,179 @@ def get_ocr_engine(
     min_score: float = 0.65,
     slot_id: int = 0,
     num_threads: int = 0,
+    *,
+    device: Optional[str] = None,
+    det_device: Optional[str] = None,
+    rec_device: Optional[str] = None,
+    num_streams: int = 0,
 ):
-    from ocr_engine import OCRConfig, WebtoonOCREngine
+    from ocr_engine import OCRConfig, WebtoonOCREngine, resolve_ocr_runtime_plan
 
-    key = (ocr_lang, "CPU", "f16", slot_id)
+    if device is None and det_device is None and rec_device is None:
+        plan = resolve_ocr_runtime_plan(total_images=0, llm_active=None)
+        eff_det_dev = plan["det_device"]
+        eff_rec_dev = plan["rec_device"]
+        eff_threads = num_threads if num_threads > 0 else plan["num_threads"]
+        eff_streams = num_streams if num_streams > 0 else plan["num_streams"]
+    else:
+        base_dev = (device or "CPU").upper()
+        eff_det_dev = (det_device or base_dev).upper()
+        eff_rec_dev = (rec_device or base_dev).upper()
+        eff_threads = num_threads
+        eff_streams = num_streams if num_streams > 0 else 1
+
+    key = (ocr_lang, eff_det_dev, eff_rec_dev, "f16", slot_id, eff_threads, eff_streams)
     with _ocr_engine_init_lock:
         eng = _ocr_engines.get(key)
         if eng is None:
             eng = WebtoonOCREngine(OCRConfig(
                 lang=ocr_lang,
-                device="CPU",
+                device=eff_rec_dev,
+                det_device=eff_det_dev,
+                rec_device=eff_rec_dev,
                 precision="f16",
                 slice_height=slice_height,
                 overlap=overlap,
                 min_score=min_score,
-                num_threads=num_threads,
+                num_threads=eff_threads,
+                num_streams=eff_streams,
             ))
             _ocr_engines[key] = eng
     return eng
+
+
+def build_ocr_engine_pool(
+    ocr_lang: str,
+    total_pages: int,
+    *,
+    slice_height: int = 2500,
+    overlap: int = 200,
+    min_score: float = 0.65,
+    slot_id: int = 0,
+    max_internal_workers: Optional[int] = None,
+    llm_active: Optional[bool] = None,
+) -> List[Any]:
+    """Build hardware- and LLM-aware pool of WebtoonOCREngine slots sharing compiled OV models."""
+    from ocr_engine import resolve_ocr_runtime_plan
+
+    cap = 1 if (slot_id != 0 or max_internal_workers == 1 or total_pages <= 1) else max_internal_workers
+    plan = resolve_ocr_runtime_plan(
+        total_images=max(1, total_pages),
+        llm_active=llm_active,
+        max_workers_cap=cap,
+    )
+    workers = 1 if cap == 1 else plan["workers"]
+    num_streams = 1 if workers <= 1 else plan["num_streams"]
+    if workers <= 1:
+        return [
+            get_ocr_engine(
+                ocr_lang,
+                slice_height=slice_height,
+                overlap=overlap,
+                min_score=min_score,
+                slot_id=slot_id,
+                num_threads=plan["num_threads"],
+                det_device=plan["det_device"],
+                rec_device=plan["rec_device"],
+                num_streams=1,
+            )
+        ]
+    return [
+        get_ocr_engine(
+            ocr_lang,
+            slice_height=slice_height,
+            overlap=overlap,
+            min_score=min_score,
+            slot_id=s,
+            num_threads=plan["num_threads"],
+            det_device=plan["det_device"],
+            rec_device=plan["rec_device"],
+            num_streams=num_streams,
+        )
+        for s in range(workers)
+    ]
+
+
+def run_ocr_pages_parallel(
+    files: List[Path],
+    engines: List[Any],
+    *,
+    slice_height: int = 2500,
+    overlap: int = 200,
+    min_score: float = 0.65,
+    progress_cb=None,
+    cancel_event: Optional[threading.Event] = None,
+) -> List[dict]:
+    """Run OCR across `files` using `engines` pool, preserving deterministic page order."""
+    def _cancelled() -> bool:
+        return bool(cancel_event is not None and cancel_event.is_set())
+
+    n_files = len(files)
+    if n_files == 0:
+        return []
+
+    pages: List[Optional[dict]] = [None] * n_files
+    if len(engines) > 1 and n_files > 1:
+        eng_q: queue.Queue = queue.Queue()
+        for e in engines:
+            eng_q.put(e)
+
+        def _ocr_one(path_str: str) -> dict:
+            if _cancelled():
+                raise RuntimeError("Job cancelled by user")
+            eng_item = eng_q.get()
+            try:
+                if _cancelled():
+                    raise RuntimeError("Job cancelled by user")
+                return eng_item.process_image(
+                    path_str,
+                    None,
+                    slice_height=slice_height,
+                    overlap=overlap,
+                    min_score=min_score,
+                )
+            finally:
+                eng_q.put(eng_item)
+
+        ex = ThreadPoolExecutor(max_workers=len(engines))
+        fut_map: Dict[Future, int] = {}
+        try:
+            for idx, f in enumerate(files):
+                if _cancelled():
+                    break
+                fut_map[ex.submit(_ocr_one, str(f))] = idx
+            done_ocr = 0
+            for fut in as_completed(fut_map):
+                if _cancelled():
+                    for pending in fut_map:
+                        pending.cancel()
+                    raise RuntimeError("Job cancelled by user")
+                idx = fut_map[fut]
+                pages[idx] = fut.result()
+                done_ocr += 1
+                if progress_cb:
+                    progress_cb(done_ocr, n_files, "ocr")
+            if _cancelled():
+                raise RuntimeError("Job cancelled by user")
+        finally:
+            for pending in fut_map:
+                pending.cancel()
+            ex.shutdown(wait=False, cancel_futures=True)
+    else:
+        for idx, f in enumerate(files):
+            if _cancelled():
+                raise RuntimeError("Job cancelled by user")
+            if progress_cb:
+                progress_cb(idx + 1, n_files, "ocr")
+            pages[idx] = engines[0].process_image(
+                str(f),
+                debug_out_path=None,
+                slice_height=slice_height,
+                overlap=overlap,
+                min_score=min_score,
+            )
+
+    return [p for p in pages if p is not None]
 
 
 def auto_detect_chapter_lang(target_dir: Path, meta: dict, slot_id: int = 0) -> LangEnum:
@@ -345,76 +500,25 @@ def run_ocr_sync(
          if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS and p.stem.lower() != "cover"),
         key=natural_sort_key,
     )
-    if slot_id != 0 or max_internal_workers == 1 or len(files) < 3:
-        ocr_workers = 1
-        engines = [eng]
-    else:
-        ocr_workers = 2
-        per_slot_threads = max(2, (os.cpu_count() or 8) // 3)
-        engines = [
-            get_ocr_engine(ocr_lang, req.slice_height, req.overlap, req.min_score, slot_id=s, num_threads=per_slot_threads)
-            for s in range(ocr_workers)
-        ]
-    pages: List[Optional[dict]] = [None] * len(files)
-    if ocr_workers > 1:
-        eng_q: queue.Queue = queue.Queue()
-        for e in engines:
-            eng_q.put(e)
-
-        def _ocr_one(path_str: str) -> dict:
-            if _cancelled():
-                raise RuntimeError("Job cancelled by user")
-            eng_item = eng_q.get()
-            try:
-                if _cancelled():
-                    raise RuntimeError("Job cancelled by user")
-                return eng_item.process_image(
-                    path_str,
-                    None,
-                    slice_height=req.slice_height,
-                    overlap=req.overlap,
-                    min_score=req.min_score,
-                )
-            finally:
-                eng_q.put(eng_item)
-
-        ex = ThreadPoolExecutor(max_workers=ocr_workers)
-        fut_map: Dict[Future, int] = {}
-        try:
-            for idx, f in enumerate(files):
-                if _cancelled():
-                    break
-                fut_map[ex.submit(_ocr_one, str(f))] = idx
-            done_ocr = 0
-            for fut in as_completed(fut_map):
-                if _cancelled():
-                    for pending in fut_map:
-                        pending.cancel()
-                    raise RuntimeError("Job cancelled by user")
-                idx = fut_map[fut]
-                pages[idx] = fut.result()
-                done_ocr += 1
-                if progress_cb:
-                    progress_cb(done_ocr, len(files), "ocr")
-            if _cancelled():
-                raise RuntimeError("Job cancelled by user")
-        finally:
-            for pending in fut_map:
-                pending.cancel()
-            ex.shutdown(wait=False, cancel_futures=True)
-    else:
-        for idx, f in enumerate(files):
-            if _cancelled():
-                raise RuntimeError("Job cancelled by user")
-            if progress_cb:
-                progress_cb(idx + 1, len(files), "ocr")
-            pages[idx] = engines[0].process_image(
-                str(f),
-                debug_out_path=None,
-                slice_height=req.slice_height,
-                overlap=req.overlap,
-                min_score=req.min_score,
-            )
+    engines = build_ocr_engine_pool(
+        ocr_lang,
+        len(files),
+        slice_height=req.slice_height,
+        overlap=req.overlap,
+        min_score=req.min_score,
+        slot_id=slot_id,
+        max_internal_workers=max_internal_workers,
+        llm_active=None,
+    )
+    pages = run_ocr_pages_parallel(
+        files,
+        engines,
+        slice_height=req.slice_height,
+        overlap=req.overlap,
+        min_score=req.min_score,
+        progress_cb=progress_cb,
+        cancel_event=cancel_event,
+    )
 
     if _cancelled():
         raise RuntimeError("Job cancelled by user")

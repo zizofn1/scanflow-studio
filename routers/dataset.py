@@ -136,17 +136,26 @@ def _auto_collect_ocr_and_compress(
     series_slug: str,
     ch_tag: str,
 ) -> dict:
+    from concurrent.futures import ThreadPoolExecutor
+
     import cv2
     import smart_stitcher as ss
+    from core.pipeline.ocr_stage import build_ocr_engine_pool, run_ocr_pages_parallel
 
     ocr_lang = to_ocr_lang(req.lang)
+    eff_quality = max(40, min(95, req.webp_quality))
     eng = get_ocr_engine(ocr_lang, 2500, 200, 0.65)
 
     ocr_input_dir = work_dir
     if req.auto_stitch:
         prep_dir = work_dir / "prepared"
         det_fn = ss.make_rapidocr_text_det_fn(eng)
-        manifest = ss.stitch_and_slice_chapter(str(work_dir), str(prep_dir), text_det_fn=det_fn)
+        manifest = ss.stitch_and_slice_chapter(
+            str(work_dir),
+            str(prep_dir),
+            text_det_fn=det_fn,
+            webp_quality=eff_quality,
+        )
         if manifest.get("prepared_count", 0) > 0:
             ocr_input_dir = prep_dir
 
@@ -154,7 +163,21 @@ def _auto_collect_ocr_and_compress(
         (p for p in ocr_input_dir.iterdir() if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS),
         key=natural_sort_key,
     )
-    pages = [eng.process_image(str(f), debug_out_path=None) for f in files]
+    engines = build_ocr_engine_pool(
+        ocr_lang,
+        len(files),
+        slice_height=2500,
+        overlap=200,
+        min_score=0.65,
+        llm_active=None,
+    )
+    pages = run_ocr_pages_parallel(
+        files,
+        engines,
+        slice_height=2500,
+        overlap=200,
+        min_score=0.65,
+    )
 
     total_bubbles = sum(p.get("num_bubbles", 0) for p in pages)
     raw_series_slug = safe_segment((req.series or "").strip().lower().replace(" ", "_"), "")
@@ -171,17 +194,31 @@ def _auto_collect_ocr_and_compress(
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
 
+    already_encoded_webp = (ocr_input_dir != work_dir)
+
+    def _load_or_encode_webp(f_path: Path) -> bytes | None:
+        if already_encoded_webp and f_path.suffix.lower() == ".webp":
+            return f_path.read_bytes()
+        img = ss.load_image_safe(str(f_path))
+        ok, buf = cv2.imencode(".webp", img, [cv2.IMWRITE_WEBP_QUALITY, eff_quality])
+        return buf.tobytes() if ok else None
+
+    enc_workers = 1 if already_encoded_webp else min(4, max(1, (os.cpu_count() or 2) // 3))
+    if enc_workers > 1 and len(files) > 1:
+        with ThreadPoolExecutor(max_workers=enc_workers) as ex:
+            webp_payloads = list(ex.map(_load_or_encode_webp, files))
+    else:
+        webp_payloads = [_load_or_encode_webp(f) for f in files]
+
     zip_out.parent.mkdir(parents=True, exist_ok=True)
     tmp_zip = zip_out.with_name(f"{zip_out.stem}.{os.getpid()}.{uuid.uuid4().hex[:8]}.zip.tmp")
     try:
         with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for idx, (f, p_data) in enumerate(zip(files, pages), 1):
+            for idx, (webp_bytes, p_data) in enumerate(zip(webp_payloads, pages), 1):
                 webp_name = f"images/{idx:03d}.webp"
                 p_data["image"] = webp_name
-                img = ss.load_image_safe(str(f))
-                ok, buf = cv2.imencode(".webp", img, [cv2.IMWRITE_WEBP_QUALITY, max(40, min(95, req.webp_quality))])
-                if ok:
-                    zf.writestr(webp_name, buf.tobytes())
+                if webp_bytes is not None:
+                    zf.writestr(webp_name, webp_bytes)
             zf.writestr("ocr_bubbles.json", json.dumps(pages, ensure_ascii=False, indent=2))
             zf.writestr("chapter_info.json", json.dumps(meta, ensure_ascii=False, indent=2))
 

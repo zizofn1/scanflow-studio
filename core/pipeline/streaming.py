@@ -60,8 +60,21 @@ def run_streaming_pipeline_sync(
 
     resolved_lang, ocr_lang = _resolve_ocr_and_canonical_lang(req.lang, target_dir, meta, slot_id=0)
 
-    per_slot_threads = max(2, (os.cpu_count() or 8) // 3)
-    eng0 = get_ocr_engine(ocr_lang, 2500, 200, 0.65, slot_id=0, num_threads=per_slot_threads)
+    from ocr_engine import resolve_ocr_runtime_plan
+
+    ocr_plan = resolve_ocr_runtime_plan(total_images=0, llm_active=True)
+    per_slot_threads = ocr_plan["num_threads"]
+    eng0 = get_ocr_engine(
+        ocr_lang,
+        2500,
+        200,
+        0.65,
+        slot_id=0,
+        num_threads=per_slot_threads,
+        det_device=ocr_plan["det_device"],
+        rec_device=ocr_plan["rec_device"],
+        num_streams=ocr_plan["num_streams"],
+    )
 
     ocr_input_dir = target_dir
     stitch_manifest = None
@@ -147,9 +160,22 @@ def run_streaming_pipeline_sync(
     if is_repair_mode and not _cancelled():
         from ocr_engine import load_image_safe
 
+        rep_plan = resolve_ocr_runtime_plan(total_images=total_pages, llm_active=True)
         repair_engines = [eng0]
-        if total_pages >= 2:
-            repair_engines.append(get_ocr_engine(ocr_lang, 2500, 200, 0.65, slot_id=1, num_threads=per_slot_threads))
+        for s_id in range(1, rep_plan["workers"]):
+            repair_engines.append(
+                get_ocr_engine(
+                    ocr_lang,
+                    2500,
+                    200,
+                    0.65,
+                    slot_id=s_id,
+                    num_threads=rep_plan["num_threads"],
+                    det_device=rep_plan["det_device"],
+                    rec_device=rep_plan["rec_device"],
+                    num_streams=rep_plan["num_streams"],
+                )
+            )
         rep_q: queue.Queue = queue.Queue()
         for e in repair_engines:
             rep_q.put(e)
@@ -215,7 +241,21 @@ def run_streaming_pipeline_sync(
 
     ocr_engines = [eng0]
     if not has_resumed_ocr and total_pages >= 2:
-        ocr_engines.append(get_ocr_engine(ocr_lang, 2500, 200, 0.65, slot_id=1, num_threads=per_slot_threads))
+        stream_plan = resolve_ocr_runtime_plan(total_images=total_pages, llm_active=True)
+        for s_id in range(1, stream_plan["workers"]):
+            ocr_engines.append(
+                get_ocr_engine(
+                    ocr_lang,
+                    2500,
+                    200,
+                    0.65,
+                    slot_id=s_id,
+                    num_threads=stream_plan["num_threads"],
+                    det_device=stream_plan["det_device"],
+                    rec_device=stream_plan["rec_device"],
+                    num_streams=stream_plan["num_streams"],
+                )
+            )
 
     ocr_ex = ThreadPoolExecutor(max_workers=len(ocr_engines)) if not has_resumed_ocr else None
     llm_ex = ThreadPoolExecutor(max_workers=eff_llm_workers)
