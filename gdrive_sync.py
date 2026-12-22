@@ -555,3 +555,212 @@ def upload_auto_dataset_archive(
         "modified_time": result.get("modifiedTime", ""),
         "replaced": replaced,
     }
+
+
+def _drive_range_get(file_id: str, start: int, end: int, *, token: str, timeout: float = 30.0) -> bytes:
+    """Download inclusive byte range [start, end] from a Google Drive file via alt=media."""
+    import urllib.request
+
+    url = f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Range": f"bytes={start}-{end}",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def _parse_zip_central_directory(cd_bytes: bytes) -> List[Dict[str, Any]]:
+    """Parse ZIP Central Directory headers into entry metadata dicts."""
+    import struct
+
+    entries: List[Dict[str, Any]] = []
+    pos = 0
+    total = len(cd_bytes)
+    while pos + 46 <= total:
+        sig = cd_bytes[pos : pos + 4]
+        if sig != b"PK\x01\x02":
+            break
+        (
+            _sig,
+            _ver_made,
+            _ver_need,
+            _flags,
+            method,
+            _mod_time,
+            _mod_date,
+            crc32,
+            comp_size,
+            uncomp_size,
+            name_len,
+            extra_len,
+            comment_len,
+            _disk_start,
+            _int_attr,
+            _ext_attr,
+            local_offset,
+        ) = struct.unpack("<4sHHHHHHIIIHHHHHII", cd_bytes[pos : pos + 46])
+        pos += 46
+        name_bytes = cd_bytes[pos : pos + name_len]
+        pos += name_len + extra_len + comment_len
+        if pos > total:
+            break
+        try:
+            name = name_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            name = name_bytes.decode("cp437", errors="replace")
+        entries.append(
+            {
+                "name": name,
+                "method": method,
+                "crc32": crc32,
+                "comp_size": comp_size,
+                "uncomp_size": uncomp_size,
+                "local_offset": local_offset,
+            }
+        )
+    return entries
+
+
+def extract_json_files_from_drive_zip(
+    file_id: str,
+    dest_dir: Path,
+    *,
+    file_size: Optional[int] = None,
+    overwrite: bool = False,
+    timeout: float = 30.0,
+) -> Dict[str, Any]:
+    """Fetch and extract ONLY *.json members from a Drive ZIP using HTTP Range requests.
+
+    Avoids downloading images inside the archive by reading the EOCD/Central Directory
+    at the end of the file and fetching only the compressed byte ranges of JSON entries.
+    """
+    import struct
+    import zlib
+
+    fid = str(file_id or "").strip()
+    if not fid:
+        raise ValueError("Missing Drive file_id")
+
+    creds = _load_credentials()
+    if creds is None:
+        raise RuntimeError("Google Drive is not authorized.")
+    token = creds.token
+
+    size = int(file_size or 0)
+    if size <= 0:
+        service = _get_service()
+        meta = service.files().get(fileId=fid, fields="size").execute()
+        size = int(meta.get("size") or 0)
+    if size < 22:
+        raise ValueError(f"Remote ZIP too small ({size} bytes) for file_id={fid}")
+
+    bytes_downloaded = 0
+    tail_len = min(size, 65536 + 22)
+    tail_start = size - tail_len
+    tail = _drive_range_get(fid, tail_start, size - 1, token=token, timeout=timeout)
+    bytes_downloaded += len(tail)
+
+    eocd_pos = tail.rfind(b"PK\x05\x06")
+    if eocd_pos == -1 or eocd_pos + 22 > len(tail):
+        raise ValueError(f"ZIP EOCD not found in last {tail_len} bytes for file_id={fid}")
+
+    (
+        _sig,
+        _disk_no,
+        _cd_disk,
+        _entries_disk,
+        _entries_total,
+        cd_size,
+        cd_offset,
+        _comment_len,
+    ) = struct.unpack("<4sHHHHIIH", tail[eocd_pos : eocd_pos + 22])
+
+    if cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
+        raise ValueError(f"ZIP64 archives are not supported by range extractor (file_id={fid})")
+
+    if cd_offset >= tail_start and (cd_offset - tail_start + cd_size) <= len(tail):
+        cd_start_rel = cd_offset - tail_start
+        cd_bytes = tail[cd_start_rel : cd_start_rel + cd_size]
+    else:
+        cd_bytes = _drive_range_get(fid, cd_offset, cd_offset + cd_size - 1, token=token, timeout=timeout)
+        bytes_downloaded += len(cd_bytes)
+
+    all_entries = _parse_zip_central_directory(cd_bytes)
+    json_entries = [
+        e for e in all_entries
+        if not e["name"].endswith("/") and e["name"].lower().endswith(".json")
+    ]
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    extracted: List[str] = []
+    skipped: List[str] = []
+
+    for ent in json_entries:
+        rel_name = ent["name"].replace("\\", "/").lstrip("/")
+        parts = [p for p in rel_name.split("/") if p and p != "."]
+        if not parts or any(p == ".." for p in parts):
+            continue
+        out_path = dest_dir.joinpath(*parts)
+        if out_path.is_file() and out_path.stat().st_size > 0 and not overwrite:
+            skipped.append(rel_name)
+            continue
+
+        l_off = int(ent["local_offset"])
+        comp_size = int(ent["comp_size"])
+        uncomp_size = int(ent["uncomp_size"])
+        name_len_cd = len(ent["name"].encode("utf-8"))
+        # Read local header + likely extra field + compressed payload in one request
+        est_end = min(size - 1, l_off + 30 + name_len_cd + 256 + comp_size - 1)
+        buf = _drive_range_get(fid, l_off, est_end, token=token, timeout=timeout)
+        bytes_downloaded += len(buf)
+        if len(buf) < 30 or buf[:4] != b"PK\x03\x04":
+            raise ValueError(f"Invalid local ZIP header for {rel_name} (file_id={fid})")
+
+        l_name_len, l_extra_len = struct.unpack("<HH", buf[26:30])
+        data_start = 30 + l_name_len + l_extra_len
+        data_end = data_start + comp_size
+        if len(buf) < data_end:
+            missing_start = l_off + len(buf)
+            missing_end = l_off + data_end - 1
+            extra = _drive_range_get(fid, missing_start, missing_end, token=token, timeout=timeout)
+            bytes_downloaded += len(extra)
+            buf += extra
+        comp_data = buf[data_start:data_end]
+
+        method = int(ent["method"])
+        if method == 0:
+            raw = comp_data
+        elif method == 8:
+            raw = zlib.decompress(comp_data, -zlib.MAX_WBITS)
+        else:
+            raise ValueError(f"Unsupported ZIP compression method {method} for {rel_name}")
+
+        if len(raw) != uncomp_size:
+            raise ValueError(
+                f"Size mismatch for {rel_name}: expected {uncomp_size}, got {len(raw)}"
+            )
+        actual_crc = zlib.crc32(raw) & 0xFFFFFFFF
+        if actual_crc != int(ent["crc32"]):
+            raise ValueError(
+                f"CRC32 mismatch for {rel_name}: expected {ent['crc32']:#x}, got {actual_crc:#x}"
+            )
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out_path.with_suffix(out_path.suffix + f".{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_bytes(raw)
+        _replace_with_retry(tmp, out_path)
+        extracted.append(rel_name)
+
+    return {
+        "ok": True,
+        "file_id": fid,
+        "extracted": extracted,
+        "skipped": skipped,
+        "json_count": len(json_entries),
+        "bytes_downloaded": bytes_downloaded,
+        "archive_size": size,
+    }

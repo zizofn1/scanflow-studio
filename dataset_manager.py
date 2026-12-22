@@ -2002,12 +2002,40 @@ def _prune_empty_auto_parent_dirs(folder: Path, auto_dataset_dir: Path) -> None:
         pass
 
 
+def _extract_local_zip_jsons(zip_path: Path, dest_dir: Path) -> List[str]:
+    """Extract only *.json members from a local ZIP into dest_dir (preserving relative paths)."""
+    extracted: List[str] = []
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        json_names = [
+            info.filename
+            for info in zf.infolist()
+            if not info.is_dir() and info.filename.lower().endswith(".json")
+        ]
+        if not json_names:
+            return extracted
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        for name in json_names:
+            rel_name = name.replace("\\", "/").lstrip("/")
+            parts = [p for p in rel_name.split("/") if p and p != "."]
+            if not parts or any(p == ".." for p in parts):
+                continue
+            out_path = dest_dir.joinpath(*parts)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            data = zf.read(name)
+            tmp = out_path.with_suffix(out_path.suffix + f".{os.getpid()}.tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, out_path)
+            extracted.append(rel_name)
+    return extracted
+
+
 def offload_single_archive_to_drive(
     zip_path: Path,
     auto_dataset_dir: Path,
     *,
     delete_local: bool = True,
     delete_local_v1: bool = False,
+    keep_json_local: bool = True,
     index_path: Optional[Path] = None,
     uploader=None,
 ) -> dict:
@@ -2108,8 +2136,11 @@ def offload_single_archive_to_drive(
     should_delete = delete_local_v1 if is_v1 else delete_local
     reclaimed_bytes = 0
     local_status = "full"
+    extracted_jsons: List[str] = []
     if should_delete:
         try:
+            if keep_json_local:
+                extracted_jsons = _extract_local_zip_jsons(zip_path, zip_path.with_suffix(""))
             zip_path.unlink()
             reclaimed_bytes = local_size
             local_status = "offloaded_deleted"
@@ -2120,9 +2151,15 @@ def offload_single_archive_to_drive(
                 index_path=index_path,
                 auto_dataset_dir=auto_dataset_dir,
             )
-            _LOGGER.info("Drive offload reclaimed %d bytes for %s (file_id=%s)", reclaimed_bytes, rel_path, file_id)
-        except OSError as exc:
-            _LOGGER.warning("Verified on Drive but failed to delete local %s: %s", rel_path, exc)
+            _LOGGER.info(
+                "Drive offload reclaimed %d bytes for %s (file_id=%s, kept_jsons=%d)",
+                reclaimed_bytes,
+                rel_path,
+                file_id,
+                len(extracted_jsons),
+            )
+        except Exception as exc:
+            _LOGGER.warning("Verified on Drive but failed to extract JSON / delete local %s: %s", rel_path, exc)
 
     return {
         "ok": True,
@@ -2134,6 +2171,7 @@ def offload_single_archive_to_drive(
         "reclaimed_bytes": reclaimed_bytes,
         "local_status": local_status,
         "is_v1": is_v1,
+        "kept_jsons": extracted_jsons,
     }
 
 
@@ -2327,6 +2365,7 @@ def offload_auto_dataset_batch(
             should_delete = delete_local_v1 if is_v1 else delete_local
             if should_delete and zp.is_file():
                 try:
+                    _extract_local_zip_jsons(zp, zp.with_suffix(""))
                     zp.unlink()
                     deleted_local_count += 1
                     reclaimed_bytes_actual += sz
@@ -2337,7 +2376,7 @@ def offload_auto_dataset_batch(
                         index_path=index_path,
                         auto_dataset_dir=auto_dataset_dir,
                     )
-                except OSError as exc:
+                except Exception as exc:
                     errors.append({"rel_path": rel_posix, "error": str(exc)})
             if progress_cb:
                 progress_cb({"index": idx, "total": len(all_items), "rel_path": rel_posix, "status": "already_synced"})
