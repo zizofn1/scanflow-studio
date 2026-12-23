@@ -9,6 +9,7 @@ import {
   groupCapturesBySeries,
   isAdultCapture,
   isAdultSeries,
+  isChapterPageFallbackUrl,
   mergeLibrarySeries,
   normalizeLangCode,
   normalizeSeriesKey,
@@ -327,4 +328,103 @@ test('groupCapturesBySeries breaks chapter-number ties deterministically by upda
     groups[0].chapters.map((c) => c.folder),
     ['series_ch5_newest', 'series_ch5_a', 'series_ch5_b']
   );
+});
+
+test('isChapterPageFallbackUrl identifies chapter page fallbacks accurately', () => {
+  assert.equal(isChapterPageFallbackUrl('/captures/ch1/prepared/004.webp'), true);
+  assert.equal(isChapterPageFallbackUrl('/captures/ch1/004.webp'), true);
+  assert.equal(isChapterPageFallbackUrl('/captures/ch1/cover.jpg'), false);
+  assert.equal(isChapterPageFallbackUrl('/api/library/series-cover/X.jpg'), false);
+});
+
+test('groupCapturesBySeries prefers dedicated cover over latest chapter fallback page', () => {
+  const captures: CaptureSummary[] = [
+    {
+      folder: 'barb_ch24',
+      title: 'Barbarian Ch. 24',
+      series: 'Barbarian',
+      chapter: '24',
+      url: '',
+      lang: 'zh',
+      image_count: 10,
+      has_prepared: true,
+      has_ocr: false,
+      has_translation: false,
+      has_typeset: false,
+      in_dataset: false,
+      cover_url: '/captures/barb_ch24/prepared/004.webp',
+    },
+    {
+      folder: 'barb_ch23',
+      title: 'Barbarian Ch. 23',
+      series: 'Barbarian',
+      chapter: '23',
+      url: '',
+      lang: 'zh',
+      image_count: 10,
+      has_prepared: true,
+      has_ocr: false,
+      has_translation: false,
+      has_typeset: false,
+      in_dataset: false,
+      cover_url: '/captures/barb_ch23/cover.jpg',
+    },
+  ];
+
+  const groups = groupCapturesBySeries(captures);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].coverUrl, '/captures/barb_ch23/cover.jpg');
+});
+
+test('mergeLibrarySeries overrides chapter fallback and /captures/ cover with persisted series cover', () => {
+  const captures: CaptureSummary[] = [
+    {
+      folder: 'barb_ch24',
+      title: 'Barbarian Ch. 24',
+      series: 'Barbarian',
+      chapter: '24',
+      url: '',
+      lang: 'zh',
+      image_count: 10,
+      has_prepared: true,
+      has_ocr: false,
+      has_translation: false,
+      has_typeset: false,
+      in_dataset: false,
+      cover_url: '/captures/barb_ch24/prepared/004.webp',
+    },
+    {
+      folder: 'hero_ch1',
+      title: 'Hero Ch. 1',
+      series: 'Hero',
+      chapter: '1',
+      url: '',
+      lang: 'en',
+      image_count: 10,
+      has_prepared: true,
+      has_ocr: false,
+      has_translation: false,
+      has_typeset: false,
+      in_dataset: false,
+      cover_url: '/captures/hero_ch1/cover.jpg',
+    },
+  ];
+  const persisted: PersistedLibrarySeries[] = [
+    {
+      name: 'Barbarian',
+      cover_url: '/api/library/series-cover/Barbarian.jpg',
+      source_url: '',
+      lang: 'zh',
+    },
+    {
+      name: 'Hero',
+      cover_url: '/api/library/series-cover/Hero.jpg',
+      source_url: '',
+      lang: 'en',
+    },
+  ];
+
+  const merged = mergeLibrarySeries(captures, persisted);
+  assert.equal(merged.find((g) => g.name === 'Barbarian')?.coverUrl, '/api/library/series-cover/Barbarian.jpg');
+  assert.equal(merged.find((g) => g.name === 'Hero')?.coverUrl, '/api/library/series-cover/Hero.jpg');
 });

@@ -272,3 +272,30 @@ def test_receive_capture_preserves_cover_url_and_local_series_cover(lib_env, mon
     assert r_list.status_code == 200
     cap_item = next(c for c in r_list.json()["chapters"] if c["folder"] == r_cap.json()["folder"])
     assert cap_item["cover_url"] == f"/captures/{ch_dir.name}/cover.jpg"
+
+
+def test_build_capture_summary_falls_back_to_cached_series_cover(lib_env):
+    captures_dir = lib_env["captures_dir"]
+    covers_dir = lib_env["covers_dir"]
+
+    cached_fname = core_library_series.cache_series_cover_bytes(
+        "Cached Poster Series", b"\xff\xd8\xff\xe0cached-poster", ext=".jpg", overwrite=True
+    )
+    assert cached_fname and (covers_dir / cached_fname).is_file()
+
+    ch_dir = captures_dir / "Cached_Poster_Series_Ch24"
+    prep_dir = ch_dir / "prepared"
+    prep_dir.mkdir(parents=True)
+    (prep_dir / "004.webp").write_bytes(b"RIFFfakewebp")
+    core_storage.atomic_write_json(
+        ch_dir / "chapter_info.json",
+        {
+            "title": "Cached Poster Series — Episode 24",
+            "series": "Cached Poster Series",
+            "chapter": "24",
+            "lang": "zh",
+        },
+    )
+
+    summary = captures_router._build_capture_summary(ch_dir)
+    assert summary["cover_url"] == f"/api/library/series-cover/{cached_fname}"

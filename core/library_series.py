@@ -494,6 +494,28 @@ def delete_library_series(series_name: str) -> bool:
     return True
 
 
+def get_series_cover_url(series_name: str) -> str:
+    """Return the cached /api/library/series-cover/<file> URL for a series, or '' if missing."""
+    clean_name = clean_series_name(series_name)
+    if not clean_name or clean_name == "Untitled Series":
+        return ""
+    covers_dir = core_config.SERIES_COVERS_DIR
+    stem = safe_segment(clean_name, "series")
+    for ext in _ALLOWED_COVER_EXTS:
+        candidate = covers_dir / f"{stem}{ext}"
+        if candidate.is_file():
+            return f"/api/library/series-cover/{candidate.name}"
+
+    key = clean_name.lower().strip()
+    with _library_series_lock:
+        data = _read_registry_unlocked()
+        entry = data.get(key)
+        local_cover_file = str(entry.get("local_cover_file") or "").strip() if isinstance(entry, dict) else ""
+    if local_cover_file and resolve_series_cover_path(local_cover_file) is not None:
+        return f"/api/library/series-cover/{local_cover_file}"
+    return ""
+
+
 def resolve_series_cover_path(filename: str) -> Optional[Path]:
     """Safely resolve a cached series cover filename inside SERIES_COVERS_DIR."""
     clean = (filename or "").strip()

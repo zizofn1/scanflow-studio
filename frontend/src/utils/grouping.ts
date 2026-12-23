@@ -147,6 +147,14 @@ export function formatChapterLabel(chapter: Pick<CaptureSummary, 'chapter' | 'ti
   return chapter.chapter || chapter.title || 'Ch. 1';
 }
 
+export function isChapterPageFallbackUrl(url?: string): boolean {
+  if (!url) return false;
+  const clean = url.split(/[?#]/, 1)[0];
+  const match = clean.match(/\/captures\/[^/]+\/(.+)$/i);
+  if (!match) return false;
+  return !/^cover\.(?:webp|jpe?g|png)$/i.test(match[1]);
+}
+
 /**
  * Groups flat capture folders into SeriesGroups sorted by latest chapter activity.
  */
@@ -173,12 +181,18 @@ export function groupCapturesBySeries(captures: CaptureSummary[]): SeriesGroup[]
     });
     const primary = sorted[0];
     const firstCat = sorted.map((c) => normalizeCategoryId(c.category)).find(Boolean) || '';
+    const bestCover =
+      sorted.find((c) => c.cover_url && c.cover_url.includes('/api/library/series-cover/'))?.cover_url ||
+      sorted.find((c) => c.cover_url && !isChapterPageFallbackUrl(c.cover_url))?.cover_url ||
+      primary.cover_url ||
+      sorted.find((c) => c.cover_url)?.cover_url ||
+      '';
     groups.push({
       id: toSeriesId(primary.series),
       name: primary.series,
       lang: normalizeLangCode(primary.lang),
       category: firstCat,
-      coverUrl: primary.cover_url,
+      coverUrl: bestCover,
       chapters: sorted,
       latestChapters: sorted.slice(0, 2),
       totalChapters: sorted.length,
@@ -219,7 +233,14 @@ export function mergeLibrarySeries(
     if (existing) {
       existing.isPersisted = true;
       if (ps.category) existing.category = normalizeCategoryId(ps.category);
-      if (!existing.coverUrl && ps.cover_url) existing.coverUrl = ps.cover_url;
+      if (ps.cover_url) {
+        const shouldUsePersistedCover =
+          !existing.coverUrl ||
+          isChapterPageFallbackUrl(existing.coverUrl) ||
+          (ps.cover_url.includes('/api/library/series-cover/') &&
+            existing.coverUrl.includes('/captures/'));
+        if (shouldUsePersistedCover) existing.coverUrl = ps.cover_url;
+      }
       if (!existing.sourceUrl && ps.source_url) existing.sourceUrl = ps.source_url;
       if (!existing.sourceId && ps.source_id) existing.sourceId = ps.source_id;
       if (!existing.synopsis && ps.synopsis) existing.synopsis = ps.synopsis;
@@ -270,7 +291,9 @@ export function mergeLibrarySeries(
     if (existing) {
       if (!existing.catalogTag) existing.catalogTag = entry.tag;
       if (!existing.catalogTagKey) existing.catalogTagKey = tagKey;
-      if (!existing.coverUrl && resolvedCover) existing.coverUrl = resolvedCover;
+      if ((!existing.coverUrl || isChapterPageFallbackUrl(existing.coverUrl)) && resolvedCover) {
+        existing.coverUrl = resolvedCover;
+      }
       if (!existing.sourceUrl && entryUrl) existing.sourceUrl = entryUrl;
       if (!existing.sourceId && entry.source) existing.sourceId = entry.source;
       if (adultFromTag) existing.adult = true;

@@ -163,12 +163,12 @@ export function LibrarySpace({
   });
 
   const refreshLibraryMetadata = useCallback(async () => {
-    const [seriesRes, tagsRes] = await Promise.all([
-      fetchLibrarySeries(),
+    const [seriesRes, tagsRes] = await Promise.allSettled([
+      fetchLibrarySeries(true),
       fetchCatalogTags(),
     ]);
-    setPersistedSeries(seriesRes);
-    setCatalogTags(tagsRes);
+    if (seriesRes.status === 'fulfilled') setPersistedSeries(seriesRes.value);
+    if (tagsRes.status === 'fulfilled') setCatalogTags(tagsRes.value);
   }, []);
 
   useEffect(() => {

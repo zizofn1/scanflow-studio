@@ -219,6 +219,7 @@ async def fetch_series_cover(payload: dict):
             source_url=best.get("url") or "",
         )
     )
+    invalidate_captures_cache(None, CAPTURES_DIR)
     return {
         "ok": True,
         "series": series_name,

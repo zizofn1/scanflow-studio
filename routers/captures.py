@@ -32,7 +32,12 @@ from core.captures_cache import get_captures_list, invalidate_captures_cache
 from core.categories import normalize_category
 from core.config import CAPTURES_DIR, DEFAULT_UA, THUMBS_CACHE_DIR, VALID_IMG_EXTS
 from core.http_images import fetch_image_bytes_smart, infer_referer
-from core.library_series import get_series_category, resolve_series_cover_path, upsert_series_from_chapter_dir
+from core.library_series import (
+    get_series_category,
+    get_series_cover_url,
+    resolve_series_cover_path,
+    upsert_series_from_chapter_dir,
+)
 from core.models import (
     BubblesUpdateRequest,
     CapturePayload,
@@ -613,12 +618,16 @@ def _build_capture_summary(d: Path) -> dict:
     except StorageReadError as exc:
         meta = {}
         storage_error = str(exc)
-    custom_cover = next((c for c in ("cover.webp", "cover.jpg", "cover.png") if c in all_files), None)
+    custom_cover = next((c for c in ("cover.webp", "cover.jpg", "cover.jpeg", "cover.png") if c in all_files), None)
     meta_cover = str(meta.get("cover_url") or "").strip()
+    series_name = str(meta.get("series") or meta.get("title") or d.name).strip()
+    cached_series_cover = get_series_cover_url(series_name)
     if custom_cover:
         cover_url = f"/captures/{d.name}/{custom_cover}"
     elif meta_cover:
         cover_url = meta_cover
+    elif cached_series_cover:
+        cover_url = cached_series_cover
     elif prep_imgs:
         pick = prep_imgs[min(3, len(prep_imgs) - 1)] if len(prep_imgs) >= 4 else prep_imgs[len(prep_imgs) // 2]
         cover_url = f"/captures/{d.name}/prepared/{pick}"
