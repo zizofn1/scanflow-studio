@@ -1,4 +1,5 @@
 data/
+colab/
 models/
 models_ov/
 ocr-env/
@@ -14,3 +15,4 @@ __pycache__/
 _trash/
 .pytest_cache/
 glossaries/private/
+colab/data/
