@@ -16,6 +16,7 @@ except Exception:
 
 _settings_lock = threading.Lock()
 SETTINGS_PATH = core_config.SETTINGS_PATH
+MODELS_DIR = Path("models")
 
 VALID_LLM_SLOTS = (2, 4, 6)
 
@@ -55,6 +56,7 @@ LLM_PROFILES: Dict[str, Dict[str, Any]] = {
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "llm_profile": "turbo",
     "llm_slots": 2,
+    "ner_model": "auto",
     "auto_purge_enabled": False,
     "purge_after_days": 3,
     "auto_dataset_drive_offload": True,
@@ -85,13 +87,68 @@ def _sanitize_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
     auto_offload_raw = raw.get("auto_dataset_drive_offload", DEFAULT_SETTINGS["auto_dataset_drive_offload"])
     auto_dataset_drive_offload = bool(auto_offload_raw)
 
+    raw_ner = str(raw.get("ner_model") or DEFAULT_SETTINGS["ner_model"]).strip()
+    if (
+        not raw_ner
+        or raw_ner.lower() == "auto"
+        or "/" in raw_ner
+        or "\\" in raw_ner
+        or ".." in raw_ner
+        or Path(raw_ner).name != raw_ner
+        or not raw_ner.lower().endswith(".gguf")
+    ):
+        ner_model = "auto"
+    else:
+        ner_model = raw_ner
+
     return {
         "llm_profile": profile,
         "llm_slots": llm_slots,
+        "ner_model": ner_model,
         "auto_purge_enabled": auto_purge_enabled,
         "purge_after_days": purge_days,
         "auto_dataset_drive_offload": auto_dataset_drive_offload,
     }
+
+
+def list_available_ner_models(models_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Scan models/*.gguf and return metadata for NER glossary model selection."""
+    base = Path(models_dir) if models_dir is not None else MODELS_DIR
+    if not base.exists() or not base.is_dir():
+        return []
+    out: List[Dict[str, Any]] = []
+    for p in base.glob("*.gguf"):
+        if not p.is_file():
+            continue
+        name = p.name
+        low = name.lower()
+        size_mb = round(p.stat().st_size / (1024 * 1024), 1)
+        recommended = ("qwen3" in low and "4b" in low)
+        is_translation = low.startswith("hy-mt3") or "hy-mt" in low
+        out.append({
+            "filename": name,
+            "size_mb": size_mb,
+            "recommended": recommended,
+            "is_translation_model": is_translation,
+        })
+    out.sort(key=lambda m: (not m["recommended"], m["is_translation_model"], m["filename"].lower()))
+    return out
+
+
+def validate_ner_model_value(value: str, models_dir: Optional[Path] = None) -> str:
+    """Validate ner_model setting value ('auto' or an existing .gguf basename in models/)."""
+    val = str(value or "").strip()
+    if not val or val.lower() == "auto":
+        return "auto"
+    if "/" in val or "\\" in val or ".." in val or Path(val).name != val:
+        raise ValueError("Nom de modèle NER invalide (chemin interdit).")
+    if not val.lower().endswith(".gguf"):
+        raise ValueError("Le modèle NER doit être un fichier .gguf.")
+    base = Path(models_dir) if models_dir is not None else MODELS_DIR
+    target = base / val
+    if not target.exists() or not target.is_file():
+        raise ValueError(f"Modèle NER introuvable dans models/: {val}")
+    return val
 
 
 def load_settings() -> Dict[str, Any]:
@@ -107,6 +164,9 @@ def load_settings() -> Dict[str, Any]:
             return _sanitize_settings(data)
         except Exception:
             return dict(DEFAULT_SETTINGS)
+
+
+get_settings = load_settings
 
 
 def save_settings(updates: Dict[str, Any]) -> Dict[str, Any]:

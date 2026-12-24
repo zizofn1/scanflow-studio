@@ -35,6 +35,7 @@ from core.config import (
 )
 from core.llama_manager import (
     RESTART_EXIT_CODE,
+    find_ner_model_path,
     get_memory_stats,
     start_llm,
     stop_llm,
@@ -52,8 +53,10 @@ from core.pipeline_runtime import (
 from core.settings import (
     detect_profile_from_model_path,
     get_profiles_info,
+    list_available_ner_models,
     load_settings,
     save_settings,
+    validate_ner_model_value,
 )
 from ocr_engine import inspect_ov_cache, prune_dead_ov_gpu_cache
 
@@ -71,6 +74,7 @@ _ACTIVE_JOB_MSG = (
 class SettingsUpdateRequest(BaseModel):
     llm_profile: Optional[Literal["turbo", "q8", "quality"]] = None
     llm_slots: Optional[Literal[2, 4, 6]] = None
+    ner_model: Optional[str] = None
     auto_purge_enabled: Optional[bool] = None
     purge_after_days: Optional[int] = Field(default=None, ge=1, le=365)
     auto_dataset_drive_offload: Optional[bool] = None
@@ -133,6 +137,8 @@ async def _fetch_llama_live() -> dict:
 async def get_settings_endpoint():
     settings = await asyncio.to_thread(load_settings)
     profiles = await asyncio.to_thread(get_profiles_info)
+    available_ner_models = await asyncio.to_thread(list_available_ner_models)
+    resolved_ner = await asyncio.to_thread(find_ner_model_path)
     llama_live, disk_usage = await asyncio.gather(
         _fetch_llama_live(),
         asyncio.to_thread(get_captures_disk_usage_sync, settings["purge_after_days"]),
@@ -141,6 +147,9 @@ async def get_settings_endpoint():
     return {
         "ok": True,
         "settings": settings,
+        "ner_model": settings["ner_model"],
+        "available_ner_models": available_ner_models,
+        "resolved_ner_model": resolved_ner.name if resolved_ner is not None else None,
         "profiles": profiles,
         "llama_live": llama_live,
         "disk_usage": disk_usage,
@@ -151,8 +160,17 @@ async def get_settings_endpoint():
 @router.put("/api/settings")
 async def update_settings_endpoint(req: SettingsUpdateRequest):
     updates = req.model_dump(exclude_none=True)
+    if "ner_model" in updates:
+        try:
+            updates["ner_model"] = await asyncio.to_thread(
+                validate_ner_model_value, updates["ner_model"]
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
     saved = await asyncio.to_thread(save_settings, updates)
     profiles = await asyncio.to_thread(get_profiles_info)
+    available_ner_models = await asyncio.to_thread(list_available_ner_models)
+    resolved_ner = await asyncio.to_thread(find_ner_model_path)
     llama_live, disk_usage = await asyncio.gather(
         _fetch_llama_live(),
         asyncio.to_thread(get_captures_disk_usage_sync, saved["purge_after_days"]),
@@ -161,6 +179,9 @@ async def update_settings_endpoint(req: SettingsUpdateRequest):
     return {
         "ok": True,
         "settings": saved,
+        "ner_model": saved["ner_model"],
+        "available_ner_models": available_ner_models,
+        "resolved_ner_model": resolved_ner.name if resolved_ner is not None else None,
         "profiles": profiles,
         "llama_live": llama_live,
         "disk_usage": disk_usage,

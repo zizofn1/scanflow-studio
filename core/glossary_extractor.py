@@ -19,8 +19,9 @@ import logging
 import re
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
@@ -134,6 +135,10 @@ _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"```(?:[a-zA-Z0-9_-]+)?\s*(.*?)\s*```", re.DOTALL)
 _BULLET_PREFIX_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 _LEADING_THE_RE = re.compile(r"^the\s+", re.IGNORECASE)
+_BLOCKED_TIER_LINE_RE = re.compile(
+    r"\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th))\s+tier\b",
+    re.IGNORECASE,
+)
 
 SYSTEM_PROMPT_PIPE = """You are a strict Named Entity Recognition (NER) extractor for manhwa glossaries.
 Extract ALL genuinely NEW PROPER NOUNS from this episode.
@@ -573,7 +578,7 @@ def call_qwen3_ner(
     series_name: str = "",
     timeout_s: float = 300.0,
 ) -> Dict[str, Any]:
-    """Call local Qwen3-4B llama-server with compact pipe format and `/no_think`."""
+    """Call local Qwen3-4B llama-server with streaming repetition circuit-breaker."""
     known_block = ", ".join(known_terms) if known_terms else "(none)"
     series_hdr = f"Manhwa: {series_name} — " if series_name else ""
     user_prompt = (
@@ -590,20 +595,144 @@ def call_qwen3_ner(
         ],
         "temperature": 0.0,
         "top_p": 0.9,
-        "max_tokens": 600,
+        "repeat_penalty": 1.15,
+        "repeat_last_n": 128,
+        "max_tokens": 420,
         "cache_prompt": True,
+        "stream": True,
         "chat_template_kwargs": {"enable_thinking": False},
     }
     t0 = time.perf_counter()
+    aborted_loop = False
+    has_think = False
+    usage: Dict[str, Any] = {}
+    predicted_n = 0
+    content = ""
+
     with httpx.Client(timeout=timeout_s) as client:
-        resp = client.post(f"{base_url.rstrip('/')}/v1/chat/completions", json=payload)
-        resp.raise_for_status()
-        body = resp.json()
+        with client.stream(
+            "POST",
+            f"{base_url.rstrip('/')}/v1/chat/completions",
+            json=payload,
+        ) as resp:
+            resp.raise_for_status()
+            content_type = (resp.headers.get("content-type") or "").lower()
+            if "application/json" in content_type and "text/event-stream" not in content_type:
+                resp.read()
+                body = resp.json()
+                msg = body["choices"][0]["message"]
+                content = msg.get("content") or ""
+                has_think = ("<think>" in content) or bool(msg.get("reasoning_content"))
+                usage = body.get("usage", {}) if isinstance(body.get("usage"), dict) else {}
+                predicted_n = int(usage.get("completion_tokens") or 0)
+            else:
+                kept_lines: List[str] = []
+                line_buf = ""
+                prev_norm_line = ""
+                prev_norm_term = ""
+                consec_repeat = 0
+                seen_terms: set[str] = set()
+                dup_term_count = 0
+                bad_streak = 0
+
+                def _process_line(raw_line: str) -> bool:
+                    nonlocal prev_norm_line, prev_norm_term, consec_repeat
+                    nonlocal dup_term_count, bad_streak, has_think
+                    line = _BULLET_PREFIX_RE.sub("", raw_line).strip()
+                    if not line:
+                        return False
+                    line_low = line.lower()
+                    if "<think>" in line_low or "</think>" in line_low:
+                        has_think = True
+                        return False
+                    if line.upper() == "NONE":
+                        bad_streak = 0
+                        kept_lines.append(raw_line)
+                        return False
+                    if _BLOCKED_TIER_LINE_RE.search(line):
+                        bad_streak += 1
+                        return bad_streak >= 8
+
+                    parts = [p.strip() for p in line.split("|")] if "|" in line else []
+                    tag = parts[0].upper() if parts else ""
+                    raw_term = parts[1] if len(parts) >= 2 else ""
+
+                    if tag in ("N", "M") and raw_term:
+                        if _BLOCKED_TIER_LINE_RE.search(raw_term):
+                            bad_streak += 1
+                            return bad_streak >= 8
+                        bad_streak = 0
+                        norm_line = re.sub(r"\s+", " ", line).lower()
+                        norm_term = normalize_dedupe_key(raw_term)
+                        if norm_line == prev_norm_line or (norm_term and norm_term == prev_norm_term):
+                            consec_repeat += 1
+                            if consec_repeat >= 2:
+                                return True
+                        else:
+                            consec_repeat = 1
+                        if norm_term:
+                            if norm_term in seen_terms:
+                                dup_term_count += 1
+                                if dup_term_count >= 3:
+                                    return True
+                            else:
+                                seen_terms.add(norm_term)
+                        prev_norm_line = norm_line
+                        prev_norm_term = norm_term
+                        kept_lines.append(raw_line)
+                        return False
+
+                    bad_streak += 1
+                    if bad_streak >= 8:
+                        return True
+                    kept_lines.append(raw_line)
+                    return False
+
+                for sse_line in resp.iter_lines():
+                    if not sse_line or not sse_line.startswith("data:"):
+                        continue
+                    data_str = sse_line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(chunk.get("usage"), dict):
+                        usage = chunk["usage"]
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or choices[0].get("message") or {}
+                    if delta.get("reasoning_content"):
+                        has_think = True
+                    tok = delta.get("content") or ""
+                    if tok:
+                        predicted_n += 1
+                        line_buf += tok
+                        while "\n" in line_buf:
+                            complete_line, line_buf = line_buf.split("\n", 1)
+                            if _process_line(complete_line):
+                                aborted_loop = True
+                                break
+                        if aborted_loop:
+                            break
+
+                if not aborted_loop and line_buf.strip():
+                    if _process_line(line_buf):
+                        aborted_loop = True
+                if usage.get("completion_tokens"):
+                    predicted_n = int(usage["completion_tokens"])
+                content = "\n".join(kept_lines)
+
     dt = time.perf_counter() - t0
-    msg = body["choices"][0]["message"]
-    content = msg.get("content") or ""
-    has_think = ("<think>" in content) or bool(msg.get("reasoning_content"))
-    usage = body.get("usage", {})
+    logger.info(
+        "Qwen3 NER [%s]: elapsed=%.2fs predicted_n=%d aborted_loop=%s",
+        ep_label,
+        dt,
+        predicted_n,
+        aborted_loop,
+    )
     parsed = parse_ner_response(content)
     return {
         "result": parsed,
@@ -611,6 +740,8 @@ def call_qwen3_ner(
         "usage": usage,
         "has_think": has_think,
         "raw": content,
+        "aborted_loop": aborted_loop,
+        "predicted_n": predicted_n,
     }
 
 
@@ -818,7 +949,14 @@ def _is_valid_arabic_term(ar: str, src_term: str) -> bool:
     return True
 
 
-def _post_hymt_chat(base_url: str, prompt: str, *, temp: float = 0.2, max_tokens: int = 64) -> str:
+def _post_hymt_chat(
+    base_url: str,
+    prompt: str,
+    *,
+    temp: float = 0.2,
+    max_tokens: int = 64,
+    client: Optional[httpx.Client] = None,
+) -> str:
     payload = {
         "messages": [{"role": "user", "content": prompt}],
         "temperature": temp,
@@ -829,10 +967,16 @@ def _post_hymt_chat(base_url: str, prompt: str, *, temp: float = 0.2, max_tokens
         "cache_prompt": True,
         "stop": ["｜", ">#", "<|extra_0|>", "<|eos|>"],
     }
-    with httpx.Client(timeout=60.0) as client:
-        resp = client.post(f"{base_url.rstrip('/')}/v1/chat/completions", json=payload)
+    url = f"{base_url.rstrip('/')}/v1/chat/completions"
+    if client is not None:
+        resp = client.post(url, json=payload)
         resp.raise_for_status()
         body = resp.json()
+    else:
+        with httpx.Client(timeout=60.0) as local_client:
+            resp = local_client.post(url, json=payload)
+            resp.raise_for_status()
+            body = resp.json()
     return tr.clean_output(body["choices"][0]["message"]["content"])
 
 
@@ -870,29 +1014,52 @@ def translate_promoted_terms(
     existing_translated: Optional[Dict[str, str]] = None,
     hy_mt_url: str = LLAMA_SERVER_URL,
     ensure_running: bool = True,
+    max_workers: Optional[int] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
+    progress_cb: Optional[Callable[[str, int, int, str], None]] = None,
 ) -> Dict[str, Any]:
-    """Stage 3: Shortest-first Hy-MT3 Arabic translation with compound glossary chaining."""
+    """Stage 3: Dependency-safe parallel wave Hy-MT3 Arabic translation with glossary chaining."""
     t0 = time.perf_counter()
     if ensure_running:
         ensure_llm_running()
 
+    if max_workers is None:
+        try:
+            from core.settings import load_settings
+            eff_workers = int(load_settings().get("llm_slots", 4) or 4)
+        except Exception:
+            eff_workers = 4
+    else:
+        eff_workers = int(max_workers)
+    eff_workers = max(1, min(6, eff_workers))
+
     translated_map: Dict[str, str] = dict(existing_translated or {})
-    ordered = sorted(
-        new_entries.values(),
-        key=lambda e: (len(e["term"].split()), len(e["term"]), e["term"].lower()),
-    )
+    wave_buckets: Dict[int, List[Dict[str, Any]]] = {1: [], 2: [], 3: [], 4: []}
+    for entry in new_entries.values():
+        wc = min(4, max(1, len(entry["term"].split())))
+        wave_buckets[wc].append(entry)
+    waves = [
+        sorted(wave_buckets[k], key=lambda e: (len(e["term"]), e["term"].lower()))
+        for k in (1, 2, 3, 4)
+        if wave_buckets[k]
+    ]
 
     translated = 0
     rejected = 0
     chained_hits = 0
+    total_terms = sum(len(w) for w in waves)
+    done_terms = 0
 
-    for entry in ordered:
+    def _translate_one(
+        entry: Dict[str, Any],
+        wave_map: Dict[str, str],
+        client: httpx.Client,
+    ) -> Tuple[Dict[str, Any], str, bool]:
         term = entry["term"]
         ctx = entry.get("context_sentence") or ""
         prev_ctx = [ctx] if ctx else []
-        chain_gloss = build_chained_glossary_for_term(term, translated_map)
-        if chain_gloss:
-            chained_hits += 1
+        chain_gloss = build_chained_glossary_for_term(term, wave_map)
+        had_chain = bool(chain_gloss)
         prompt = tr.build_hy_mt_prompt(
             term,
             prev_ctx,
@@ -900,7 +1067,7 @@ def translate_promoted_terms(
             glossary=chain_gloss or None,
         )
         try:
-            ar = _post_hymt_chat(hy_mt_url, prompt, temp=0.2, max_tokens=64)
+            ar = _post_hymt_chat(hy_mt_url, prompt, temp=0.2, max_tokens=64, client=client)
             if not _is_valid_arabic_term(ar, term):
                 prompt_no_ctx = tr.build_hy_mt_prompt(
                     term,
@@ -908,19 +1075,49 @@ def translate_promoted_terms(
                     max_ctx_chars=180,
                     glossary=chain_gloss or None,
                 )
-                ar = _post_hymt_chat(hy_mt_url, prompt_no_ctx, temp=0.0, max_tokens=64)
+                ar = _post_hymt_chat(hy_mt_url, prompt_no_ctx, temp=0.0, max_tokens=64, client=client)
             if _is_valid_arabic_term(ar, term):
-                ar_clean = ar.strip()
-                entry["ar"] = ar_clean
-                translated_map[term] = ar_clean
-                translated += 1
-            else:
-                entry["ar"] = ""
-                rejected += 1
+                return entry, ar.strip(), had_chain
+            return entry, "", had_chain
         except Exception as exc:
             logger.warning("Stage 3 failed to translate '%s': %s", term, exc)
-            entry["ar"] = ""
-            rejected += 1
+            return entry, "", had_chain
+
+    limits = httpx.Limits(
+        max_connections=eff_workers + 2,
+        max_keepalive_connections=eff_workers + 2,
+    )
+    with httpx.Client(timeout=60.0, limits=limits) as client:
+        for wave in waves:
+            if cancel_check and cancel_check():
+                break
+            wave_translated_map = dict(translated_map)
+            workers = min(eff_workers, len(wave))
+            if workers <= 1:
+                results = [_translate_one(entry, wave_translated_map, client) for entry in wave]
+            else:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    results = list(
+                        pool.map(lambda e: _translate_one(e, wave_translated_map, client), wave)
+                    )
+            for entry, ar_clean, had_chain in results:
+                if had_chain:
+                    chained_hits += 1
+                if ar_clean:
+                    entry["ar"] = ar_clean
+                    translated_map[entry["term"]] = ar_clean
+                    translated += 1
+                else:
+                    entry["ar"] = ""
+                    rejected += 1
+                done_terms += 1
+            if progress_cb is not None:
+                progress_cb(
+                    "glossary_translate",
+                    done_terms,
+                    total_terms,
+                    f"Traduction glossaire {done_terms}/{total_terms}",
+                )
 
     dt = round(time.perf_counter() - t0, 2)
     return {
@@ -967,15 +1164,25 @@ def extract_glossary_for_chapters(
     quarantine_dir: Optional[Path] = None,
     hy_mt_url: str = LLAMA_SERVER_URL,
     ensure_hymt: bool = True,
+    cancel_check: Optional[Callable[[], bool]] = None,
+    progress_cb: Optional[Callable[[str, int, int, str], None]] = None,
 ) -> Dict[str, Any]:
     """Run full Stage 0 -> Stage 1 (Qwen3-4B) -> Stage 2 (Guards/Quarantine) -> Stage 3 (Hy-MT3)."""
     official_entries, existing_translated = _seed_official_entries(existing_glossary or {})
     candidates = load_series_quarantine(series_slug, quarantine_dir=quarantine_dir)
     initial_keys = set(official_entries.keys())
     per_chapter_stats: List[Dict[str, Any]] = []
+    total_ch = len(chapter_batches)
+    cancelled = False
 
     def _run_ner_pass(ner_base_url: str) -> None:
-        for ep_label, raw_bubbles in chapter_batches:
+        nonlocal cancelled
+        for idx, (ep_label, raw_bubbles) in enumerate(chapter_batches, start=1):
+            if cancel_check and cancel_check():
+                cancelled = True
+                break
+            if progress_cb is not None:
+                progress_cb("glossary_ner", idx - 1, total_ch, f"NER {idx}/{total_ch}: {ep_label}")
             ep_lines, pre_stats = clean_bubbles_for_ner(raw_bubbles, lang=lang)
             if not ep_lines:
                 per_chapter_stats.append({"chapter": ep_label, **pre_stats, "added": 0, "quarantined": 0})
@@ -1000,12 +1207,25 @@ def extract_glossary_for_chapters(
                 "dropped": q_stats["dropped"],
                 "elapsed_s": round(ner_res["elapsed_s"], 2),
                 "has_think": ner_res["has_think"],
+                "aborted_loop": bool(ner_res.get("aborted_loop", False)),
+                "predicted_n": int(ner_res.get("predicted_n", 0)),
             })
+            if progress_cb is not None:
+                progress_cb("glossary_ner", idx, total_ch, f"NER {idx}/{total_ch}: {ep_label}")
 
     run_with_ner_model(_run_ner_pass)
 
-    if persist_quarantine:
+    if persist_quarantine and not cancelled:
         save_series_quarantine(series_slug, candidates, quarantine_dir=quarantine_dir)
+
+    if cancelled:
+        return {
+            "draft_entries": {},
+            "quarantined_count": len(candidates),
+            "stage3": {"status": "cancelled", "translated": 0, "rejected": 0, "chained_hits": 0},
+            "chapters": per_chapter_stats,
+            "cancelled": True,
+        }
 
     newly_promoted: Dict[str, Dict[str, Any]] = {
         k: v for k, v in official_entries.items() if k not in initial_keys
@@ -1018,6 +1238,8 @@ def extract_glossary_for_chapters(
             existing_translated=existing_translated,
             hy_mt_url=hy_mt_url,
             ensure_running=ensure_hymt,
+            cancel_check=cancel_check,
+            progress_cb=progress_cb,
         )
 
     draft_entries: Dict[str, Dict[str, Any]] = {}

@@ -22,6 +22,7 @@ from core.models import (
     OCRRequest,
     OvernightQueueRequest,
     PipelineJobRequest,
+    SeriesGlossaryJobRequest,
     SeriesPipelineRequest,
     TranslateRequest,
     TypesetRequest,
@@ -32,10 +33,13 @@ from core.pipeline_runtime import (
     get_active_job_for_folder,
     get_job_cancel_event,
     get_jobs_persistence_status,
+    is_any_pipeline_job_active,
+    is_job_cancelled,
     jobs,
     mark_job_finished,
     mark_job_started,
     ocr_lock,
+    parse_ch_num_simple,
     record_step_timing,
     run_ocr_sync,
     run_streaming_pipeline_sync,
@@ -270,6 +274,189 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
     async def _run_series_inner():
         t_series = time.time()
         try:
+            if req.auto_glossary:
+                from core.glossary_extractor import (
+                    extract_glossary_for_chapters,
+                    merge_glossary_entries_preserving_existing,
+                )
+                from core.llama_manager import find_ner_model_path
+                from routers.glossaries import _glossary_file_for, is_private_site
+                import vault
+
+                # Phase 1: Ensure OCR exists for all chapters in batch
+                for ch_idx, target_dir in enumerate(valid_dirs):
+                    while job.get("paused") and not is_job_cancelled(job_id):
+                        with _jobs_lock:
+                            job["status"] = "paused"
+                        await asyncio.sleep(0.4)
+                    if is_job_cancelled(job_id):
+                        break
+                    existing_pages = read_capture_json(target_dir / "ocr_bubbles.json") or read_capture_json(
+                        target_dir / "translated_bubbles.json"
+                    )
+                    if existing_pages:
+                        continue
+                    with _jobs_lock:
+                        job["status"] = "running"
+                        job["queue_index"] = ch_idx + 1
+                        job["folder"] = target_dir.name
+                        job["stage"] = f"Ch {ch_idx + 1}/{total_ch} · ocr"
+                        job["message"] = f"[{ch_idx + 1}/{total_ch}] OCR {target_dir.name[:32]}..."
+                        job["pct"] = min(30, int(((ch_idx) / max(1, total_ch)) * 30))
+                    async with ocr_lock:
+                        with track_job_step(job, "ocr", accumulate=True):
+                            await asyncio.to_thread(
+                                run_ocr_sync,
+                                target_dir,
+                                OCRRequest(
+                                    folder=target_dir.name,
+                                    lang=req.lang,
+                                    auto_stitch=req.auto_stitch,
+                                    overwrite_manual_edits=req.overwrite_manual_edits,
+                                ),
+                                None,
+                                0,
+                                get_job_cancel_event(job),
+                            )
+
+                # Phase 2: ONE single-swap multi-chapter glossary extraction (ascending order)
+                if not is_job_cancelled(job_id) and find_ner_model_path() is not None:
+                    sorted_dirs = sorted(
+                        valid_dirs,
+                        key=lambda d: (parse_ch_num_simple("", "", d.name), d.name.lower()),
+                    )
+                    chapter_batches = []
+                    for d in sorted_dirs:
+                        pages = read_capture_json(d / "ocr_bubbles.json") or read_capture_json(
+                            d / "translated_bubbles.json"
+                        ) or []
+                        bubbles = [
+                            b
+                            for pg in pages
+                            if isinstance(pg, dict)
+                            for b in (pg.get("bubbles") or [])
+                            if isinstance(b, dict)
+                        ]
+                        if bubbles:
+                            chapter_batches.append((d.name, bubbles))
+                    if chapter_batches:
+                        with _jobs_lock:
+                            job["stage"] = "glossary"
+                            job["pct"] = 35
+                            job["message"] = (
+                                f"Auto-Glossaire batch ({len(chapter_batches)} ch.) — Qwen3-4B + Hy-MT3..."
+                            )
+
+                        def _run_batch_glossary() -> int:
+                            first_meta = read_capture_json(sorted_dirs[0] / "chapter_info.json", {}) or {}
+                            s_name = req.series or first_meta.get("series") or sorted_dirs[0].name
+                            is_priv_s = is_private_site(
+                                first_meta.get("url", ""),
+                                first_meta.get("title", "") + " " + sorted_dirs[0].name,
+                            )
+                            g_path, is_priv = _glossary_file_for(s_name, force_private=is_priv_s)
+                            existing_g = vault.read_json_locked(g_path, {}) or {}
+                            g_lang = str(first_meta.get("lang") or req.lang.value or "en").strip().lower()
+                            if g_lang == "auto":
+                                g_lang = "en"
+
+                            def _gl_progress(stage: str, cur: int, tot: int, msg: str) -> None:
+                                update_job_progress(job, stage, cur, max(1, tot), msg, t_series, 35, 15)
+
+                            ext_res = extract_glossary_for_chapters(
+                                s_name,
+                                chapter_batches,
+                                existing_g,
+                                lang=g_lang,
+                                persist_quarantine=True,
+                                cancel_check=lambda: is_job_cancelled(job_id),
+                                progress_cb=_gl_progress,
+                            )
+                            new_entries = ext_res.get("draft_entries") or {}
+                            if not new_entries:
+                                return 0
+                            merged_g, added_count = merge_glossary_entries_preserving_existing(
+                                existing_g, new_entries
+                            )
+                            if added_count > 0:
+                                if is_priv:
+                                    vault.write_json_locked(g_path, merged_g)
+                                else:
+                                    atomic_write_json(g_path, merged_g)
+                            return added_count
+
+                        try:
+                            async with translate_lock:
+                                with track_job_step(job, "glossary", accumulate=True):
+                                    added_g = await asyncio.to_thread(_run_batch_glossary)
+                            with _jobs_lock:
+                                job["message"] = (
+                                    f"Auto-Glossaire : +{added_g} terme(s) ajouté(s)"
+                                    if added_g > 0
+                                    else "Auto-Glossaire : aucun nouveau terme"
+                                )
+                        except Exception as exc:
+                            with _jobs_lock:
+                                job["message"] = f"Auto-Glossaire ignoré ({exc})"
+
+                # Phase 3: Translate & typeset all chapters with updated glossary
+                for ch_idx, target_dir in enumerate(valid_dirs):
+                    while job.get("paused") and not is_job_cancelled(job_id):
+                        with _jobs_lock:
+                            job["status"] = "paused"
+                        await asyncio.sleep(0.4)
+                    if is_job_cancelled(job_id):
+                        break
+                    with _jobs_lock:
+                        job["status"] = "running"
+                        job["queue_index"] = ch_idx + 1
+                        job["folder"] = target_dir.name
+                        job["stage"] = f"Ch {ch_idx + 1}/{total_ch} · translate"
+                        job["message"] = f"[{ch_idx + 1}/{total_ch}] Traduction {target_dir.name[:32]}..."
+                        job["pct"] = min(98, 50 + int(((ch_idx) / max(1, total_ch)) * 48))
+                    async with translate_lock:
+                        with track_job_step(job, "translate", accumulate=True):
+                            await asyncio.to_thread(
+                                run_translate_sync,
+                                target_dir,
+                                TranslateRequest(
+                                    folder=target_dir.name,
+                                    lang=req.lang,
+                                    series=req.series,
+                                    workers=req.workers,
+                                    ctx_window=req.ctx_window,
+                                    overwrite_manual_edits=req.overwrite_manual_edits,
+                                ),
+                                None,
+                                lambda: is_job_cancelled(job_id),
+                                get_job_cancel_event(job),
+                            )
+                    if not is_job_cancelled(job_id):
+                        with track_job_step(job, "typeset", accumulate=True):
+                            await asyncio.to_thread(
+                                run_typeset_sync,
+                                target_dir,
+                                None,
+                                None,
+                                get_job_cancel_event(job),
+                                None,
+                            )
+                        with _jobs_lock:
+                            job["chapters_done"].append(target_dir.name)
+                        await asyncio.to_thread(save_jobs_state, True)
+
+                mark_job_finished(
+                    job,
+                    "cancelled" if is_job_cancelled(job_id) else "done",
+                    (
+                        f"Annulé ({len(job['chapters_done'])}/{total_ch} chapitres terminés)"
+                        if is_job_cancelled(job_id)
+                        else f"Terminé ! {len(job['chapters_done'])}/{total_ch} chapitres traduits (AR ✓)"
+                    ),
+                )
+                await asyncio.to_thread(save_jobs_state, True)
+                return
+
             for ch_idx, target_dir in enumerate(valid_dirs):
                 while job.get("paused") and not job["cancelled"]:
                     with _jobs_lock:
@@ -406,6 +593,224 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
 
     asyncio.create_task(_runner())
     return {"ok": True, "job_id": job_id, "total_chapters": total_ch}
+
+
+@router.post("/api/jobs/glossary-series")
+async def start_series_glossary_job(req: SeriesGlossaryJobRequest):
+    """Generate/update a series glossary from already-OCR'd chapters in one single model swap."""
+    from core.glossary_extractor import (
+        extract_glossary_for_chapters,
+        merge_glossary_entries_preserving_existing,
+    )
+    from core.llama_manager import find_ner_model_path
+    from routers.glossaries import _glossary_file_for, is_private_site
+    import vault
+
+    if is_any_pipeline_job_active():
+        raise HTTPException(
+            status_code=409,
+            detail="Un pipeline ou job de glossaire est déjà en cours — patientez ou annulez-le avant de continuer.",
+        )
+
+    if not req.folders:
+        raise HTTPException(status_code=400, detail="Aucun chapitre fourni.")
+
+    if find_ner_model_path() is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Modèle NER Qwen3-4B introuvable dans models/. Sélectionnez un modèle dans Paramètres.",
+        )
+
+    seen_dirs = set()
+    valid_dirs: List[Path] = []
+    for f in req.folders:
+        try:
+            d = resolve_capture_dir(f)
+        except Exception:
+            continue
+        if d.name in seen_dirs:
+            continue
+        seen_dirs.add(d.name)
+        valid_dirs.append(d)
+
+    valid_dirs.sort(key=lambda d: (parse_ch_num_simple("", "", d.name), d.name.lower()))
+
+    eligible_batches = []
+    chapters_skipped = 0
+    is_priv_site = False
+    primary_lang = "en"
+    for d in valid_dirs:
+        meta = read_capture_json(d / "chapter_info.json", {}) or {}
+        if is_private_site(meta.get("url", ""), meta.get("title", "") + " " + d.name):
+            is_priv_site = True
+        pages = read_capture_json(d / "translated_bubbles.json") or read_capture_json(
+            d / "ocr_bubbles.json"
+        )
+        if not pages:
+            chapters_skipped += 1
+            continue
+        bubbles = [
+            b
+            for pg in pages
+            if isinstance(pg, dict)
+            for b in (pg.get("bubbles") or [])
+            if isinstance(b, dict)
+        ]
+        if not bubbles:
+            chapters_skipped += 1
+            continue
+        if not eligible_batches and meta.get("lang"):
+            cand_lang = str(meta.get("lang")).strip().lower()
+            if cand_lang and cand_lang != "auto":
+                primary_lang = cand_lang
+        eligible_batches.append((d.name, bubbles))
+
+    if not eligible_batches:
+        raise HTTPException(
+            status_code=400,
+            detail="Aucun chapitre avec OCR/traduction disponible pour générer le glossaire.",
+        )
+
+    job_id = uuid.uuid4().hex[:12]
+    total_eligible = len(eligible_batches)
+    job = {
+        "job_id": job_id,
+        "category": "translation",
+        "kind": "series_glossary",
+        "series": req.series,
+        "folder": eligible_batches[0][0],
+        "folders": [name for name, _ in eligible_batches],
+        "chapters_done": [],
+        "queue_index": 0,
+        "queue_total": total_eligible,
+        "status": "running",
+        "stage": "glossary",
+        "message": f"Auto-Glossaire Série ({total_eligible} ch.) — démarrage...",
+        "current": 0,
+        "total": total_eligible,
+        "pct": 0,
+        "started_at": None,
+        "finished_at": None,
+        "elapsed_s": 0.0,
+        "elapsed_sec": 0.0,
+        "step_timings": {},
+        "eta_sec": None,
+        "cancelled": False,
+        "paused": False,
+        "_alive": True,
+        "_cancel_event": threading.Event(),
+        "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "error": None,
+        "summary": None,
+    }
+    with _jobs_lock:
+        jobs[job_id] = job
+    await asyncio.to_thread(save_jobs_state, True)
+
+    async def _runner():
+        t0 = time.time()
+        try:
+            async with series_queue_lock:
+                async with translate_lock:
+                    if is_job_cancelled(job_id):
+                        mark_job_finished(job, "cancelled", "Annulé")
+                        return
+                    mark_job_started(job)
+
+                    def _exec_sync() -> dict:
+                        g_path, is_priv = _glossary_file_for(req.series, force_private=is_priv_site)
+                        existing_g = vault.read_json_locked(g_path, {}) or {}
+                        existing_count = len(existing_g) if isinstance(existing_g, dict) else 0
+
+                        def _progress(stage: str, cur: int, tot: int, msg: str) -> None:
+                            if stage == "glossary_ner":
+                                update_job_progress(job, "glossary", cur, max(1, tot), msg, t0, 0, 75)
+                            else:
+                                update_job_progress(job, "glossary", cur, max(1, tot), msg, t0, 75, 25)
+
+                        ext_res = extract_glossary_for_chapters(
+                            req.series,
+                            eligible_batches,
+                            existing_g,
+                            lang=primary_lang,
+                            persist_quarantine=True,
+                            cancel_check=lambda: is_job_cancelled(job_id),
+                            progress_cb=_progress,
+                        )
+                        if is_job_cancelled(job_id) or ext_res.get("cancelled"):
+                            return {
+                                "cancelled": True,
+                                "added": 0,
+                                "existing_preserved": existing_count,
+                                "quarantined": int(ext_res.get("quarantined_count") or 0),
+                                "chapters_processed": len(ext_res.get("chapters") or []),
+                                "chapters_skipped": chapters_skipped,
+                            }
+                        new_entries = ext_res.get("draft_entries") or {}
+                        added_count = 0
+                        if req.auto_merge and new_entries:
+                            merged_g, added_count = merge_glossary_entries_preserving_existing(
+                                existing_g, new_entries
+                            )
+                            if added_count > 0:
+                                if is_priv:
+                                    vault.write_json_locked(g_path, merged_g)
+                                else:
+                                    atomic_write_json(g_path, merged_g)
+                        return {
+                            "cancelled": False,
+                            "added": added_count,
+                            "existing_preserved": existing_count,
+                            "quarantined": int(ext_res.get("quarantined_count") or 0),
+                            "chapters_processed": len(ext_res.get("chapters") or []),
+                            "chapters_skipped": chapters_skipped,
+                        }
+
+                    with track_job_step(job, "glossary"):
+                        summary = await asyncio.to_thread(_exec_sync)
+
+                    with _jobs_lock:
+                        job["summary"] = {
+                            "added": summary["added"],
+                            "existing_preserved": summary["existing_preserved"],
+                            "quarantined": summary["quarantined"],
+                            "chapters_processed": summary["chapters_processed"],
+                            "chapters_skipped": summary["chapters_skipped"],
+                        }
+
+                    if summary.get("cancelled") or is_job_cancelled(job_id):
+                        mark_job_finished(job, "cancelled", "Auto-Glossaire annulé.")
+                    else:
+                        msg = (
+                            f"Glossaire mis à jour : +{summary['added']} terme(s), "
+                            f"{summary['existing_preserved']} préservé(s), "
+                            f"{summary['quarantined']} en quarantaine "
+                            f"({summary['chapters_processed']} ch. traités"
+                            + (f", {summary['chapters_skipped']} ignorés" if summary["chapters_skipped"] else "")
+                            + ")."
+                        )
+                        mark_job_finished(job, "done", msg)
+        except Exception as exc:
+            mark_job_finished(
+                job,
+                "cancelled" if is_job_cancelled(job_id) else "error",
+                f"Erreur Auto-Glossaire: {exc}",
+                error=str(exc),
+            )
+        finally:
+            with _jobs_lock:
+                job["_alive"] = False
+            await asyncio.to_thread(save_jobs_state, True)
+
+    asyncio.create_task(_runner())
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "series": req.series,
+        "eligible_chapters": total_eligible,
+        "chapters_skipped": chapters_skipped,
+    }
 
 
 @router.post("/api/jobs/pipeline")

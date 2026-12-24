@@ -89,6 +89,18 @@ def cancel_job_state(job: dict) -> None:
         ev.set()
 
 
+def is_job_cancelled(job_id: str) -> bool:
+    """Return True if the job with `job_id` has been cancelled."""
+    with _jobs_lock:
+        job = jobs.get(job_id)
+        if not job:
+            return False
+        if job.get("cancelled"):
+            return True
+        ev = job.get("_cancel_event")
+        return bool(isinstance(ev, threading.Event) and ev.is_set())
+
+
 def snapshot_job(job_id: str) -> Optional[dict]:
     """Return a deep-copied, JSON-safe snapshot of a job dict under lock."""
     with _jobs_lock:

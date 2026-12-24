@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import type {
   AppSettings,
+  AvailableNerModel,
   CapturesDiskUsage,
   CompactVaultsResponse,
   LlamaLiveInfo,
@@ -163,6 +164,9 @@ export function SettingsSpace({
   const [draftSlots, setDraftSlots] = useState<LlmSlots>(2);
 
   const [profiles, setProfiles] = useState<Record<LlmProfileId, LlmProfileInfo> | null>(null);
+  const [availableNerModels, setAvailableNerModels] = useState<AvailableNerModel[]>([]);
+  const [resolvedNerModel, setResolvedNerModel] = useState<string | null>(null);
+  const [savingNerModel, setSavingNerModel] = useState(false);
   const [llamaLive, setLlamaLive] = useState<LlamaLiveInfo | null>(null);
   const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null);
   const [diskUsage, setDiskUsage] = useState<CapturesDiskUsage | null>(null);
@@ -225,6 +229,8 @@ export function SettingsSpace({
     setDraftSlots(res.settings.llm_slots || 2);
     setPurgeDaysInput(res.settings.purge_after_days);
     setProfiles(res.profiles);
+    setAvailableNerModels(Array.isArray(res.available_ner_models) ? res.available_ner_models : []);
+    setResolvedNerModel(res.resolved_ner_model ?? null);
     setLlamaLive(res.llama_live);
     setDiskUsage(res.disk_usage);
     const liveMismatch = Boolean(
@@ -941,6 +947,75 @@ export function SettingsSpace({
                 : 'Enregistrer & Redémarrer (Serveur + LLM)'}
             </span>
           </button>
+        </div>
+      </section>
+
+      {/* Section 1b: Modèle Glossaire (NER) */}
+      <section className="rounded-2xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-violet-500" />
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              Modèle Glossaire (NER)
+            </h2>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+              resolvedNerModel
+                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                resolvedNerModel ? 'bg-emerald-500' : 'bg-amber-500'
+              }`}
+            />
+            {resolvedNerModel ? `Installé · ${resolvedNerModel}` : 'Aucun modèle NER détecté'}
+          </span>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Chargé à la demande lors de l&apos;extraction Auto-Glossaire — changer de modèle est immédiat et ne nécessite pas de redémarrage serveur.
+          </p>
+          <select
+            aria-label="Modèle Glossaire (NER)"
+            disabled={savingNerModel}
+            value={settings.ner_model || 'auto'}
+            onChange={async (e) => {
+              const nextModel = e.target.value;
+              setSavingNerModel(true);
+              try {
+                const res = await updateSettings({ ner_model: nextModel });
+                applySettingsPayload(res);
+                onNotify(
+                  'Modèle NER enregistré',
+                  nextModel === 'auto'
+                    ? `Mode Auto actif (${res.resolved_ner_model || 'aucun modèle détecté'}).`
+                    : `Modèle NER défini sur ${nextModel}.`,
+                  'success'
+                );
+              } catch (err) {
+                onNotify(
+                  'Erreur modèle NER',
+                  err instanceof Error ? err.message : 'Impossible de sauvegarder le modèle NER.',
+                  'error'
+                );
+              } finally {
+                setSavingNerModel(false);
+              }
+            }}
+            className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] text-xs font-medium text-slate-800 dark:text-slate-100 min-w-[260px] disabled:opacity-60"
+          >
+            <option value="auto">Auto (recommandé)</option>
+            {availableNerModels.map((m) => (
+              <option key={m.filename} value={m.filename}>
+                {m.filename} ({formatMb(m.size_mb)})
+                {m.recommended ? ' ★' : m.is_translation_model ? ' (Traduction)' : ''}
+              </option>
+            ))}
+          </select>
         </div>
       </section>
 

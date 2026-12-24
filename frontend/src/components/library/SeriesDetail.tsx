@@ -40,6 +40,7 @@ import {
   getSeriesExportUrl,
   resetCapturePipeline,
   startPipelineJob,
+  startSeriesGlossaryJob,
   subscribeToPipelineJob,
   syncCaptureToDrive,
   updateChapterCategory,
@@ -88,6 +89,7 @@ export interface SeriesDetailProps {
   onAddToDataset: (folder: string) => void | Promise<void>;
   onBatchOcr: (folders: string[]) => Promise<void>;
   onSeriesAutoAll?: (folders: string[], seriesName: string, resume?: boolean) => Promise<void>;
+  onOpenJobs?: () => void;
   onUnmarkChapterRead?: (folder: string) => void;
   onRefreshCaptures?: () => void | Promise<void>;
   onRemoveFromLibrary?: (series: SeriesGroup) => Promise<void> | void;
@@ -112,6 +114,7 @@ export function SeriesDetail({
   onAddToDataset,
   onBatchOcr,
   onSeriesAutoAll,
+  onOpenJobs,
   onUnmarkChapterRead,
   onRefreshCaptures,
   onRemoveFromLibrary,
@@ -128,6 +131,8 @@ export function SeriesDetail({
   const [removeBusy, setRemoveBusy] = useState(false);
   const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<string | null>(null);
   const [confirmRepairChapter, setConfirmRepairChapter] = useState<CaptureSummary | null>(null);
+  const [confirmSeriesGlossary, setConfirmSeriesGlossary] = useState(false);
+  const [seriesGlossaryBusy, setSeriesGlossaryBusy] = useState(false);
   const [repairBusyFolder, setRepairBusyFolder] = useState<string | null>(null);
   const [autoAllChapter, setAutoAllChapter] = useState<{
     chapter: CaptureSummary;
@@ -503,6 +508,13 @@ export function SeriesDetail({
                 const targets = pending.length > 0 ? pending : asc;
                 const firstTarget = targets[0];
                 const hasPartial = asc.some((c) => (c.has_ocr || c.has_translation) && !c.has_typeset);
+                const eligibleGlossaryChapters = asc.filter(
+                  (c) =>
+                    c.has_ocr ||
+                    c.has_translation ||
+                    (c.translated_pages_count ?? 0) > 0 ||
+                    (c.pipeline_state && c.pipeline_state !== 'clean')
+                );
                 return (
                   <>
                     <button
@@ -546,6 +558,17 @@ export function SeriesDetail({
                             ? `Traduire Série (${pending.length} ch)`
                             : `Re-traduire Série (${asc.length} ch)`}
                       </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={eligibleGlossaryChapters.length === 0 || seriesGlossaryBusy}
+                      onClick={() => setConfirmSeriesGlossary(true)}
+                      title="Générer/mettre à jour le glossaire sur toute la série (un seul swap modèle, sans relancer OCR/traduction)"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Auto-Glossaire (Série)</span>
                     </button>
 
                     <div ref={exportMenuRef} className="relative">
@@ -1288,6 +1311,60 @@ export function SeriesDetail({
         }}
         onCancel={() => setConfirmRepairChapter(null)}
       />
+
+      {(() => {
+        const eligibleForDialog = [...series.chapters]
+          .sort((a, b) => parseChapterNumber(a.chapter, a.title) - parseChapterNumber(b.chapter, b.title))
+          .filter(
+            (c) =>
+              c.has_ocr ||
+              c.has_translation ||
+              (c.translated_pages_count ?? 0) > 0 ||
+              (c.pipeline_state && c.pipeline_state !== 'clean')
+          );
+        return (
+          <ConfirmDialog
+            open={confirmSeriesGlossary}
+            title="Auto-Glossaire (Toute la série)"
+            description={`Analyser ${eligibleForDialog.length} chapitre(s) déjà OCR'd/traduits en un seul swap modèle (Qwen3-4B → Hy-MT3). L'OCR et la traduction ne seront PAS relancés, et les entrées existantes de votre glossaire seront strictement préservées.`}
+            confirmLabel={`Lancer (${eligibleForDialog.length} ch.)`}
+            variant="default"
+            busy={seriesGlossaryBusy}
+            onConfirm={() => {
+              if (eligibleForDialog.length === 0) {
+                setConfirmSeriesGlossary(false);
+                return;
+              }
+              setSeriesGlossaryBusy(true);
+              void (async () => {
+                try {
+                  const res = await startSeriesGlossaryJob({
+                    series: series.name,
+                    folders: eligibleForDialog.map((c) => c.folder),
+                    auto_merge: true,
+                  });
+                  setConfirmSeriesGlossary(false);
+                  onOpenJobs?.();
+                  onNotify?.(
+                    'Auto-Glossaire Série lancé',
+                    `${series.name} — ${res.eligible_chapters} chapitre(s) en file (suivi dans Jobs & Suivi).`,
+                    'success'
+                  );
+                } catch (err) {
+                  onNotify?.(
+                    'Erreur Auto-Glossaire',
+                    err instanceof Error ? err.message : 'Impossible de lancer le job de glossaire.',
+                    'error'
+                  );
+                } finally {
+                  setSeriesGlossaryBusy(false);
+                }
+              })();
+            }}
+            onCancel={() => setConfirmSeriesGlossary(false)}
+          />
+        );
+      })()}
     </div>
   );
 }

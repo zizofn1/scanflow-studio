@@ -3,8 +3,7 @@ data/
 output/
 decrypted_patron_of_villains/
 The_Patron_Of_Villains_*.json
-glossaries/private/
-glossaries/.quarantine/
+glossaries/
 benchmarks/ocr_bench_images/
 benchmarks/ocr_bench_multilang/
 client_secret_*.json

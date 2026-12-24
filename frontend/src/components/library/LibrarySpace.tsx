@@ -77,6 +77,7 @@ interface LibrarySpaceProps {
   onAddToDataset: (folder: string) => void | Promise<void>;
   onBatchOcr: (folders: string[]) => Promise<void>;
   onSeriesAutoAll?: (folders: string[], seriesName: string, resume?: boolean) => Promise<void>;
+  onOpenJobs?: () => void;
   readChapters?: Set<string>;
   onUnmarkChapterRead?: (folder: string) => void;
   onGoToDiscover: () => void;
@@ -104,6 +105,7 @@ export function LibrarySpace({
   onAddToDataset,
   onBatchOcr,
   onSeriesAutoAll,
+  onOpenJobs,
   readChapters,
   onUnmarkChapterRead,
   onGoToDiscover,
@@ -380,6 +382,7 @@ export function LibrarySpace({
         onAddToDataset={onAddToDataset}
         onBatchOcr={onBatchOcr}
         onSeriesAutoAll={onSeriesAutoAll}
+        onOpenJobs={onOpenJobs}
         onUnmarkChapterRead={onUnmarkChapterRead}
         onRefreshCaptures={async () => {
           await onRefreshCaptures?.();

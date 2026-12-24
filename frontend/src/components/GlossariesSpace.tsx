@@ -18,8 +18,16 @@ import type {
   GlossaryGender,
   PendingGlossaryDraft,
 } from '../types/scanflow';
-import { autoGenerateGlossary, fetchGlossary, saveGlossary } from '../services/api';
+import {
+  API_BASE,
+  autoGenerateGlossary,
+  fetchGlossary,
+  saveGlossary,
+  startSeriesGlossaryJob,
+} from '../services/api';
 import { cleanChapterDisplayName, cleanSeriesDisplayName } from '../utils/chapterHelpers';
+import { parseChapterNumber } from '../utils/grouping';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface GlossariesSpaceProps {
   seriesList: string[];
@@ -27,6 +35,7 @@ interface GlossariesSpaceProps {
   pendingDraft?: PendingGlossaryDraft | null;
   onClearPendingDraft?: () => void;
   onRefreshSeriesList: () => Promise<void>;
+  onRefreshJobs?: () => Promise<void> | void;
   onNotify: (title: string, description: string, variant?: 'info' | 'success' | 'warning' | 'error') => void;
   onLog: (source: string, message: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
 }
@@ -99,6 +108,7 @@ export function GlossariesSpace({
   pendingDraft = null,
   onClearPendingDraft,
   onRefreshSeriesList,
+  onRefreshJobs,
   onNotify,
   onLog,
 }: GlossariesSpaceProps) {
@@ -114,7 +124,32 @@ export function GlossariesSpace({
   const ocrCaptures = useMemo(() => captures.filter((c) => c.has_ocr || c.has_translation), [captures]);
   const [selectedAutoFolder, setSelectedAutoFolder] = useState<string>('');
   const [generatingDraft, setGeneratingDraft] = useState(false);
+  const [confirmSeriesGlossary, setConfirmSeriesGlossary] = useState(false);
+  const [seriesGlossaryBusy, setSeriesGlossaryBusy] = useState(false);
+  const seriesGlossaryStreamRef = useRef<EventSource | null>(null);
   const [draftItems, setDraftItems] = useState<DraftReviewItem[]>([]);
+
+  useEffect(() => {
+    return () => {
+      seriesGlossaryStreamRef.current?.close();
+      seriesGlossaryStreamRef.current = null;
+    };
+  }, []);
+
+  const activeSeriesEligibleChapters = useMemo(() => {
+    const rawTarget = selectedSeries.replace(/^private:/, '').trim().toLowerCase();
+    if (!rawTarget || rawTarget === 'default') return [];
+    const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const targetNorm = norm(rawTarget);
+    if (!targetNorm) return [];
+    return ocrCaptures
+      .filter((c) => {
+        const sNorm = norm(c.series || '');
+        const fNorm = norm(c.folder || '');
+        return sNorm === targetNorm || (sNorm && sNorm.includes(targetNorm)) || fNorm.startsWith(targetNorm);
+      })
+      .sort((a, b) => parseChapterNumber(a.chapter, a.title) - parseChapterNumber(b.chapter, b.title));
+  }, [ocrCaptures, selectedSeries]);
   const [draftTargetSeries, setDraftTargetSeries] = useState<string>('');
   const [draftPrivate, setDraftPrivate] = useState<boolean>(false);
   const [draftSourceFolder, setDraftSourceFolder] = useState<string>('');
@@ -424,9 +459,87 @@ export function GlossariesSpace({
                 {generatingDraft ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
                 <span>{generatingDraft ? 'Generating...' : 'Generate Draft'}</span>
               </button>
+              {activeSeriesEligibleChapters.length > 0 && (
+                <button
+                  type="button"
+                  disabled={seriesGlossaryBusy}
+                  onClick={() => setConfirmSeriesGlossary(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
+                >
+                  {seriesGlossaryBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  <span>Générer sur toute la série ({activeSeriesEligibleChapters.length} ch.)</span>
+                </button>
+              )}
             </div>
           </div>
         )}
+
+        <ConfirmDialog
+          open={confirmSeriesGlossary}
+          title="Auto-Glossaire (Toute la série)"
+          description={`Analyser ${activeSeriesEligibleChapters.length} chapitre(s) déjà OCR'd/traduits de "${selectedSeries}" en un seul swap modèle. Les entrées existantes seront strictement préservées.`}
+          confirmLabel={`Lancer (${activeSeriesEligibleChapters.length} ch.)`}
+          variant="default"
+          busy={seriesGlossaryBusy}
+          onConfirm={() => {
+            setSeriesGlossaryBusy(true);
+            void (async () => {
+              try {
+                const res = await startSeriesGlossaryJob({
+                  series: selectedSeries,
+                  folders: activeSeriesEligibleChapters.map((c) => c.folder),
+                  auto_merge: true,
+                });
+                setConfirmSeriesGlossary(false);
+                void onRefreshJobs?.();
+                onNotify(
+                  'Auto-Glossaire Série lancé',
+                  `${selectedSeries} — ${res.eligible_chapters} chapitre(s) en cours.`,
+                  'info'
+                );
+                seriesGlossaryStreamRef.current?.close();
+                const es = new EventSource(`${API_BASE}/api/jobs/${encodeURIComponent(res.job_id)}/stream`);
+                seriesGlossaryStreamRef.current = es;
+                es.onmessage = (evt) => {
+                  try {
+                    const data = JSON.parse(evt.data) as { status?: string; message?: string };
+                    if (data.status === 'done' || data.status === 'error' || data.status === 'cancelled') {
+                      es.close();
+                      if (seriesGlossaryStreamRef.current === es) {
+                        seriesGlossaryStreamRef.current = null;
+                      }
+                      void onRefreshJobs?.();
+                      if (data.status === 'done') {
+                        void onRefreshSeriesList();
+                        setReloadNonce((n) => n + 1);
+                        onNotify('Auto-Glossaire terminé', data.message || 'Glossaire mis à jour.', 'success');
+                      } else if (data.status === 'error') {
+                        onNotify('Erreur Auto-Glossaire', data.message || 'Échec du job.', 'error');
+                      }
+                    }
+                  } catch {
+                    // ignore malformed SSE heartbeat
+                  }
+                };
+                es.onerror = () => {
+                  es.close();
+                  if (seriesGlossaryStreamRef.current === es) {
+                    seriesGlossaryStreamRef.current = null;
+                  }
+                };
+              } catch (err) {
+                onNotify(
+                  'Erreur Auto-Glossaire',
+                  err instanceof Error ? err.message : 'Impossible de lancer le job de glossaire.',
+                  'error'
+                );
+              } finally {
+                setSeriesGlossaryBusy(false);
+              }
+            })();
+          }}
+          onCancel={() => setConfirmSeriesGlossary(false)}
+        />
 
         {/* Draft Review Panel (TR-05) */}
         {draftItems.length > 0 && (

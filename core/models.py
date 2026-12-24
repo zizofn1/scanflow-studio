@@ -336,6 +336,12 @@ class SeriesPipelineRequest(BaseModel):
         return resolve_lang(v, allow_auto=True)
 
 
+class SeriesGlossaryJobRequest(BaseModel):
+    series: str
+    folders: List[str]
+    auto_merge: bool = True
+
+
 class OvernightQueueRequest(BaseModel):
     series_urls: List[str]
     chapters_per_series: int = 10

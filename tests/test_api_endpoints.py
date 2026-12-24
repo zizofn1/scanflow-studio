@@ -282,6 +282,7 @@ def test_settings_get_put_and_validation(api_env, monkeypatch):
     assert put_resp.json()["settings"] == {
         "llm_profile": "quality",
         "llm_slots": 2,
+        "ner_model": "auto",
         "auto_purge_enabled": True,
         "purge_after_days": 14,
         "auto_dataset_drive_offload": True,

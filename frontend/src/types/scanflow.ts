@@ -677,9 +677,17 @@ export interface TmCachePurgeResponse {
   remaining: number;
 }
 
+export interface AvailableNerModel {
+  filename: string;
+  size_mb: number;
+  recommended: boolean;
+  is_translation_model: boolean;
+}
+
 export interface AppSettings {
   llm_profile: LlmProfileId;
   llm_slots: LlmSlots;
+  ner_model?: string;
   auto_purge_enabled: boolean;
   purge_after_days: number;
 }
@@ -687,6 +695,9 @@ export interface AppSettings {
 export interface SettingsResponse {
   ok: boolean;
   settings: AppSettings;
+  ner_model?: string;
+  available_ner_models?: AvailableNerModel[];
+  resolved_ner_model?: string | null;
   profiles: Record<LlmProfileId, LlmProfileInfo>;
   llama_live: LlamaLiveInfo;
   disk_usage: CapturesDiskUsage;

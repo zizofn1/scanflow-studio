@@ -760,6 +760,11 @@ export default function App() {
                   notify('Auto All Error', err instanceof Error ? err.message : 'Erreur lancement', 'error');
                 }
               }}
+              onOpenJobs={() => {
+                setDrawerTab('jobs');
+                setDrawerOpen(true);
+                void refreshJobs();
+              }}
               onGoToDiscover={() => setActiveSpace('discover')}
               onOpenSettings={() => setActiveSpace('settings')}
               onNotify={notify}
@@ -850,6 +855,7 @@ export default function App() {
               pendingDraft={pendingGlossaryDraft}
               onClearPendingDraft={() => setPendingGlossaryDraft(null)}
               onRefreshSeriesList={refreshGlossaries}
+              onRefreshJobs={refreshJobs}
               onNotify={notify}
               onLog={addLog}
             />

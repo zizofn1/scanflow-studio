@@ -306,6 +306,7 @@ def start_llm(
     slots: Optional[int] = None,
     wait_ready: bool = True,
     timeout: float = 60.0,
+    skip_initial_probe: bool = False,
 ) -> Dict[str, Any]:
     """Start (or reuse if exact match) llama-server using hardware-safe Vulkan flags."""
     global _llama_proc
@@ -332,7 +333,16 @@ def start_llm(
                 "slots": eff_slots,
             }
 
-        live = probe_llama_sync(timeout=1.0)
+        if skip_initial_probe:
+            live = {
+                "online": False,
+                "url": LLAMA_SERVER_URL,
+                "model_path": "",
+                "total_slots": 0,
+                "detected_profile": None,
+            }
+        else:
+            live = probe_llama_sync(timeout=1.0)
         if (
             live["online"]
             and live["detected_profile"] == eff_profile
@@ -438,7 +448,7 @@ def start_llm(
                     "model_path": status["model_path"] or model_path,
                     "total_slots": status["total_slots"] or eff_slots,
                 }
-            time.sleep(0.4)
+            time.sleep(0.15)
 
         return {
             "ok": False,
@@ -454,16 +464,26 @@ def ensure_llm_running(timeout: float = 60.0) -> Dict[str, Any]:
     live = probe_llama_sync(timeout=1.0)
     if live["online"]:
         return {"ok": True, "already_running": True, **live}
-    res = start_llm(wait_ready=True, timeout=timeout)
+    res = start_llm(wait_ready=True, timeout=timeout, skip_initial_probe=True)
     if not res.get("ok"):
         raise RuntimeError(res.get("error") or "Impossible de demarrer llama-server.")
     return res
 
 
 def find_ner_model_path(models_dir: Optional[Path] = None) -> Optional[Path]:
-    """Auto-discover Qwen3-4B-Q4_K_M.gguf (or any *qwen3*4b*.gguf) in models/."""
+    """Resolve the configured NER model from settings, or auto-discover Qwen3-4B in models/."""
     base = Path(models_dir) if models_dir is not None else MODELS_DIR
     if not base.exists() or not base.is_dir():
+        return None
+    selected = str(load_settings().get("ner_model", "auto") or "auto").strip()
+    if selected.lower() != "auto":
+        if "/" in selected or "\\" in selected or ".." in selected:
+            logger.warning("Invalid ner_model setting '%s'", selected)
+            return None
+        target = base / selected
+        if target.exists() and target.is_file():
+            return target
+        logger.warning("Configured ner_model '%s' not found in %s", selected, base)
         return None
     exact = base / "Qwen3-4B-Q4_K_M.gguf"
     if exact.exists() and exact.is_file():
@@ -606,7 +626,7 @@ def start_ner_llm(
                     "model_path": str(resolved_model),
                     "port": port,
                 }
-            time.sleep(0.4)
+            time.sleep(0.15)
 
         stop_ner_llm(port=port)
         raise RuntimeError(f"Timeout ({int(timeout)}s) en attendant Qwen3-4B NER sur {base_url}.")

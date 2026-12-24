@@ -90,6 +90,31 @@ export async function startSeriesPipelineJob(payload: {
   return res.json();
 }
 
+export async function startSeriesGlossaryJob(req: {
+  series: string;
+  folders: string[];
+  auto_merge?: boolean;
+}): Promise<{
+  ok: boolean;
+  job_id: string;
+  series: string;
+  eligible_chapters: number;
+  chapters_skipped: number;
+}> {
+  const res = await apiRequest(
+    '/api/jobs/glossary-series',
+    jsonInit('POST', {
+      series: req.series,
+      folders: req.folders,
+      auto_merge: req.auto_merge ?? true,
+    })
+  );
+  if (!res.ok) {
+    throw await readJsonDetailError(res, `Series Auto-Glossary failed (${res.status})`);
+  }
+  return res.json();
+}
+
 export async function cancelPipelineJob(jobId: string): Promise<{ ok: boolean }> {
   const res = await apiRequest(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
   if (!res.ok) throw new Error(`Cancel failed (${res.status})`);
