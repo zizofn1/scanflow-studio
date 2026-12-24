@@ -508,6 +508,7 @@ def run_streaming_pipeline_sync(
                 bubble["is_sfx"] = bool(res.get("is_sfx")) if res else False
                 if req.overwrite_manual_edits:
                     bubble.pop("edited_by", None)
+                tr.apply_glossary_compliance_guard(bubble, glossary)
                 flat_results.append(res or {"src": txt, "ar": ""})
 
             if _cancelled():

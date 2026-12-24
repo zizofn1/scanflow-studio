@@ -311,6 +311,7 @@ class PipelineJobRequest(BaseModel):
     flagged_only: bool = False
     bypass_tm_cache: bool = False
     repair_from_prev: bool = False
+    auto_glossary: bool = False
 
     @field_validator("lang", mode="before")
     @classmethod
@@ -327,6 +328,7 @@ class SeriesPipelineRequest(BaseModel):
     ctx_window: int = 1
     workers: Optional[int] = None
     overwrite_manual_edits: bool = False
+    auto_glossary: bool = False
 
     @field_validator("lang", mode="before")
     @classmethod

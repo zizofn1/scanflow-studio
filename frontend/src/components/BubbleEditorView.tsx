@@ -584,6 +584,15 @@ export function BubbleEditorView({
                           Needs Review
                         </span>
                       )}
+                      {bubble.needs_review && bubble.review_reason && (
+                        <span
+                          dir="auto"
+                          title={bubble.review_reason}
+                          className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-medium max-w-[260px] truncate"
+                        >
+                          {bubble.review_reason}
+                        </span>
+                      )}
                       {bubble.edited_by === 'user' && (
                         <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
                           User Edited

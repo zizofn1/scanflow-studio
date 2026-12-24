@@ -1,0 +1,470 @@
+{
+  "en_lookism_1_012.webp": {
+    "lang": "en",
+    "size": "700x1826",
+    "baseline_sec": 0.51,
+    "baseline_bubbles": [
+      [
+        "PISTOL!",
+        1.0
+      ],
+      [
+        "WHAM",
+        0.975
+      ],
+      [
+        "OOF!",
+        1.0
+      ],
+      [
+        "I CAN'T...",
+        0.984
+      ]
+    ],
+    "en_v5_mobile_rec_sec": 0.56,
+    "en_v5_mobile_lines": [
+      [
+        "PISTOL!",
+        1.0
+      ],
+      [
+        "WIT",
+        0.54
+      ],
+      [
+        "OOF!",
+        0.999
+      ],
+      [
+        "I CAN'T...",
+        0.939
+      ]
+    ],
+    "v6_medium_rec_sec": 0.96,
+    "v6_medium_lines": [
+      [
+        "PISTOL!",
+        1.0
+      ],
+      [
+        "WHOH",
+        0.652
+      ],
+      [
+        "OOF!",
+        0.999
+      ],
+      [
+        "I CAN'T...",
+        0.998
+      ]
+    ],
+    "qwen3vl_sec": 8.07,
+    "qwen3vl_text": "PISTOL!\nWHAM!\nOOOF!\nI CAN'T..."
+  },
+  "en_lookism_2_029.webp": {
+    "lang": "en",
+    "size": "700x2070",
+    "baseline_sec": 0.71,
+    "baseline_bubbles": [
+      [
+        "I'M GONNA STUDY! WHO CARES ABOUT FRIENDS?",
+        0.987
+      ],
+      [
+        "WH., WHAT'S WRONG?",
+        0.988
+      ],
+      [
+        "I GOT ANGRY AT MY MOM.",
+        0.979
+      ],
+      [
+        "IS IT MY FAULT WE HAVE NO MONEY?",
+        0.98
+      ],
+      [
+        "YELL",
+        0.999
+      ]
+    ],
+    "en_v5_mobile_rec_sec": 0.23,
+    "en_v5_mobile_lines": [
+      [
+        "I'M",
+        0.999
+      ],
+      [
+        "GONNA STUDY!",
+        0.999
+      ],
+      [
+        "WHO CARES ABOUT",
+        0.984
+      ],
+      [
+        "FRIENDS?",
+        0.98
+      ],
+      [
+        "WH.. WHAT'S",
+        0.966
+      ],
+      [
+        "WRONG?",
+        0.994
+      ],
+      [
+        "I GOT ANGRY AT MY MOM.",
+        0.943
+      ],
+      [
+        "IS IT MY",
+        0.902
+      ],
+      [
+        "FAULT WE HAVE",
+        0.993
+      ],
+      [
+        "NO MONEY?",
+        0.999
+      ],
+      [
+        "YELL",
+        0.979
+      ]
+    ],
+    "v6_medium_rec_sec": 0.84,
+    "v6_medium_lines": [
+      [
+        "I'M",
+        0.998
+      ],
+      [
+        "GONNA STUDY!",
+        1.0
+      ],
+      [
+        "WHO CARES ABOUT",
+        0.999
+      ],
+      [
+        "FRIENDS?",
+        1.0
+      ],
+      [
+        "WH.. WHAT'S",
+        0.99
+      ],
+      [
+        "WRONG?",
+        1.0
+      ],
+      [
+        "I GOT ANGRY AT MY MOM.",
+        1.0
+      ],
+      [
+        "IS IT MY",
+        1.0
+      ],
+      [
+        "FAULT WE HAVE",
+        0.966
+      ],
+      [
+        "NO MONEY?",
+        0.995
+      ],
+      [
+        "YELL",
+        0.999
+      ]
+    ],
+    "qwen3vl_sec": 8.6,
+    "qwen3vl_text": "I'M GONNA STUDY! WHO CARES ABOUT FRIENDS?\nWH.. WHAT'S WRONG?\nI GOT ANGRY AT MY MOM.\nIS IT MY FAULT WE HAVE NO MONEY?"
+  },
+  "en_lookism_3_043.webp": {
+    "lang": "en",
+    "size": "700x2565",
+    "baseline_sec": 0.52,
+    "baseline_bubbles": [
+      [
+        "HEAD!",
+        1.0
+      ],
+      [
+        "WHAM",
+        0.995
+      ],
+      [
+        "AH!!",
+        1.0
+      ],
+      [
+        "SLAM",
+        0.993
+      ],
+      [
+        "WHISH",
+        0.998
+      ]
+    ],
+    "en_v5_mobile_rec_sec": 0.05,
+    "en_v5_mobile_lines": [
+      [
+        "HEAD!",
+        0.999
+      ],
+      [
+        "MH",
+        0.637
+      ],
+      [
+        "AH!!",
+        0.999
+      ],
+      [
+        "SLAN",
+        0.571
+      ],
+      [
+        "WHUSH",
+        0.73
+      ]
+    ],
+    "v6_medium_rec_sec": 0.27,
+    "v6_medium_lines": [
+      [
+        "HEAD!",
+        1.0
+      ],
+      [
+        "WHAM",
+        0.94
+      ],
+      [
+        "AH!!",
+        1.0
+      ],
+      [
+        "ELAM",
+        0.87
+      ],
+      [
+        "WHISH",
+        0.996
+      ]
+    ],
+    "qwen3vl_sec": 5.08,
+    "qwen3vl_text": "HEAD!\nWHAM\nAH!!\nSLAM\nWHISH"
+  },
+  "ko_survive_1_027.webp": {
+    "lang": "ko",
+    "size": "690x1989",
+    "baseline_sec": 0.46,
+    "baseline_bubbles": [
+      [
+        "가게될걸",
+        1.0
+      ],
+      [
+        "뭐?",
+        0.999
+      ]
+    ],
+    "qwen3vl_sec": 6.57,
+    "qwen3vl_text": "이제\n가게 될걸\n뭐?"
+  },
+  "ko_survive_2_067.webp": {
+    "lang": "ko",
+    "size": "690x2728",
+    "baseline_sec": 0.51,
+    "baseline_bubbles": [
+      [
+        "할말을 잃게 하네 저새끼",
+        0.971
+      ],
+      [
+        "강건위!",
+        0.91
+      ],
+      [
+        "하지 말라고!",
+        0.986
+      ],
+      [
+        "아 알았다고",
+        0.962
+      ]
+    ],
+    "qwen3vl_sec": 5.36,
+    "qwen3vl_text": "할 말을 잊게 하네 저 새끼\n강건우!\n하지 말라고!\n아 알았다고"
+  },
+  "ko_survive_3_100.webp": {
+    "lang": "ko",
+    "size": "690x2136",
+    "baseline_sec": 0.51,
+    "baseline_bubbles": [
+      [
+        "너무 멀리 가진마",
+        0.99
+      ],
+      [
+        "알빠임?",
+        0.999
+      ],
+      [
+        "저기",
+        1.0
+      ]
+    ],
+    "qwen3vl_sec": 6.53,
+    "qwen3vl_text": "너무 멀리 가진 마\n알빠임?\n저기"
+  },
+  "zh_barbarian_1_030.webp": {
+    "lang": "zh",
+    "size": "900x1876",
+    "baseline_sec": 0.55,
+    "baseline_bubbles": [
+      [
+        "圖 |Sangdan Studio x 改編 | Maguri x 原作 | Blue Soul",
+        0.97
+      ],
+      [
+        "這裡是奇幻世界，",
+        0.989
+      ]
+    ],
+    "v6_medium_rec_sec": 0.37,
+    "v6_medium_lines": [
+      [
+        "圖",
+        0.999
+      ],
+      [
+        "| Sangdan Studio x 改編 | Maguri x 原作 | Blue Soul",
+        0.98
+      ],
+      [
+        "這裡是",
+        1.0
+      ],
+      [
+        "奇幻世界，",
+        1.0
+      ]
+    ],
+    "qwen3vl_sec": 10.77,
+    "qwen3vl_text": "野蠻人的\n奇幻生存記\n\n這裡是\n奇幻世界，"
+  },
+  "zh_barbarian_2_051.webp": {
+    "lang": "zh",
+    "size": "900x3131",
+    "baseline_sec": 0.71,
+    "baseline_bubbles": [
+      [
+        "這道結界能隱匿大家的氣息，並偽裝成平凡的樹林。",
+        1.0
+      ],
+      [
+        "這是千辛萬苦找到的古代妖精族祕術，耗費了數月規劃才完成的結界，",
+        1.0
+      ],
+      [
+        "只要有結界在，外人就絕對無法靠近我們。",
+        1.0
+      ],
+      [
+        "而且即使雪原的怪物找上門來，也不會出事。",
+        0.999
+      ]
+    ],
+    "v6_medium_rec_sec": 0.85,
+    "v6_medium_lines": [
+      [
+        "這道結界能隱匿",
+        1.0
+      ],
+      [
+        "大家的氣息，",
+        1.0
+      ],
+      [
+        "並偽裝成",
+        0.999
+      ],
+      [
+        "平凡的樹林。",
+        1.0
+      ],
+      [
+        "這是千辛萬苦找到的",
+        1.0
+      ],
+      [
+        "古代妖精族祕術，",
+        0.999
+      ],
+      [
+        "耗費了數月規劃",
+        1.0
+      ],
+      [
+        "才完成的結界，",
+        1.0
+      ],
+      [
+        "只要有結界在，",
+        1.0
+      ],
+      [
+        "外人就絕對",
+        1.0
+      ],
+      [
+        "無法靠近我們。",
+        1.0
+      ],
+      [
+        "而且即使",
+        1.0
+      ],
+      [
+        "雪原的怪物",
+        1.0
+      ],
+      [
+        "找上門來，",
+        1.0
+      ],
+      [
+        "也不會出事。",
+        1.0
+      ]
+    ],
+    "qwen3vl_sec": 9.26,
+    "qwen3vl_text": "這道結界能隱匿大家的氣息，並偽裝成平凡的樹林。\n這是千辛萬苦找到的古代妖精族祕術，耗費了數月規劃才完成的結界，\n只要有結界在，外人就絕對無法靠近我們。\n而且即使雪原的怪物找上門來，也不會出事。"
+  },
+  "zh_barbarian_3_076.webp": {
+    "lang": "zh",
+    "size": "900x2006",
+    "baseline_sec": 0.3,
+    "baseline_bubbles": [
+      [
+        "我的孩子…!!",
+        0.918
+      ]
+    ],
+    "v6_medium_rec_sec": 0.05,
+    "v6_medium_lines": [
+      [
+        "我的孩子…!!",
+        0.984
+      ]
+    ],
+    "qwen3vl_sec": 9.16,
+    "qwen3vl_text": "我的孩子…!!"
+  }
+}

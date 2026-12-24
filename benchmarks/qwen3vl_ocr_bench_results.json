@@ -1,0 +1,108 @@
+{
+  "mode_a_fallback": {
+    "count": 11,
+    "total_sec": 15.89,
+    "sec_per_bubble": 1.44,
+    "items": [
+      {
+        "page": "ep32_006.webp",
+        "baseline_ocr": "380",
+        "baseline_score": 0.679,
+        "qwen3vl_text": "EMPTY",
+        "sec": 3.67
+      },
+      {
+        "page": "ep32_011.webp",
+        "baseline_ocr": "0000",
+        "baseline_score": 0.977,
+        "qwen3vl_text": "EMPTY",
+        "sec": 0.59
+      },
+      {
+        "page": "ep32_016.webp",
+        "baseline_ocr": "a",
+        "baseline_score": 0.809,
+        "qwen3vl_text": "EMPTY",
+        "sec": 0.53
+      },
+      {
+        "page": "ep32_027.webp",
+        "baseline_ocr": "Q000",
+        "baseline_score": 0.738,
+        "qwen3vl_text": "EMPTY",
+        "sec": 0.61
+      },
+      {
+        "page": "ep32_045.webp",
+        "baseline_ocr": "I WASN'T EXPECTING IT TO BE A SKYSCRAPER... HONESTLY, IT'S KINDA COOLSEEING A GAME GRAPHIC IN REAL LIFE.",
+        "baseline_score": 0.986,
+        "qwen3vl_text": "I WASN'T\nEXPECTING\nIT TO BE A\nSKYSCRAPER...\nHONESTLY, IT'S\nKINDA COOL SEEING\nA GAME GRAPHIC\nIN REAL LIFE.",
+        "sec": 3.88
+      },
+      {
+        "page": "ep32_052.webp",
+        "baseline_ocr": "2你尔 ARGH!!!",
+        "baseline_score": 0.837,
+        "qwen3vl_text": "ARGH!!! I SWE\n\nEMPTY",
+        "sec": 2.22
+      },
+      {
+        "page": "ep32_060.webp",
+        "baseline_ocr": "Q000",
+        "baseline_score": 0.963,
+        "qwen3vl_text": "EMPTY",
+        "sec": 0.55
+      },
+      {
+        "page": "ep32_060.webp",
+        "baseline_ocr": "ROLt",
+        "baseline_score": 0.702,
+        "qwen3vl_text": "Roll",
+        "sec": 1.04
+      },
+      {
+        "page": "ep32_066.webp",
+        "baseline_ocr": "00Q",
+        "baseline_score": 0.949,
+        "qwen3vl_text": "EMPTY",
+        "sec": 0.54
+      },
+      {
+        "page": "ep32_077.webp",
+        "baseline_ocr": "NBU",
+        "baseline_score": 0.793,
+        "qwen3vl_text": "33000202\nMABU",
+        "sec": 1.09
+      },
+      {
+        "page": "ep32_082.webp",
+        "baseline_ocr": "TRANSMIGRANT TRIVIATIME!",
+        "baseline_score": 1.0,
+        "qwen3vl_text": "TRANSMIGRANT\nTRIVIA TIME!",
+        "sec": 1.17
+      }
+    ]
+  },
+  "mode_b_full_page": {
+    "count": 3,
+    "total_sec": 26.19,
+    "sec_per_page": 8.73,
+    "items": [
+      {
+        "page": "ep32_045.webp",
+        "qwen3vl_text": "THE CENTRAL TOWER LOOKS ESPECIALLY TALL.\n\nI WASN'T EXPECTING IT TO BE A SKYSCRAPER...\n\nHONESTLY, IT'S KINDA COOL SEEING A GAME GRAPHIC IN REAL LIFE.\n\nWELCOME TO THE RUBY TOWER, MY LORD ALLON.",
+        "sec": 9.39
+      },
+      {
+        "page": "ep32_052.webp",
+        "qwen3vl_text": "ARGH!!!\nI SWEAR, I'M GONNA HEAR AN APOLOGY FROM THAT WENCH'S MOUTH ONE DAY!!!  \nOH? LOOK WHO IT IS!  \nIT'S THE SAD EXCUSE OF A MAGE WHO GOT TOTALLY CRUSHED LAST YEAR!",
+        "sec": 7.1
+      },
+      {
+        "page": "ep32_082.webp",
+        "qwen3vl_text": "WHAT'S ALL THIS NOW...?!\n\nTRANSMIGRANT TRIVIA TIME!\n\nWITH EXCELLENT SENSORY PERCEPTION, ONE CAN BEGIN TO GAUZE THE OPPONENT'S STRENGTH AFTER REACHING FOURTH-TIER.\n\nI CAN EASILY READ ANOTHER MAGE'S TIER WITH THIS RING!\n\nI WAS BORN WITH GREAT SENSORY PERCEPTION.",
+        "sec": 9.7
+      }
+    ]
+  }
+}

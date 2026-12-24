@@ -281,6 +281,7 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                     ctx_window=req.ctx_window,
                     workers=req.workers,
                     overwrite_manual_edits=req.overwrite_manual_edits,
+                    auto_glossary=req.auto_glossary,
                 )
                 sub_job = {
                     "job_id": f"{job_id}_c{ch_idx}",
@@ -428,7 +429,14 @@ async def start_pipeline_job(req: PipelineJobRequest):
     async def _run_inner():
         try:
             done_message = "Terminé !"
-            if req.stream_pages and req.run_ocr and req.run_translate and req.run_typeset and not req.flagged_only:
+            if (
+                req.stream_pages
+                and req.run_ocr
+                and req.run_translate
+                and req.run_typeset
+                and not req.flagged_only
+                and not req.auto_glossary
+            ):
                 async with ocr_lock:
                     async with translate_lock:
                         stream_res = await asyncio.to_thread(
@@ -505,6 +513,73 @@ async def start_pipeline_job(req: PipelineJobRequest):
                             repair_stats_ns = await asyncio.to_thread(_apply_repair_merge)
                             with _jobs_lock:
                                 job["repair_stats"] = repair_stats_ns
+
+                if req.auto_glossary and req.run_translate and not req.flagged_only and not job["cancelled"]:
+                    from core.glossary_extractor import (
+                        extract_glossary_for_chapters,
+                        merge_glossary_entries_preserving_existing,
+                    )
+                    from core.llama_manager import find_ner_model_path
+                    from routers.glossaries import _glossary_file_for, is_private_site
+                    import vault
+
+                    if find_ner_model_path() is not None:
+                        with _jobs_lock:
+                            job["stage"] = "glossary"
+                            job["message"] = "Auto-Glossaire (Qwen3-4B + Hy-MT3)..."
+
+                        def _run_auto_glossary_step() -> int:
+                            meta = read_capture_json(target_dir / "chapter_info.json", {}) or {}
+                            ocr_pages = read_capture_json(target_dir / "ocr_bubbles.json", []) or []
+                            bubbles = [
+                                b
+                                for pg in ocr_pages
+                                if isinstance(pg, dict)
+                                for b in (pg.get("bubbles") or [])
+                                if isinstance(b, dict)
+                            ]
+                            if not bubbles:
+                                return 0
+                            s_name = req.series or meta.get("series") or target_dir.name
+                            is_priv_s = is_private_site(meta.get("url", ""), meta.get("title", "") + " " + target_dir.name)
+                            g_path, is_priv = _glossary_file_for(s_name, force_private=is_priv_s)
+                            existing_g = vault.read_json_locked(g_path, {}) or {}
+                            g_lang = str(meta.get("lang") or req.lang.value or "en").strip().lower()
+                            if g_lang == "auto":
+                                g_lang = "en"
+                            ext_res = extract_glossary_for_chapters(
+                                s_name,
+                                [(target_dir.name, bubbles)],
+                                existing_g,
+                                lang=g_lang,
+                                persist_quarantine=True,
+                            )
+                            new_entries = ext_res.get("draft_entries") or {}
+                            if not new_entries:
+                                return 0
+                            merged_g, added_count = merge_glossary_entries_preserving_existing(existing_g, new_entries)
+                            if added_count > 0:
+                                if is_priv:
+                                    vault.write_json_locked(g_path, merged_g)
+                                else:
+                                    atomic_write_json(g_path, merged_g)
+                            return added_count
+
+                        try:
+                            added_g = await asyncio.to_thread(_run_auto_glossary_step)
+                            with _jobs_lock:
+                                job["message"] = (
+                                    f"Auto-Glossaire : +{added_g} terme(s) ajouté(s)"
+                                    if added_g > 0
+                                    else "Auto-Glossaire : aucun nouveau terme"
+                                )
+                        except Exception as exc:
+                            with _jobs_lock:
+                                job["message"] = f"Auto-Glossaire ignoré ({exc})"
+                    else:
+                        with _jobs_lock:
+                            job["stage"] = "glossary"
+                            job["message"] = "Auto-Glossaire ignoré (Qwen3-4B absent de models/)"
 
                 if req.run_translate and not job["cancelled"]:
                     t0 = time.time()

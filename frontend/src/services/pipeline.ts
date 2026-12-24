@@ -62,7 +62,17 @@ export async function startSeriesPipelineJob(payload: {
   lang?: string;
   auto_stitch?: boolean;
   resume?: boolean;
+  auto_glossary?: boolean;
 }): Promise<{ ok: boolean; job_id: string; total_chapters: number }> {
+  let autoGlossaryPref = payload.auto_glossary;
+  if (autoGlossaryPref === undefined) {
+    try {
+      const sp = JSON.parse(localStorage.getItem('scanflow_studio_prefs') || '{}') as Record<string, unknown>;
+      autoGlossaryPref = Boolean(sp.autoGlossary);
+    } catch {
+      autoGlossaryPref = false;
+    }
+  }
   const res = await apiRequest(
     '/api/jobs/series-pipeline',
     jsonInit('POST', {
@@ -71,6 +81,7 @@ export async function startSeriesPipelineJob(payload: {
       lang: toPipelineLang(payload.lang, { allowAuto: true, fallback: 'auto' }),
       auto_stitch: payload.auto_stitch ?? true,
       resume: payload.resume ?? true,
+      auto_glossary: Boolean(autoGlossaryPref),
     })
   );
   if (!res.ok) {

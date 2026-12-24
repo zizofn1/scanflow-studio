@@ -64,6 +64,8 @@ export interface PipelineBarProps {
   glossarySeriesList: string[];
   smartStitch: boolean;
   onChangeSmartStitch: (val: boolean) => void;
+  autoGlossary?: boolean;
+  onChangeAutoGlossary?: (val: boolean) => void;
   overwriteManualEdits: boolean;
   onChangeOverwriteManualEdits: (val: boolean) => void;
   totalManualEdits: number;
@@ -99,6 +101,8 @@ export function PipelineBar({
   glossarySeriesList,
   smartStitch,
   onChangeSmartStitch,
+  autoGlossary = false,
+  onChangeAutoGlossary,
   overwriteManualEdits,
   onChangeOverwriteManualEdits,
   totalManualEdits,
@@ -406,6 +410,21 @@ export function PipelineBar({
               />
               <span>Smart Stitch</span>
             </label>
+
+            {onChangeAutoGlossary && (
+              <label
+                title="Extraire automatiquement le glossaire avec Qwen3-4B avant la traduction Hy-MT3 (opt-in)"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/5 text-xs font-medium text-indigo-700 dark:text-indigo-300 cursor-pointer select-none whitespace-nowrap"
+              >
+                <input
+                  type="checkbox"
+                  checked={autoGlossary}
+                  onChange={(e) => onChangeAutoGlossary(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Auto-Glossaire (Qwen3)</span>
+              </label>
+            )}
 
             <label
               title="By default, bubbles edited by you are preserved when re-running OCR or Translate."

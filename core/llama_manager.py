@@ -30,9 +30,13 @@ RESTART_EXIT_CODE = 42
 
 _lock = threading.RLock()
 _llama_proc: Optional[subprocess.Popen] = None
+_ner_proc: Optional[subprocess.Popen] = None
 _job_handle: Optional[int] = None
 _restart_requested = False
 _restart_hook: Optional[Callable[[], None]] = None
+
+MODELS_DIR = Path("models")
+NER_DEFAULT_PORT = 18091
 
 # Windows Job Object & memory trim constants/structs
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
@@ -454,6 +458,174 @@ def ensure_llm_running(timeout: float = 60.0) -> Dict[str, Any]:
     if not res.get("ok"):
         raise RuntimeError(res.get("error") or "Impossible de demarrer llama-server.")
     return res
+
+
+def find_ner_model_path(models_dir: Optional[Path] = None) -> Optional[Path]:
+    """Auto-discover Qwen3-4B-Q4_K_M.gguf (or any *qwen3*4b*.gguf) in models/."""
+    base = Path(models_dir) if models_dir is not None else MODELS_DIR
+    if not base.exists() or not base.is_dir():
+        return None
+    exact = base / "Qwen3-4B-Q4_K_M.gguf"
+    if exact.exists() and exact.is_file():
+        return exact
+    for cand in sorted(base.glob("*.gguf")):
+        name_l = cand.name.lower()
+        if "qwen3" in name_l and "4b" in name_l and cand.is_file():
+            return cand
+    return None
+
+
+def _probe_url_health(base_url: str, timeout: float = 1.5) -> bool:
+    """Return True iff GET {base_url}/health responds with HTTP 200."""
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            r = client.get(f"{base_url.rstrip('/')}/health")
+            return r.status_code == 200
+    except Exception:
+        return False
+
+
+def stop_ner_llm(port: int = NER_DEFAULT_PORT, timeout: float = 10.0) -> bool:
+    """Terminate and wait on the auxiliary NER llama-server process and free RAM."""
+    global _ner_proc
+    with _lock:
+        proc_obj = _ner_proc
+        _ner_proc = None
+        pids = _find_llama_pids_on_port(port)
+
+        if not pids and (proc_obj is None or proc_obj.poll() is not None):
+            return False
+
+        ps_procs: List[psutil.Process] = []
+        for pid in pids:
+            try:
+                p = psutil.Process(pid)
+                p.terminate()
+                ps_procs.append(p)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+
+        if proc_obj is not None and proc_obj.poll() is None and proc_obj.pid not in pids:
+            try:
+                proc_obj.terminate()
+            except Exception:
+                pass
+            try:
+                proc_obj.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc_obj.kill()
+                    proc_obj.wait(timeout=5.0)
+                except Exception:
+                    pass
+            except Exception:
+                pass
+
+        _gone, alive = psutil.wait_procs(ps_procs, timeout=timeout)
+        for p in alive:
+            try:
+                p.kill()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+        if alive:
+            psutil.wait_procs(alive, timeout=5.0)
+
+        try:
+            trim_process_memory()
+        except Exception:
+            pass
+        return bool(ps_procs or (proc_obj is not None))
+
+
+def start_ner_llm(
+    model_path: Optional[Path] = None,
+    port: int = NER_DEFAULT_PORT,
+    timeout: float = 90.0,
+) -> Dict[str, Any]:
+    """Stop Hy-MT3 cleanly, spawn Qwen3-4B NER llama-server on `port`, and wait for /health."""
+    global _ner_proc
+    with _lock:
+        resolved_model = Path(model_path) if model_path is not None else find_ner_model_path()
+        if resolved_model is None or not resolved_model.exists():
+            raise FileNotFoundError(
+                "Modèle NER Qwen3-4B introuvable dans models/ (attendu: Qwen3-4B-Q4_K_M.gguf)."
+            )
+
+        exe = shutil.which("llama-server")
+        if not exe:
+            raise RuntimeError("llama-server introuvable dans le PATH Windows.")
+
+        # RAM safety (~15.4 GB total): NEVER run Hy-MT3 and Qwen3-4B in RAM simultaneously.
+        stop_llm()
+        stop_ner_llm(port=port)
+        try:
+            trim_process_memory()
+        except Exception:
+            pass
+
+        args = [
+            "-m", str(resolved_model),
+            "--host", "127.0.0.1",
+            "--port", str(port),
+            "-ngl", "99",
+            "-t", "2",
+            "-fa", "on",
+            "-ctk", "q8_0",
+            "-ctv", "q8_0",
+            "-c", "4096",
+            "-np", "1",
+            "-b", "256",
+            "-ub", "256",
+            "--reasoning-budget", "0",
+        ]
+        creationflags = (_CREATE_NO_WINDOW | _BELOW_NORMAL_PRIORITY_CLASS) if sys.platform == "win32" else 0
+        proc = subprocess.Popen(
+            [exe, *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+        )
+        _ner_proc = proc
+        if sys.platform == "win32":
+            _assign_pid_to_job(proc.pid)
+
+        base_url = f"http://127.0.0.1:{port}"
+        deadline = time.monotonic() + max(5.0, float(timeout))
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                stop_ner_llm(port=port)
+                raise RuntimeError(
+                    f"llama-server (Qwen3-4B NER) s'est arrete prematurement (code {proc.returncode})."
+                )
+            if _probe_url_health(base_url, timeout=1.5):
+                return {
+                    "ok": True,
+                    "url": base_url,
+                    "pid": proc.pid,
+                    "model_path": str(resolved_model),
+                    "port": port,
+                }
+            time.sleep(0.4)
+
+        stop_ner_llm(port=port)
+        raise RuntimeError(f"Timeout ({int(timeout)}s) en attendant Qwen3-4B NER sur {base_url}.")
+
+
+def run_with_ner_model(
+    fn: Callable[[str], Any],
+    *,
+    model_path: Optional[Path] = None,
+    port: int = NER_DEFAULT_PORT,
+    timeout: float = 90.0,
+) -> Any:
+    """Safely swap Hy-MT3 -> Qwen3-4B, invoke `fn(ner_base_url)`, and always stop Qwen3-4B in finally."""
+    with _lock:
+        info = start_ner_llm(model_path=model_path, port=port, timeout=timeout)
+        try:
+            return fn(info["url"])
+        finally:
+            stop_ner_llm(port=port)
 
 
 def get_memory_stats() -> Dict[str, Any]:

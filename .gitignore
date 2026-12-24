@@ -4,7 +4,13 @@ output/
 decrypted_patron_of_villains/
 The_Patron_Of_Villains_*.json
 glossaries/private/
+glossaries/.quarantine/
+benchmarks/ocr_bench_images/
+benchmarks/ocr_bench_multilang/
 client_secret_*.json
+credentials.json
+token.json
+.env
 .vault_key
 *.sflow
 tm_cache.json
@@ -22,8 +28,12 @@ ocr-env/
 node_modules/
 frontend/dist/
 
-# Caches & logs
+# Caches, OS & logs
 __pycache__/
 *.pyc
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 *.log
+.DS_Store
+Thumbs.db

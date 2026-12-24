@@ -348,6 +348,7 @@ def run_translate_sync(
                 bubble["is_sfx"] = bool(res.get("is_sfx")) if res else False
                 if req.overwrite_manual_edits and not req.flagged_only:
                     bubble.pop("edited_by", None)
+                tr.apply_glossary_compliance_guard(bubble, glossary)
 
         atomic_write_json(out_json, pages)
         info_path = target_dir / "chapter_info.json"

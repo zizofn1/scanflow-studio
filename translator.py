@@ -340,18 +340,34 @@ def normalize_glossary_dict(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return out
 
 
+def _normalize_gender(raw: Any) -> str:
+    g = str(raw or "").strip().lower()
+    if g in ("m", "male", "ذكر"):
+        return "male"
+    if g in ("f", "female", "أنثى"):
+        return "female"
+    return ""
+
+
 def _extract_glossary_value(val: Any) -> Tuple[str, str]:
     if isinstance(val, dict):
         ar_val = str(val.get("ar", "")).strip()
-        gender = str(val.get("gender", "")).strip().lower()
+        gender = _normalize_gender(val.get("gender", ""))
         return ar_val, gender
     return str(val or "").strip(), ""
 
 
+def _extract_glossary_aliases(val: Any) -> List[str]:
+    if isinstance(val, dict) and isinstance(val.get("aliases"), list):
+        return [str(a).strip() for a in val["aliases"] if str(a).strip()]
+    return []
+
+
 def _format_glossary_line(key: str, ar_val: str, gender: str) -> str:
-    if gender == "female":
+    norm_g = _normalize_gender(gender)
+    if norm_g == "female":
         return f"{key} -> {ar_val} (أنثى)"
-    if gender == "male":
+    if norm_g == "male":
         return f"{key} -> {ar_val} (ذكر)"
     return f"{key} -> {ar_val}"
 
@@ -374,7 +390,7 @@ def _find_glossary_spans(
     has_hangul = bool(_HANGUL_CHAR_RE.search(k_strip))
     has_ascii = bool(_ASCII_LETTER_RE.search(k_strip))
 
-    # Pure ASCII/Latin key: enforce word boundaries (+ optional plural/possessive for len>=4)
+    # Pure ASCII/Latin key: enforce word boundaries (+ possessive / plural / adjective stem)
     if has_ascii and not has_cjk and not has_hangul:
         if (
             k_lower in _COMMON_EN_SFX_PROSE_WORDS
@@ -386,7 +402,15 @@ def _find_glossary_spans(
             upper_ratio = (sum(1 for c in letters if c.isupper()) / len(letters)) if letters else 0.0
             if upper_ratio < 0.80:
                 return []
-        suffix = r"(?:s|'s|’s)?" if len(k_strip) >= 4 else ""
+        if len(k_strip) >= 4 and k_lower.endswith("a"):
+            # e.g. Lartania -> Lartania, Lartanian, Lartanians, Lartania's
+            suffix = r"(?:ns?|s|'s|’s)?"
+        elif len(k_strip) >= 4:
+            suffix = r"(?:s|'s|’s)?"
+        elif len(k_strip) == 3:
+            suffix = r"(?:'s|’s)?"
+        else:
+            suffix = ""
         pat = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(k_strip)}{suffix}(?![A-Za-z0-9_])", re.IGNORECASE)
         return [(m.start(), m.end()) for m in pat.finditer(src_text)]
 
@@ -440,7 +464,7 @@ def match_glossary(
     glossary: Optional[Dict[str, object]],
     max_matches: Optional[int] = None,
 ) -> List[tuple]:
-    """Boundary-aware, span-deduplicated glossary match returning [(src_key, ar_val, gender_hint), ...]."""
+    """Case-insensitive, alias-aware, stem-aware, longest-match-first glossary matcher."""
     if not glossary or not src_text:
         return []
     flat_glossary = normalize_glossary_dict(glossary)
@@ -448,32 +472,139 @@ def match_glossary(
         return []
     src_lower = src_text.lower()
 
-    candidates: List[Tuple[int, int, str, str, str, List[Tuple[int, int]]]] = []
-    for k, v in flat_glossary.items():
-        if not k:
+    candidates: List[Tuple[int, int, int, str, str, str, str, List[Tuple[int, int]]]] = []
+    for canon_k, v in flat_glossary.items():
+        if not canon_k:
             continue
         ar_val, gender = _extract_glossary_value(v)
         if not ar_val:
             continue
-        spans = _find_glossary_spans(src_text, src_lower, k, ar_val, gender)
-        if not spans:
-            continue
         is_gendered = 1 if gender in ("male", "female") else 0
-        candidates.append((is_gendered, len(k), k, ar_val, gender, spans))
+        aliases = _extract_glossary_aliases(v)
+        search_forms = [canon_k, *aliases]
+        for form in search_forms:
+            spans = _find_glossary_spans(src_text, src_lower, form, ar_val, gender)
+            if not spans:
+                continue
+            max_span_len = max(e - s for s, e in spans)
+            candidates.append((max_span_len, is_gendered, len(form), form, canon_k, ar_val, gender, spans))
 
-    # Prefer gendered character entries, then longer more-specific keys first
-    candidates.sort(key=lambda item: (-item[0], -item[1], item[2].lower()))
+    # Longest match first (prevents partial shadowing e.g. Eye of Insight before Eye, Lartanian Labyrinth before Lartania)
+    candidates.sort(key=lambda item: (-item[0], -item[1], -item[2], item[3].lower()))
 
     covered: List[Tuple[int, int]] = []
+    seen_canonical: set[Tuple[str, str]] = set()
     matched: List[tuple] = []
-    for _is_g, _klen, k, ar_val, gender, spans in candidates:
+    for _span_len, _is_g, _flen, form, canon_k, ar_val, gender, spans in candidates:
         if all(_is_span_covered(sp, covered) for sp in spans):
             continue
-        matched.append((k, ar_val, gender))
+        canon_id = (canon_k.lower(), ar_val)
+        if canon_id in seen_canonical:
+            covered.extend(spans)
+            continue
+        matched.append((form, ar_val, gender))
+        seen_canonical.add(canon_id)
         covered.extend(spans)
         if max_matches is not None and len(matched) >= max_matches:
             break
     return matched
+
+
+_AR_DIACRITICS_TATWEEL_RE = re.compile(r"[\u064B-\u065F\u0670\u0640]")
+_AR_HAMZA_RE = re.compile(r"[أإآٱ]")
+_AR_PROCLITIC_PREFIXES = (
+    "ولل", "وال", "بال", "فال", "كال", "لل", "ول", "وب", "وف", "وك",
+    "ال", "و", "ب", "ل", "ف", "ك",
+)
+
+
+def _normalize_arabic_for_compliance(text: str) -> str:
+    """Normalize Arabic text for tolerant glossary compliance checks (diacritics, hamza, ta-marbuta, ya)."""
+    t = _AR_DIACRITICS_TATWEEL_RE.sub("", str(text or ""))
+    t = _AR_HAMZA_RE.sub("ا", t)
+    t = t.replace("ة", "ه").replace("ى", "ي")
+    t = PUNCT_STRIP_RE.sub(" ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _arabic_token_matches(expected_tok: str, actual_tok: str) -> bool:
+    if expected_tok == actual_tok:
+        return True
+    # Strip standard Arabic proclitics from actual token
+    for pref in _AR_PROCLITIC_PREFIXES:
+        if actual_tok.startswith(pref):
+            stem = actual_tok[len(pref):]
+            if stem == expected_tok:
+                return True
+            if expected_tok.startswith("ال") and stem == expected_tok[2:]:
+                return True
+    if expected_tok.startswith("ال") and actual_tok == expected_tok[2:]:
+        return True
+    return False
+
+
+def check_glossary_compliance(
+    src_text: str,
+    ar_text: str,
+    glossary: Optional[Dict[str, Any]],
+) -> List[Tuple[str, str]]:
+    """Return [(term, expected_ar), ...] for official glossary terms missing from `ar_text`."""
+    if not glossary or not src_text:
+        return []
+    matched = match_glossary(src_text, glossary, max_matches=12)
+    if not matched:
+        return []
+    ar_norm = _normalize_arabic_for_compliance(ar_text)
+    ar_tokens = ar_norm.split() if ar_norm else []
+    mismatches: List[Tuple[str, str]] = []
+    for term, expected_ar, _gender in matched:
+        if not ARABIC_CHAR_RE.search(expected_ar):
+            continue
+        exp_norm = _normalize_arabic_for_compliance(expected_ar)
+        if not exp_norm:
+            continue
+        if exp_norm in ar_norm:
+            continue
+        exp_tokens = exp_norm.split()
+        if not ar_tokens or len(exp_tokens) > len(ar_tokens):
+            mismatches.append((term, expected_ar))
+            continue
+        found = False
+        for i in range(len(ar_tokens) - len(exp_tokens) + 1):
+            if all(_arabic_token_matches(exp_tokens[j], ar_tokens[i + j]) for j in range(len(exp_tokens))):
+                found = True
+                break
+        if not found:
+            mismatches.append((term, expected_ar))
+    return mismatches
+
+
+def apply_glossary_compliance_guard(
+    bubble: Dict[str, Any],
+    glossary: Optional[Dict[str, Any]],
+) -> bool:
+    """Flag non-skipped, non-user-edited bubbles missing matched glossary terms. Returns True if flagged."""
+    if not glossary or not isinstance(bubble, dict):
+        return False
+    if bubble.get("skip") or bubble.get("is_sfx") or bubble.get("edited_by") == "user":
+        return False
+    src_text = str(bubble.get("text") or "").strip()
+    ar_text = str(bubble.get("translation") or "").strip()
+    if not src_text:
+        return False
+    mismatches = check_glossary_compliance(src_text, ar_text, glossary)
+    if mismatches:
+        note = "glossary_mismatch: " + "; ".join(f"{t} -> {ar}" for t, ar in mismatches)
+        bubble["needs_review"] = True
+        existing_reason = str(bubble.get("review_reason") or "").strip()
+        if existing_reason and not existing_reason.startswith("glossary_mismatch:"):
+            bubble["review_reason"] = f"{existing_reason} | {note}"
+        else:
+            bubble["review_reason"] = note
+        return True
+    if str(bubble.get("review_reason") or "").startswith("glossary_mismatch:"):
+        bubble.pop("review_reason", None)
+    return False
 
 
 def extract_glossary_ar_phrases(

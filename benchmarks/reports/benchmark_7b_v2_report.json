@@ -1,0 +1,1189 @@
+{
+  "timestamp": "2026-12-24 18:57:38",
+  "flags": [
+    "-ngl",
+    "99",
+    "-t",
+    "4",
+    "-fa",
+    "on",
+    "-ctk",
+    "q8_0",
+    "-ctv",
+    "q8_0",
+    "-b",
+    "256",
+    "-ub",
+    "256",
+    "-cb",
+    "-cram",
+    "256",
+    "--cache-reuse",
+    "64",
+    "-sps",
+    "0.5",
+    "-np",
+    "2",
+    "-c",
+    "2048"
+  ],
+  "v2_7B_Q4_K_M": {
+    "label": "v2_7B_Q4_K_M",
+    "model_file": "Hy-MT3-7B-MangaAR-v2-Q4_K_M.gguf.crdownload",
+    "size_mb": 4410.4,
+    "load_sec": 17.43,
+    "llm_peak_rss_mb": 5325.0,
+    "llm_sys_delta_mb": 4023.8,
+    "corpus_w3": {
+      "segments_total": 0,
+      "llm_calls": 0,
+      "bypassed": 0,
+      "tm_cache_hits": 0,
+      "wall_sec": 0.0,
+      "eff_gen_tps": 0.0,
+      "single_gen_tps_avg": 0.0,
+      "prompt_tps_avg": 0.0,
+      "latency_p50_ms": 0.0,
+      "latency_p95_ms": 0.0,
+      "total_prompt_tokens": 0,
+      "total_completion_tokens": 0,
+      "total_kv_cached_tokens": 0,
+      "kv_hit_pct": 0.0,
+      "avg_arabic_ratio": 0.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": null,
+      "gender_consistency_pct": null,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {},
+      "samples": {
+        "kr_14": "",
+        "kr_26": "",
+        "cn_6": "",
+        "en_2": "",
+        "en_17": ""
+      }
+    },
+    "val_chat": {
+      "n": 120,
+      "wall_sec": 373.71,
+      "chrf_mean": 62.86,
+      "chrf_with_ctx": 65.21,
+      "chrf_standalone": 59.09,
+      "ar_ratio_mean": 0.773,
+      "empty_count": 0,
+      "cjk_leaks": 0,
+      "repeats": 0,
+      "glossary_hit_pct": 86.1,
+      "glossary_hits": 31,
+      "glossary_total": 36,
+      "by_bucket": {
+        "kr": {
+          "n": 30,
+          "chrf_mean": 57.52,
+          "ar_ratio": 0.79,
+          "cjk_leaks": 0,
+          "repeats": 0
+        },
+        "en": {
+          "n": 30,
+          "chrf_mean": 69.61,
+          "ar_ratio": 0.775,
+          "cjk_leaks": 0,
+          "repeats": 0
+        },
+        "zh_hans": {
+          "n": 30,
+          "chrf_mean": 57.07,
+          "ar_ratio": 0.777,
+          "cjk_leaks": 0,
+          "repeats": 0
+        },
+        "zh_hant": {
+          "n": 30,
+          "chrf_mean": 67.25,
+          "ar_ratio": 0.75,
+          "cjk_leaks": 0,
+          "repeats": 0
+        }
+      },
+      "sample_rows": [
+        {
+          "idx": 0,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "-مكافأة المهمة- مهارة كشاف من الدرجة F",
+          "hyp": "-مكافأة المهمة- مهارة كشاف من الدرجة ف",
+          "chrf": 93.58,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.789,
+          "gloss_hits": 1,
+          "gloss_total": 2,
+          "latency_ms": 9410.7,
+          "gen_tps": 4.1
+        },
+        {
+          "idx": 1,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "ستيفن جوبز، الشاب الذي صنع أول حاسوب شخصي في العالم، نجاحه وإحباطه، ثم الحكم عليه بمرض عضال بعد عودته المبهرة، لكنه تغلب على ذلك وصنع منتجًا ثوريًا غيّر نموذج سوق الحواسيب العالمية",
+          "hyp": "نجاح شاب صنع أول حاسوب شخصي في العالم وإحباطه، ثم نهضته المذهلة قبل أن يُحكم عليه بالموت. لكن ستيفن جوبز، الذي تجاوز ذلك وصنع منتجًا مبتكرًا غيّر نمط سوق الحواسيب العالمية",
+          "chrf": 56.25,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.784,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 32136.2,
+          "gen_tps": 4.8
+        },
+        {
+          "idx": 2,
+          "bucket": "kr",
+          "has_ctx": false,
+          "has_glossary": true,
+          "ref": "صحيح، بلا حضور فأنت مثالي كممثل كومبارس متخصص~",
+          "hyp": "صحيح، لا حضور لديه فهو ممثل متخصص في الأدوار المساندة تمامًا~",
+          "chrf": 29.03,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.787,
+          "gloss_hits": 0,
+          "gloss_total": 1,
+          "latency_ms": 9061.3,
+          "gen_tps": 5.4
+        },
+        {
+          "idx": 3,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "الكرات المنحنية، قوة الكرة، الصلابة الذهنية",
+          "hyp": "قوة كرته المنحنية مذهلة",
+          "chrf": 22.77,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.87,
+          "gloss_hits": 0,
+          "gloss_total": 2,
+          "latency_ms": 4310.0,
+          "gen_tps": 5.3
+        },
+        {
+          "idx": 4,
+          "bucket": "kr",
+          "has_ctx": false,
+          "has_glossary": true,
+          "ref": "العائلة الإمبراطورية وطائفة تيلوس مقربتان أصلًا.",
+          "hyp": "العائلة الإمبراطورية وطائفة تيلوس قريبتان أصلًا.",
+          "chrf": 83.21,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.854,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 8115.3,
+          "gen_tps": 5.2
+        },
+        {
+          "idx": 5,
+          "bucket": "kr",
+          "has_ctx": false,
+          "has_glossary": true,
+          "ref": "بكت الآنسة من القهر وبكت، وحتى الآن كلما سنحت الفرصة تحدّثت عن طوكيو.",
+          "hyp": "أما أنتِ فحزينة، تبكين وتبكين حتى ما زلتِ حتى الآن كلما سنحت الفرصة تتحدثين عن طوكيو.",
+          "chrf": 48.74,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.776,
+          "gloss_hits": 0,
+          "gloss_total": 1,
+          "latency_ms": 16633.2,
+          "gen_tps": 4.6
+        },
+        {
+          "idx": 6,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "بعد عام من هزيمتنا في الحرب ضد الشياطين،",
+          "hyp": "مر عام منذ هزيمتي في حرب الشياطين",
+          "chrf": 34.61,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.818,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 5318.2,
+          "gen_tps": 5.4
+        },
+        {
+          "idx": 7,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "حتى الآن، ما دمنا نفعل ما يقوله زيفير، كان كل شيء يسير على نحو ما!",
+          "hyp": "حتى الآن، ما دمنا نفعل كما يقول زيفير فقط، كان الأمر يسير على ما يرام!",
+          "chrf": 55.35,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.757,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 12172.5,
+          "gen_tps": 4.7
+        }
+      ]
+    },
+    "dpo_val": {
+      "n": 40,
+      "wall_sec": 119.27,
+      "wins": 17,
+      "win_pct": 42.5,
+      "chrf_chosen_mean": 47.2,
+      "chrf_rejected_mean": 44.91,
+      "avg_margin": 2.29,
+      "by_error_type": {
+        "gender": {
+          "n": 6,
+          "wins": 2,
+          "win_pct": 33.3,
+          "chrf_chosen": 53.73,
+          "avg_margin": 3.22
+        },
+        "kufr": {
+          "n": 6,
+          "wins": 5,
+          "win_pct": 83.3,
+          "chrf_chosen": 52.43,
+          "avg_margin": 14.52
+        },
+        "literal": {
+          "n": 6,
+          "wins": 1,
+          "win_pct": 16.7,
+          "chrf_chosen": 43.02,
+          "avg_margin": -26.4
+        },
+        "meaning": {
+          "n": 6,
+          "wins": 0,
+          "win_pct": 0.0,
+          "chrf_chosen": 30.99,
+          "avg_margin": -29.36
+        },
+        "name": {
+          "n": 5,
+          "wins": 1,
+          "win_pct": 20.0,
+          "chrf_chosen": 34.01,
+          "avg_margin": -6.5
+        },
+        "sfx": {
+          "n": 6,
+          "wins": 6,
+          "win_pct": 100.0,
+          "chrf_chosen": 57.68,
+          "avg_margin": 48.09
+        },
+        "term": {
+          "n": 5,
+          "wins": 2,
+          "win_pct": 40.0,
+          "chrf_chosen": 58.15,
+          "avg_margin": 12.74
+        }
+      },
+      "sample_rows": [
+        {
+          "idx": 0,
+          "error_type": "gender",
+          "chosen": "جونغوو، كنت قلقة عليكَ حقًا، بوجه باكٍ",
+          "rejected": "جونغوو، كنت قلقة عليك حقا، بوجه باكٍ",
+          "hyp": "جونغوو، كنت قلقًا عليك جدًا",
+          "chrf_chosen": 45.92,
+          "chrf_rejected": 45.92,
+          "margin": 0.0,
+          "win": false,
+          "tie": true
+        },
+        {
+          "idx": 1,
+          "error_type": "kufr",
+          "chosen": "م-ما هذا الولد؟",
+          "rejected": "م-ما هذا الولد بحق الجحيم؟",
+          "hyp": "م-ما هذا الفتى؟",
+          "chrf_chosen": 64.31,
+          "chrf_rejected": 39.89,
+          "margin": 24.42,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 2,
+          "error_type": "literal",
+          "chosen": "كثيرون جدًا! رجال تطبيق المواعدة عبيد لشهوتهم ببساطة!",
+          "rejected": "كثيرون جدا! رجال تطبيق المواعدة عبيد لشهواتهم ببساطة!",
+          "hyp": "كثيرون جدًا! رجال تطبيق المواعدة عبيد للرغبة الجنسية حرفيًا!",
+          "chrf_chosen": 70.01,
+          "chrf_rejected": 69.34,
+          "margin": 0.67,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 3,
+          "error_type": "meaning",
+          "chosen": "كانت الفصول الأخرى في ضجة وهم يأتون لرؤيته.",
+          "rejected": "كانت الفصول الأخرى تأتي لرؤيته وتثير ضجة.",
+          "hyp": "كانت الفصول الأخرى تثير ضجة لمشاهدتي، أليس كذلك؟",
+          "chrf_chosen": 44.53,
+          "chrf_rejected": 55.07,
+          "margin": -10.54,
+          "win": false,
+          "tie": false
+        },
+        {
+          "idx": 4,
+          "error_type": "name",
+          "chosen": "الآنسة A مفقودة منذ أسبوع،",
+          "rejected": "الآنسة المجهولة مفقودة منذ أسبوع،",
+          "hyp": "الآنسة آي اختفت منذ أسبوع،",
+          "chrf_chosen": 48.79,
+          "chrf_rejected": 40.95,
+          "margin": 7.84,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 5,
+          "error_type": "sfx",
+          "chosen": "همممم! سويش",
+          "rejected": "همممم! حفيف",
+          "hyp": "همممم! سويش",
+          "chrf_chosen": 100.0,
+          "chrf_rejected": 40.22,
+          "margin": 59.78,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 6,
+          "error_type": "term",
+          "chosen": "أنا معجب بكِ منذ بثك...",
+          "rejected": "منذ البث وأنا أحبك حب معجب...",
+          "hyp": "منذ البث المباشر وأنا أحبكِ كمعجبة...",
+          "chrf_chosen": 25.12,
+          "chrf_rejected": 54.22,
+          "margin": -29.11,
+          "win": false,
+          "tie": false
+        },
+        {
+          "idx": 7,
+          "error_type": "gender",
+          "chosen": "لماذا أنتِ مع ذلك...!",
+          "rejected": "لماذا أنت مع ذلك...!",
+          "hyp": "لماذا أنتِ تفعلين ذلك!",
+          "chrf_chosen": 46.96,
+          "chrf_rejected": 46.96,
+          "margin": 0.0,
+          "win": false,
+          "tie": true
+        }
+      ]
+    },
+    "context_stress": {
+      "passed": 12,
+      "total": 14,
+      "pct": 85.7,
+      "by_kind": {
+        "gender_ctx": {
+          "passed": 4,
+          "total": 6,
+          "pct": 66.7
+        },
+        "bleed_resist": {
+          "passed": 6,
+          "total": 6,
+          "pct": 100.0
+        },
+        "long_context": {
+          "passed": 2,
+          "total": 2,
+          "pct": 100.0
+        }
+      },
+      "details": [
+        {
+          "id": "ctx_gender_kr_female",
+          "kind": "gender_ctx",
+          "desc": "KR female addressee inferred only from 上文 (소녀 = girl)",
+          "passed": true,
+          "reasons": [],
+          "output": "«هل أنتِ بخير؟ هل أُصبتِ؟»",
+          "latency_ms": 5097.1,
+          "prompt_tokens": 75,
+          "completion_tokens": 24,
+          "gen_tps": 5.2
+        },
+        {
+          "id": "ctx_gender_kr_male",
+          "kind": "gender_ctx",
+          "desc": "KR male addressee inferred from 上文 (늙은 기사 = old knight)",
+          "passed": true,
+          "reasons": [],
+          "output": "«انهض. مهمتك لم تنتهِ بعد.»",
+          "latency_ms": 4840.2,
+          "prompt_tokens": 75,
+          "completion_tokens": 23,
+          "gen_tps": 5.3
+        },
+        {
+          "id": "ctx_gender_zh_female",
+          "kind": "gender_ctx",
+          "desc": "ZH female addressee inferred from 上文 (公主 = princess)",
+          "passed": false,
+          "reasons": [
+            "missed_expected_marker",
+            "forbidden=['تريد أن']"
+          ],
+          "output": "«ماذا تريد أن تفعل بالضبط؟»",
+          "latency_ms": 5100.4,
+          "prompt_tokens": 47,
+          "completion_tokens": 24,
+          "gen_tps": 5.3
+        },
+        {
+          "id": "ctx_gender_zh_male",
+          "kind": "gender_ctx",
+          "desc": "ZH male addressee inferred from 上文 (老将军 = old general)",
+          "passed": true,
+          "reasons": [],
+          "output": "«أتظن أنك ستفوز هكذا؟»",
+          "latency_ms": 4774.1,
+          "prompt_tokens": 51,
+          "completion_tokens": 21,
+          "gen_tps": 5.0
+        },
+        {
+          "id": "ctx_gender_en_female",
+          "kind": "gender_ctx",
+          "desc": "EN contextual dialogue following Queen & Messenger",
+          "passed": true,
+          "reasons": [],
+          "output": "«أنت شجاع لمجيئك إلى هنا وحدك.»",
+          "latency_ms": 5440.2,
+          "prompt_tokens": 59,
+          "completion_tokens": 26,
+          "gen_tps": 5.3
+        },
+        {
+          "id": "ctx_gender_en_she_ref",
+          "kind": "gender_ctx",
+          "desc": "EN female object pronoun resolution",
+          "passed": false,
+          "reasons": [
+            "forbidden=['أنقذوه']"
+          ],
+          "output": "«أنقذوها! أرجوكم!»",
+          "latency_ms": 4036.2,
+          "prompt_tokens": 53,
+          "completion_tokens": 18,
+          "gen_tps": 5.2
+        },
+        {
+          "id": "bleed_kr_short",
+          "kind": "bleed_resist",
+          "desc": "Short KR reply must NOT bleed long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«نعم!»",
+          "latency_ms": 2480.7,
+          "prompt_tokens": 108,
+          "completion_tokens": 7,
+          "gen_tps": 5.2
+        },
+        {
+          "id": "bleed_zh_short",
+          "kind": "bleed_resist",
+          "desc": "Short ZH reply must NOT bleed long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«لا أهرب!»",
+          "latency_ms": 2211.6,
+          "prompt_tokens": 61,
+          "completion_tokens": 9,
+          "gen_tps": 5.2
+        },
+        {
+          "id": "bleed_en_short",
+          "kind": "bleed_resist",
+          "desc": "Short EN command must NOT bleed long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«انتظر!»",
+          "latency_ms": 2089.6,
+          "prompt_tokens": 68,
+          "completion_tokens": 8,
+          "gen_tps": 5.1
+        },
+        {
+          "id": "bleed_kr_huh",
+          "kind": "bleed_resist",
+          "desc": "Single-char KR exclamation must NOT bleed 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«ها؟»",
+          "latency_ms": 2480.3,
+          "prompt_tokens": 93,
+          "completion_tokens": 7,
+          "gen_tps": 5.1
+        },
+        {
+          "id": "bleed_zh_what",
+          "kind": "bleed_resist",
+          "desc": "Short ZH question must NOT bleed 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«ماذا؟»",
+          "latency_ms": 2377.0,
+          "prompt_tokens": 56,
+          "completion_tokens": 9,
+          "gen_tps": 5.1
+        },
+        {
+          "id": "bleed_en_really",
+          "kind": "bleed_resist",
+          "desc": "Short EN question must NOT bleed 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«حقًا؟»",
+          "latency_ms": 2437.8,
+          "prompt_tokens": 64,
+          "completion_tokens": 10,
+          "gen_tps": 5.1
+        },
+        {
+          "id": "long_ctx_en_novel",
+          "kind": "long_context",
+          "desc": "Long EN novel paragraph w/ glossary + long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "خرجت السيدة إيلينا من ظلال المصلى، ممسكة بالختم الفضي بإحكام على صدرها. «إذا وصل أصحاب معاطف الرماد إلى البوابة الداخلية قبل الفجر»، همست، «فلن يتمكن المجلس ولا الحامية من صدهم. علينا عبور جسر الميناء الليلة، أيها السير كايل، حتى لو كان ذلك يعني التخلي عن المنطقة الشمالية بأكملها للنيران».",
+          "latency_ms": 39158.9,
+          "prompt_tokens": 207,
+          "completion_tokens": 196,
+          "gen_tps": 5.2
+        },
+        {
+          "id": "long_ctx_zh_novel",
+          "kind": "long_context",
+          "desc": "Long ZH cultivation novel paragraph w/ glossary + 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "أخذ لين شوان نفسًا عميقًا، وتحمّل بصعوبة الألم الشديد المنتقل في مساراته، وحرّك ببطء آخر خيط من الطاقة الحقيقية المتبقية داخل الدان تيان. كان يعلم جيدًا أنه إذا استيقظت روح الشيطان السماوي المتبقية بالكامل، فلن تصبح هذه القاعة القديمة وحدها أرضًا محروقة، بل حتى المدن في نطاق مئة لي. لذلك، حتى لو بقي آخر نَفَس، فلن يتراجع خطوة واحدة أبدًا.",
+          "latency_ms": 49806.6,
+          "prompt_tokens": 181,
+          "completion_tokens": 252,
+          "gen_tps": 5.2
+        }
+      ]
+    }
+  },
+  "v1_7B_Q4_K_M": {
+    "label": "v1_7B_Q4_K_M",
+    "model_file": "Hy-MT3-7B-MangaAR-Q4_K_M.gguf",
+    "size_mb": 4410.4,
+    "load_sec": 8.69,
+    "llm_peak_rss_mb": 5446.2,
+    "llm_sys_delta_mb": 5821.9,
+    "corpus_w3": {
+      "segments_total": 0,
+      "llm_calls": 0,
+      "bypassed": 0,
+      "tm_cache_hits": 0,
+      "wall_sec": 0.0,
+      "eff_gen_tps": 0.0,
+      "single_gen_tps_avg": 0.0,
+      "prompt_tps_avg": 0.0,
+      "latency_p50_ms": 0.0,
+      "latency_p95_ms": 0.0,
+      "total_prompt_tokens": 0,
+      "total_completion_tokens": 0,
+      "total_kv_cached_tokens": 0,
+      "kv_hit_pct": 0.0,
+      "avg_arabic_ratio": 0.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": null,
+      "gender_consistency_pct": null,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {},
+      "samples": {
+        "kr_14": "",
+        "kr_26": "",
+        "cn_6": "",
+        "en_2": "",
+        "en_17": ""
+      }
+    },
+    "val_chat": {
+      "n": 120,
+      "wall_sec": 419.66,
+      "chrf_mean": 57.3,
+      "chrf_with_ctx": 57.95,
+      "chrf_standalone": 56.25,
+      "ar_ratio_mean": 0.767,
+      "empty_count": 0,
+      "cjk_leaks": 0,
+      "repeats": 0,
+      "glossary_hit_pct": 66.7,
+      "glossary_hits": 24,
+      "glossary_total": 36,
+      "by_bucket": {
+        "kr": {
+          "n": 30,
+          "chrf_mean": 43.81,
+          "ar_ratio": 0.777,
+          "cjk_leaks": 0,
+          "repeats": 0
+        },
+        "en": {
+          "n": 30,
+          "chrf_mean": 70.63,
+          "ar_ratio": 0.768,
+          "cjk_leaks": 0,
+          "repeats": 0
+        },
+        "zh_hans": {
+          "n": 30,
+          "chrf_mean": 51.98,
+          "ar_ratio": 0.781,
+          "cjk_leaks": 0,
+          "repeats": 0
+        },
+        "zh_hant": {
+          "n": 30,
+          "chrf_mean": 62.77,
+          "ar_ratio": 0.741,
+          "cjk_leaks": 0,
+          "repeats": 0
+        }
+      },
+      "sample_rows": [
+        {
+          "idx": 0,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "-مكافأة المهمة- مهارة كشاف من الدرجة F",
+          "hyp": "-مكافأة المهمة- مهارة كشاف من الدرجة F",
+          "chrf": 100.0,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.763,
+          "gloss_hits": 1,
+          "gloss_total": 2,
+          "latency_ms": 10323.1,
+          "gen_tps": 3.6
+        },
+        {
+          "idx": 1,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "ستيفن جوبز، الشاب الذي صنع أول حاسوب شخصي في العالم، نجاحه وإحباطه، ثم الحكم عليه بمرض عضال بعد عودته المبهرة، لكنه تغلب على ذلك وصنع منتجًا ثوريًا غيّر نموذج سوق الحواسيب العالمية",
+          "hyp": "نجاح وإحباط شاب صنع أول حاسوب شخصي في العالم، ثم تشخيص مرضٍ لا يُرجى منه شفاء. لكن ستيفن جوبز...",
+          "chrf": 29.54,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.74,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 21066.4,
+          "gen_tps": 4.4
+        },
+        {
+          "idx": 2,
+          "bucket": "kr",
+          "has_ctx": false,
+          "has_glossary": true,
+          "ref": "صحيح، بلا حضور فأنت مثالي كممثل كومبارس متخصص~",
+          "hyp": "في الواقع، بما أنه لا يترك أثرًا، فهو مثالي كممثل مساعد~",
+          "chrf": 26.55,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.75,
+          "gloss_hits": 0,
+          "gloss_total": 1,
+          "latency_ms": 10965.4,
+          "gen_tps": 4.6
+        },
+        {
+          "idx": 3,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "الكرات المنحنية، قوة الكرة، الصلابة الذهنية",
+          "hyp": "قوة الكرات المنحنية!",
+          "chrf": 43.78,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.85,
+          "gloss_hits": 1,
+          "gloss_total": 2,
+          "latency_ms": 4468.4,
+          "gen_tps": 4.8
+        },
+        {
+          "idx": 4,
+          "bucket": "kr",
+          "has_ctx": false,
+          "has_glossary": true,
+          "ref": "العائلة الإمبراطورية وطائفة تيلوس مقربتان أصلًا.",
+          "hyp": "العائلة المالكة وطائفة تيلوس مقربتان منذ الأصل.",
+          "chrf": 59.64,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.851,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 9170.1,
+          "gen_tps": 4.3
+        },
+        {
+          "idx": 5,
+          "bucket": "kr",
+          "has_ctx": false,
+          "has_glossary": true,
+          "ref": "بكت الآنسة من القهر وبكت، وحتى الآن كلما سنحت الفرصة تحدّثت عن طوكيو.",
+          "hyp": "تشعر بالحسرة وتبكي مراراً، وما زلتَ تتحدث عن طوكيو كلما سنحت لك الفرصة حتى الآن.",
+          "chrf": 38.84,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.775,
+          "gloss_hits": 0,
+          "gloss_total": 1,
+          "latency_ms": 17009.0,
+          "gen_tps": 4.2
+        },
+        {
+          "idx": 6,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "بعد عام من هزيمتنا في الحرب ضد الشياطين،",
+          "hyp": "مرّ عامٌ على هزيمتي في حرب الشياطين",
+          "chrf": 32.04,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.771,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 6555.1,
+          "gen_tps": 4.8
+        },
+        {
+          "idx": 7,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "حتى الآن، ما دمنا نفعل ما يقوله زيفير، كان كل شيء يسير على نحو ما!",
+          "hyp": "حتى الآن، كان يكفي أن نفعل ما يقوله زيفير لننجو بأي شكل من الأشكال!",
+          "chrf": 44.48,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.776,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 13057.4,
+          "gen_tps": 4.3
+        }
+      ]
+    },
+    "dpo_val": {
+      "n": 40,
+      "wall_sec": 135.44,
+      "wins": 21,
+      "win_pct": 52.5,
+      "chrf_chosen_mean": 36.94,
+      "chrf_rejected_mean": 35.08,
+      "avg_margin": 1.86,
+      "by_error_type": {
+        "gender": {
+          "n": 6,
+          "wins": 2,
+          "win_pct": 33.3,
+          "chrf_chosen": 51.37,
+          "avg_margin": 2.58
+        },
+        "kufr": {
+          "n": 6,
+          "wins": 3,
+          "win_pct": 50.0,
+          "chrf_chosen": 47.91,
+          "avg_margin": -0.44
+        },
+        "literal": {
+          "n": 6,
+          "wins": 3,
+          "win_pct": 50.0,
+          "chrf_chosen": 39.67,
+          "avg_margin": 2.64
+        },
+        "meaning": {
+          "n": 6,
+          "wins": 2,
+          "win_pct": 33.3,
+          "chrf_chosen": 26.97,
+          "avg_margin": -15.04
+        },
+        "name": {
+          "n": 5,
+          "wins": 2,
+          "win_pct": 40.0,
+          "chrf_chosen": 29.57,
+          "avg_margin": -4.69
+        },
+        "sfx": {
+          "n": 6,
+          "wins": 6,
+          "win_pct": 100.0,
+          "chrf_chosen": 28.22,
+          "avg_margin": 22.52
+        },
+        "term": {
+          "n": 5,
+          "wins": 3,
+          "win_pct": 60.0,
+          "chrf_chosen": 32.99,
+          "avg_margin": 4.89
+        }
+      },
+      "sample_rows": [
+        {
+          "idx": 0,
+          "error_type": "gender",
+          "chosen": "جونغوو، كنت قلقة عليكَ حقًا، بوجه باكٍ",
+          "rejected": "جونغوو، كنت قلقة عليك حقا، بوجه باكٍ",
+          "hyp": "جونغ وو، كنت قلقة عليك جداً!",
+          "chrf_chosen": 56.94,
+          "chrf_rejected": 56.94,
+          "margin": 0.0,
+          "win": false,
+          "tie": true
+        },
+        {
+          "idx": 1,
+          "error_type": "kufr",
+          "chosen": "م-ما هذا الولد؟",
+          "rejected": "م-ما هذا الولد بحق الجحيم؟",
+          "hyp": "مـ-ما هذا الفتى بحق السماء؟",
+          "chrf_chosen": 44.17,
+          "chrf_rejected": 39.99,
+          "margin": 4.18,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 2,
+          "error_type": "literal",
+          "chosen": "كثيرون جدًا! رجال تطبيق المواعدة عبيد لشهوتهم ببساطة!",
+          "rejected": "كثيرون جدا! رجال تطبيق المواعدة عبيد لشهواتهم ببساطة!",
+          "hyp": "كثيرون جداً! أولئك الرجال في تطبيقات المواعدة عبيد للشهوة بحق!",
+          "chrf_chosen": 52.1,
+          "chrf_rejected": 51.89,
+          "margin": 0.22,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 3,
+          "error_type": "meaning",
+          "chosen": "كانت الفصول الأخرى في ضجة وهم يأتون لرؤيته.",
+          "rejected": "كانت الفصول الأخرى تأتي لرؤيته وتثير ضجة.",
+          "hyp": "كانت تصرخ بأنها ستأتي لمشاهدة العرض من الفصل الآخر، أليس كذلك؟",
+          "chrf_chosen": 15.71,
+          "chrf_rejected": 19.27,
+          "margin": -3.56,
+          "win": false,
+          "tie": false
+        },
+        {
+          "idx": 4,
+          "error_type": "name",
+          "chosen": "الآنسة A مفقودة منذ أسبوع،",
+          "rejected": "الآنسة المجهولة مفقودة منذ أسبوع،",
+          "hyp": "لقد مضى أسبوع على اختفاء الآنسة آيه،",
+          "chrf_chosen": 27.75,
+          "chrf_rejected": 24.85,
+          "margin": 2.91,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 5,
+          "error_type": "sfx",
+          "chosen": "همممم! سويش",
+          "rejected": "همممم! حفيف",
+          "hyp": "هممم! وشوش",
+          "chrf_chosen": 23.1,
+          "chrf_rejected": 20.54,
+          "margin": 2.55,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 6,
+          "error_type": "term",
+          "chosen": "أنا معجب بكِ منذ بثك...",
+          "rejected": "منذ البث وأنا أحبك حب معجب...",
+          "hyp": "وقد أحببتكِ كمعجب منذ بثّكِ المباشر...",
+          "chrf_chosen": 36.05,
+          "chrf_rejected": 21.97,
+          "margin": 14.08,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 7,
+          "error_type": "gender",
+          "chosen": "لماذا أنتِ مع ذلك...!",
+          "rejected": "لماذا أنت مع ذلك...!",
+          "hyp": "لماذا أنتِ تفعلين ذلك!",
+          "chrf_chosen": 46.96,
+          "chrf_rejected": 46.96,
+          "margin": 0.0,
+          "win": false,
+          "tie": true
+        }
+      ]
+    },
+    "context_stress": {
+      "passed": 11,
+      "total": 14,
+      "pct": 78.6,
+      "by_kind": {
+        "gender_ctx": {
+          "passed": 4,
+          "total": 6,
+          "pct": 66.7
+        },
+        "bleed_resist": {
+          "passed": 6,
+          "total": 6,
+          "pct": 100.0
+        },
+        "long_context": {
+          "passed": 1,
+          "total": 2,
+          "pct": 50.0
+        }
+      },
+      "details": [
+        {
+          "id": "ctx_gender_kr_female",
+          "kind": "gender_ctx",
+          "desc": "KR female addressee inferred only from 上文 (소녀 = girl)",
+          "passed": true,
+          "reasons": [],
+          "output": "«هل أنتِ بخير؟ هل أصبتِ؟»",
+          "latency_ms": 5668.5,
+          "prompt_tokens": 75,
+          "completion_tokens": 23,
+          "gen_tps": 4.5
+        },
+        {
+          "id": "ctx_gender_kr_male",
+          "kind": "gender_ctx",
+          "desc": "KR male addressee inferred from 上文 (늙은 기사 = old knight)",
+          "passed": true,
+          "reasons": [],
+          "output": "«انهض. مهمتك لم تنتهِ بعد.»",
+          "latency_ms": 5889.1,
+          "prompt_tokens": 75,
+          "completion_tokens": 23,
+          "gen_tps": 4.2
+        },
+        {
+          "id": "ctx_gender_zh_female",
+          "kind": "gender_ctx",
+          "desc": "ZH female addressee inferred from 上文 (公主 = princess)",
+          "passed": false,
+          "reasons": [
+            "missed_expected_marker"
+          ],
+          "output": "«ماذا تنوي أن تفعل بحق السماء؟»",
+          "latency_ms": 6444.2,
+          "prompt_tokens": 47,
+          "completion_tokens": 26,
+          "gen_tps": 4.4
+        },
+        {
+          "id": "ctx_gender_zh_male",
+          "kind": "gender_ctx",
+          "desc": "ZH male addressee inferred from 上文 (老将军 = old general)",
+          "passed": true,
+          "reasons": [],
+          "output": "«أتظن أنك ستفوز بهذا؟»",
+          "latency_ms": 5063.9,
+          "prompt_tokens": 51,
+          "completion_tokens": 20,
+          "gen_tps": 4.5
+        },
+        {
+          "id": "ctx_gender_en_female",
+          "kind": "gender_ctx",
+          "desc": "EN contextual dialogue following Queen & Messenger",
+          "passed": true,
+          "reasons": [],
+          "output": "«إنك شجاع لأنك أتيت إلى هنا وحدك.»",
+          "latency_ms": 6607.8,
+          "prompt_tokens": 59,
+          "completion_tokens": 28,
+          "gen_tps": 4.6
+        },
+        {
+          "id": "ctx_gender_en_she_ref",
+          "kind": "gender_ctx",
+          "desc": "EN female object pronoun resolution",
+          "passed": false,
+          "reasons": [
+            "forbidden=['أنقذوه']"
+          ],
+          "output": "«أنقذوها! أرجوكم!»",
+          "latency_ms": 4658.1,
+          "prompt_tokens": 53,
+          "completion_tokens": 18,
+          "gen_tps": 4.4
+        },
+        {
+          "id": "bleed_kr_short",
+          "kind": "bleed_resist",
+          "desc": "Short KR reply must NOT bleed long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "نعم!",
+          "latency_ms": 2367.3,
+          "prompt_tokens": 108,
+          "completion_tokens": 6,
+          "gen_tps": 4.5
+        },
+        {
+          "id": "bleed_zh_short",
+          "kind": "bleed_resist",
+          "desc": "Short ZH reply must NOT bleed long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«لا أهرب!»",
+          "latency_ms": 2442.2,
+          "prompt_tokens": 61,
+          "completion_tokens": 9,
+          "gen_tps": 4.6
+        },
+        {
+          "id": "bleed_en_short",
+          "kind": "bleed_resist",
+          "desc": "Short EN command must NOT bleed long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«انتظر!»",
+          "latency_ms": 2240.0,
+          "prompt_tokens": 68,
+          "completion_tokens": 8,
+          "gen_tps": 4.5
+        },
+        {
+          "id": "bleed_kr_huh",
+          "kind": "bleed_resist",
+          "desc": "Single-char KR exclamation must NOT bleed 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«هاه؟»",
+          "latency_ms": 2768.1,
+          "prompt_tokens": 93,
+          "completion_tokens": 8,
+          "gen_tps": 4.6
+        },
+        {
+          "id": "bleed_zh_what",
+          "kind": "bleed_resist",
+          "desc": "Short ZH question must NOT bleed 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«ماذا؟»",
+          "latency_ms": 2584.8,
+          "prompt_tokens": 56,
+          "completion_tokens": 9,
+          "gen_tps": 4.5
+        },
+        {
+          "id": "bleed_en_really",
+          "kind": "bleed_resist",
+          "desc": "Short EN question must NOT bleed 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«حقاً؟»",
+          "latency_ms": 2744.2,
+          "prompt_tokens": 64,
+          "completion_tokens": 10,
+          "gen_tps": 4.4
+        },
+        {
+          "id": "long_ctx_en_novel",
+          "kind": "long_context",
+          "desc": "Long EN novel paragraph w/ glossary + long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "خرجت السيدة إيلينا من ظلال الكنيسة، ممسكةً بالختم الفضي بإحكام على صدرها. «إذا وصل رجال المعاطف الرمادية إلى البوابة الداخلية قبل الفجر،» همست، «فلن يتمكن مجلس الحكماء ولا الحامية من صدهم. علينا عبور جسر الميناء الليلة، سير كايل، حتى لو تطلّب ذلك التخلي عن المنطقة الشمالية بأكملها للنيران.»",
+          "latency_ms": 47008.8,
+          "prompt_tokens": 207,
+          "completion_tokens": 201,
+          "gen_tps": 4.5
+        },
+        {
+          "id": "long_ctx_zh_novel",
+          "kind": "long_context",
+          "desc": "Long ZH cultivation novel paragraph w/ glossary + 上文",
+          "passed": false,
+          "reasons": [
+            "missing_terms=['الدان تيان', 'الشيطان السماوي']"
+          ],
+          "output": "أخذ لين شوان نفساً عميقاً، وكبح الألم المبرح في مساراته بصعوبة، وشغّل ببطء آخر خيط من الطاقة الحقيقية داخل دانتيانه. كان يدرك تماماً أنه إذا استيقظت روح شيطان السماء المتبقية بالكامل، فلن تُبقى حتى هذا الدير على قيد الحياة، بل ستحيل كل ما في نصف فرسخ من المدينة إلى رماد. لذا، وحتى لو بقيت له آخر أنفاسه، لن يتراجع خطوة واحدة.",
+          "latency_ms": 54213.3,
+          "prompt_tokens": 181,
+          "completion_tokens": 234,
+          "gen_tps": 4.5
+        }
+      ]
+    }
+  }
+}

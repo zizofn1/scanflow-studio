@@ -173,6 +173,13 @@ export function SeriesDetail({
         return;
       }
       await onRefreshCaptures?.();
+      let autoGlossaryPref = false;
+      try {
+        const sp = JSON.parse(localStorage.getItem('scanflow_studio_prefs') || '{}') as Record<string, unknown>;
+        autoGlossaryPref = Boolean(sp.autoGlossary);
+      } catch {
+        autoGlossaryPref = false;
+      }
       const req = {
         folder: target.folder,
         lang,
@@ -184,6 +191,7 @@ export function SeriesDetail({
         stream_pages: true,
         ctx_window: 1,
         repair_from_prev: true,
+        auto_glossary: autoGlossaryPref,
       };
       const started = await startPipelineJob(req);
       onNotify?.(

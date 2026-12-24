@@ -34,11 +34,22 @@ interface EditableRow {
   id: string;
   source: string;
   ar: string;
-  gender: GlossaryGender | 'simple';
+  gender: 'male' | 'female' | 'neutral' | 'simple';
+  type?: string;
+  aliases?: string[];
+  hits?: number;
+  context_sentence?: string;
 }
 
 interface DraftReviewItem extends EditableRow {
   status: 'pending' | 'accepted' | 'rejected';
+}
+
+function normalizeGlossaryGender(raw: GlossaryGender | undefined): 'male' | 'female' | 'neutral' {
+  const g = String(raw || '').trim().toLowerCase();
+  if (g === 'm' || g === 'male') return 'male';
+  if (g === 'f' || g === 'female') return 'female';
+  return 'neutral';
 }
 
 function entriesToRows(entries: Record<string, GlossaryEntryValue>): EditableRow[] {
@@ -50,7 +61,11 @@ function entriesToRows(entries: Record<string, GlossaryEntryValue>): EditableRow
       id: `row-${idx}-${source}`,
       source,
       ar: value.ar || '',
-      gender: value.gender || 'neutral',
+      gender: normalizeGlossaryGender(value.gender),
+      type: value.type,
+      aliases: Array.isArray(value.aliases) ? value.aliases : undefined,
+      hits: value.hits,
+      context_sentence: value.context_sentence,
     };
   });
 }
@@ -61,10 +76,17 @@ function rowsToEntries(rows: EditableRow[]): Record<string, GlossaryEntryValue> 
     const key = row.source.trim();
     const ar = row.ar.trim();
     if (!key || !ar) continue;
-    if (row.gender === 'simple') {
+    const hasMeta = Boolean(row.type || (row.aliases && row.aliases.length > 0));
+    if (row.gender === 'simple' && !hasMeta) {
       out[key] = ar;
     } else {
-      out[key] = { ar, gender: row.gender };
+      const obj: { ar: string; gender: GlossaryGender; type?: string; aliases?: string[] } = {
+        ar,
+        gender: row.gender === 'simple' ? 'neutral' : row.gender,
+      };
+      if (row.type) obj.type = row.type;
+      if (row.aliases && row.aliases.length > 0) obj.aliases = row.aliases;
+      out[key] = obj;
     }
   }
   return out;
@@ -100,7 +122,7 @@ export function GlossariesSpace({
   // Quick-add form
   const [newSource, setNewSource] = useState('');
   const [newArabic, setNewArabic] = useState('');
-  const [newGender, setNewGender] = useState<GlossaryGender | 'simple'>('male');
+  const [newGender, setNewGender] = useState<'male' | 'female' | 'neutral' | 'simple'>('male');
 
   // New series creation
   const [newSeriesName, setNewSeriesName] = useState('');
@@ -497,6 +519,18 @@ export function GlossariesSpace({
                               isRejected ? 'line-through' : ''
                             }`}
                           />
+                          {(item.type || (item.aliases && item.aliases.length > 0)) && (
+                            <div className="flex flex-wrap items-center gap-1 px-1.5 mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                              {item.type && (
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 font-semibold uppercase">
+                                  {item.type}
+                                </span>
+                              )}
+                              {item.aliases && item.aliases.length > 0 && (
+                                <span className="truncate">aliases: {item.aliases.join(', ')}</span>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2 px-4">
                           <input
@@ -522,7 +556,7 @@ export function GlossariesSpace({
                               setDraftItems((prev) =>
                                 prev.map((d) =>
                                   d.id === item.id
-                                    ? { ...d, gender: e.target.value as GlossaryGender | 'simple' }
+                                    ? { ...d, gender: e.target.value as 'male' | 'female' | 'neutral' | 'simple' }
                                     : d
                                 )
                               )
@@ -663,7 +697,7 @@ export function GlossariesSpace({
               <select
                 aria-label="Term gender metadata"
                 value={newGender}
-                onChange={(e) => setNewGender(e.target.value as GlossaryGender | 'simple')}
+                onChange={(e) => setNewGender(e.target.value as 'male' | 'female' | 'neutral' | 'simple')}
                 className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#0b0d14] text-slate-800 dark:text-slate-100"
               >
                 <option value="simple">Simple</option>
@@ -749,6 +783,18 @@ export function GlossariesSpace({
                           aria-label={`Source term ${row.source}`}
                           className="w-full bg-transparent text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded px-1.5 py-1"
                         />
+                        {(row.type || (row.aliases && row.aliases.length > 0)) && (
+                          <div className="flex flex-wrap items-center gap-1 px-1.5 mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                            {row.type && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 font-semibold uppercase">
+                                {row.type}
+                              </span>
+                            )}
+                            {row.aliases && row.aliases.length > 0 && (
+                              <span className="truncate">aliases: {row.aliases.join(', ')}</span>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2 px-4">
                         <input
@@ -772,7 +818,7 @@ export function GlossariesSpace({
                             setRows((prev) =>
                               prev.map((r) =>
                                 r.id === row.id
-                                  ? { ...r, gender: e.target.value as GlossaryGender | 'simple' }
+                                  ? { ...r, gender: e.target.value as 'male' | 'female' | 'neutral' | 'simple' }
                                   : r
                               )
                             )

@@ -1,0 +1,2907 @@
+[
+  {
+    "engine": "0_Baseline_PP-OCRv6_small_ch",
+    "total_sec": 19.14,
+    "sec_per_page": 1.6,
+    "total_lines": 53,
+    "noise_hits": 6,
+    "cjk_hallucinations": 2,
+    "known_bugs_remaining": 4,
+    "key_phrases_ok": "2/4",
+    "pages": {
+      "ep32_006.webp": [
+        [
+          "THE MANA ORB THAT CAME WITH THE LETTER CONTAINED A FIVE-SECOND MOVING IMAGE...",
+          0.994
+        ],
+        [
+          "AH... AAAHHH... FORGIVE ME... READ THE HOLY LETTER... MUST... READ IT...",
+          0.955
+        ],
+        [
+          "COME TO THE HOLY KINGDOM.. REVERE THE SACRED MOON...",
+          0.978
+        ],
+        [
+          "TWITCH",
+          0.999
+        ],
+        [
+          "TREMBLE",
+          1.0
+        ],
+        [
+          "380",
+          0.679
+        ],
+        [
+          "58。",
+          0.835
+        ],
+        [
+          "AHHH... WE HAVE..",
+          0.966
+        ]
+      ],
+      "ep32_011.webp": [
+        [
+          "HERETICS, WAS FACING SEVERE BACKLASH.",
+          0.999
+        ],
+        [
+          "ARGH... THIS MUST BE PALATEO'S WORK...!",
+          0.985
+        ],
+        [
+          "STUMBLE",
+          0.995
+        ],
+        [
+          "0000",
+          0.977
+        ],
+        [
+          "HOW COULD HE HAVE DEEPER CONNECTIONS THAN WE DO...?",
+          0.999
+        ]
+      ],
+      "ep32_014.webp": [
+        [
+          "YOU WILL NEVER SEE ME INVOLVED IN POLITICS EVER AGAIN.",
+          0.999
+        ],
+        [
+          "SO PLEASE... ANYTHING BUT THE LETTER OF INQUISITION...!",
+          0.983
+        ],
+        [
+          "0000",
+          0.97
+        ],
+        [
+          "UH... WHAT DOES THAT HAVE TO DO WITH ME?",
+          0.998
+        ]
+      ],
+      "ep32_016.webp": [
+        [
+          "COUNT PALATEO IS TRULY REMARKABLE...!",
+          0.99
+        ],
+        [
+          "a",
+          0.809
+        ]
+      ],
+      "ep32_027.webp": [
+        [
+          "EVEN IF IT TURNS OUT TO BE A TRAP, IT SHOULD BE EASY WORK FOR SOMEONE LIKE ME, WHO'S BEEN EXPLORING DOWN TO LEVEL 50.",
+          0.993
+        ],
+        [
+          "Q000",
+          0.738
+        ],
+        [
+          "...AND WE GET TO KEEP THAT MONEY EVEN IF WE FAIL.",
+          0.99
+        ]
+      ],
+      "ep32_045.webp": [
+        [
+          "THE CENTRAL TOWER LOOKS ESPECIALLY TALL.",
+          0.997
+        ],
+        [
+          "I WASN'T EXPECTING IT TO BE A SKYSCRAPER... HONESTLY, IT'S KINDA COOLSEEING A GAME GRAPHIC IN REAL LIFE.",
+          0.986
+        ],
+        [
+          "WELCOME TO THE RUBY TOWER, MY LORD ALLON.",
+          0.991
+        ]
+      ],
+      "ep32_052.webp": [
+        [
+          "2你尔 ARGH!!!",
+          0.837
+        ],
+        [
+          "I SWEAR, I'M GONNA HEAR AN APOLOGY FROM THAT WENCH'S MOUTH ONE DAY!!!",
+          0.996
+        ],
+        [
+          "OH? LOOK WHO IT IS!",
+          0.957
+        ],
+        [
+          "IT'S THE SAD EXCUSE OF A MAGE WHO GOT TOTALLY CRUSHED LAST YEAR!",
+          0.987
+        ]
+      ],
+      "ep32_060.webp": [
+        [
+          "SHE GETS WEIRDER EVERY TIME I SEE HER.",
+          0.989
+        ],
+        [
+          "WHAT SORT OF MISUNDERSTANDING HAS SHE GOT BREWING IN HER HEAD...?",
+          0.989
+        ],
+        [
+          "Q000",
+          0.963
+        ],
+        [
+          "FREEZE",
+          0.993
+        ],
+        [
+          "ROLt",
+          0.702
+        ],
+        [
+          "UH... WHAT?",
+          0.999
+        ],
+        [
+          "DID I DO SOMETHING WRONG?",
+          0.974
+        ]
+      ],
+      "ep32_066.webp": [
+        [
+          "NICE TO MEET YOU.",
+          0.997
+        ],
+        [
+          "NOD",
+          0.964
+        ],
+        [
+          "00Q",
+          0.949
+        ],
+        [
+          "I DON'T RECOGNIZE HIM...",
+          0.978
+        ]
+      ],
+      "ep32_071.webp": [
+        [
+          "THE LIBRARY YOU ARE LOOKING FOR IS ON THE 38TH FLOOR, MY LORD.",
+          0.999
+        ],
+        [
+          "I SHALL SEE YOU AT THE CONFERENCE.",
+          0.991
+        ],
+        [
+          "THANK YOU FOR THE DIRECTIONS.",
+          0.993
+        ]
+      ],
+      "ep32_077.webp": [
+        [
+          "LET'S SEE...",
+          0.997
+        ],
+        [
+          "NBU",
+          0.793
+        ],
+        [
+          "FWOOM",
+          0.998
+        ],
+        [
+          "RUMMAGE RUMMAGE",
+          1.0
+        ],
+        [
+          "FOUND IT.",
+          0.982
+        ]
+      ],
+      "ep32_082.webp": [
+        [
+          "WHAT'S ALL THIS NOW...?!",
+          0.991
+        ],
+        [
+          "TRANSMIGRANT TRIVIATIME!",
+          1.0
+        ],
+        [
+          "WITH EXCELLENT SENSORY PERCEPTION, ONE CAN BEGIN TO GAUGE THE OPPONENT'S STRENGTH AFTER REACHING FOURTH-TIER.",
+          0.996
+        ],
+        [
+          "I CAN EASILY READ ANOTHER MAGE'S TIER WITH THIS RING!",
+          0.986
+        ],
+        [
+          "I WAS BORN WITH GREAT SENSORY PERCEPTION.",
+          0.986
+        ]
+      ]
+    }
+  },
+  {
+    "engine": "1_PP-OCRv6_small_det + en_PP-OCRv5_mobile_rec",
+    "total_sec": 11.21,
+    "sec_per_page": 0.93,
+    "total_lines": 145,
+    "noise_hits": 7,
+    "cjk_hallucinations": 0,
+    "known_bugs_remaining": 0,
+    "key_phrases_ok": "3/4",
+    "pages": {
+      "ep32_006.webp": [
+        [
+          "THE MANA ORB",
+          0.991
+        ],
+        [
+          "THAT CAME WITH",
+          1.0
+        ],
+        [
+          "THE LETTER CONTAINED",
+          1.0
+        ],
+        [
+          "A FIVE-SECOND",
+          0.997
+        ],
+        [
+          "MOVING IMAGE...",
+          0.94
+        ],
+        [
+          "AH... AAAHHH...",
+          0.942
+        ],
+        [
+          "FORGIVE ME... READ",
+          0.968
+        ],
+        [
+          "THE HOLY LETTER..",
+          0.961
+        ],
+        [
+          "MUST.. READ IT..",
+          0.92
+        ],
+        [
+          "COME TO THE",
+          0.987
+        ],
+        [
+          "HOLY KINGDOM..",
+          0.989
+        ],
+        [
+          "REVERE THE",
+          0.998
+        ],
+        [
+          "SACRED MOON...",
+          0.97
+        ],
+        [
+          "TWITH",
+          0.933
+        ],
+        [
+          "TREMBLE",
+          0.829
+        ],
+        [
+          "20",
+          0.287
+        ],
+        [
+          "",
+          0.0
+        ],
+        [
+          "AHHH...",
+          0.972
+        ],
+        [
+          "WE HAVE..",
+          0.992
+        ]
+      ],
+      "ep32_011.webp": [
+        [
+          "HERETICS, WAS FACING",
+          0.995
+        ],
+        [
+          "SEVERE BACKLASH.",
+          0.999
+        ],
+        [
+          "ARGH...",
+          0.971
+        ],
+        [
+          "THIS MUST BE",
+          0.999
+        ],
+        [
+          "PALATEO'S",
+          1.0
+        ],
+        [
+          "WORK..!",
+          0.969
+        ],
+        [
+          "",
+          0.0
+        ],
+        [
+          "0",
+          0.285
+        ],
+        [
+          "HOW COULD",
+          0.971
+        ],
+        [
+          "HE HAVE DEEPER",
+          0.992
+        ],
+        [
+          "CONNECTIONS",
+          1.0
+        ],
+        [
+          "THAN WE DO..?",
+          0.985
+        ]
+      ],
+      "ep32_014.webp": [
+        [
+          "YOU WILL",
+          0.995
+        ],
+        [
+          "NEVER SEE ME",
+          0.981
+        ],
+        [
+          "INVOLVED IN",
+          0.964
+        ],
+        [
+          "POLITICS EVER",
+          0.98
+        ],
+        [
+          "AGAIN.",
+          1.0
+        ],
+        [
+          "SO PLEASE...",
+          0.991
+        ],
+        [
+          "ANYTHING BUT",
+          0.974
+        ],
+        [
+          "THE LETTER OF",
+          1.0
+        ],
+        [
+          "INQUISITION..!",
+          0.933
+        ],
+        [
+          "8",
+          0.209
+        ],
+        [
+          "UH... WHAT",
+          0.995
+        ],
+        [
+          "DOES THAT",
+          0.999
+        ],
+        [
+          "HAVE TO DO",
+          1.0
+        ],
+        [
+          "WITH ME?",
+          0.998
+        ]
+      ],
+      "ep32_016.webp": [
+        [
+          "COUNT",
+          0.999
+        ],
+        [
+          "PALATEO IS TRULY",
+          0.999
+        ],
+        [
+          "REMARKABLE..!",
+          0.954
+        ],
+        [
+          "El",
+          0.472
+        ]
+      ],
+      "ep32_027.webp": [
+        [
+          "EVEN IF IT TURNS",
+          0.999
+        ],
+        [
+          "OUT TO BE A TRAP,",
+          0.991
+        ],
+        [
+          "IT SHOULD BE EASY",
+          0.993
+        ],
+        [
+          "WORK FOR SOMEONE",
+          1.0
+        ],
+        [
+          "LIKE ME, WHO'S BEEN",
+          0.978
+        ],
+        [
+          "EXPLORING DOWN",
+          0.999
+        ],
+        [
+          "TO LEVEL 50.",
+          0.995
+        ],
+        [
+          "O",
+          0.22
+        ],
+        [
+          "...AND WE",
+          0.928
+        ],
+        [
+          "GET TO KEEP THAT",
+          0.999
+        ],
+        [
+          "MONEY EVEN IF",
+          0.972
+        ],
+        [
+          "WE FAIL.",
+          0.997
+        ]
+      ],
+      "ep32_045.webp": [
+        [
+          "THE CENTRAL",
+          1.0
+        ],
+        [
+          "TOWER LOOKS",
+          0.958
+        ],
+        [
+          "ESPECIALLY TALL.",
+          0.999
+        ],
+        [
+          "I WASN'T",
+          0.998
+        ],
+        [
+          "EXPECTING",
+          1.0
+        ],
+        [
+          "IT TO BE A",
+          0.968
+        ],
+        [
+          "SKYSCRAPER..",
+          0.93
+        ],
+        [
+          "HONESTLY, IT'S",
+          0.975
+        ],
+        [
+          "KINDA COOL SEEING",
+          0.958
+        ],
+        [
+          "A GAME GRAPHIC",
+          0.927
+        ],
+        [
+          "IN REAL LIFE.",
+          0.852
+        ],
+        [
+          "WELCOME",
+          1.0
+        ],
+        [
+          "TO THE RUBY",
+          0.997
+        ],
+        [
+          "TOWER, MY LORD",
+          0.99
+        ],
+        [
+          "ALLON.",
+          0.999
+        ]
+      ],
+      "ep32_052.webp": [
+        [
+          "",
+          0.0
+        ],
+        [
+          "ARGH!!!!",
+          0.823
+        ],
+        [
+          "I SWEAR, I'M",
+          0.995
+        ],
+        [
+          "GONNA HEAR AN",
+          0.965
+        ],
+        [
+          "APOLOGY FROM THAT",
+          0.989
+        ],
+        [
+          "WENCH'S MOUTH",
+          1.0
+        ],
+        [
+          "ONE DAY!!!",
+          0.962
+        ],
+        [
+          "OH? LOOK",
+          0.99
+        ],
+        [
+          "WHO IT IS!",
+          0.99
+        ],
+        [
+          "IT'S THE",
+          0.99
+        ],
+        [
+          "SAD EXCUSE OF",
+          0.999
+        ],
+        [
+          "A MAGE WHO GOT",
+          0.986
+        ],
+        [
+          "TOTALLY CRUSHED",
+          0.999
+        ],
+        [
+          "LAST YEAR!",
+          0.976
+        ]
+      ],
+      "ep32_060.webp": [
+        [
+          "SHE GETS",
+          1.0
+        ],
+        [
+          "WEIRDER EVERY",
+          1.0
+        ],
+        [
+          "TIME I SEE HER.",
+          0.984
+        ],
+        [
+          "WHAT SORT OF",
+          0.958
+        ],
+        [
+          "MISUNDERSTANDING",
+          0.999
+        ],
+        [
+          "HASSHE GOT BREWING",
+          0.998
+        ],
+        [
+          "IN HER HEAD...?",
+          0.946
+        ],
+        [
+          "O",
+          0.183
+        ],
+        [
+          "FREEZE",
+          0.996
+        ],
+        [
+          "R",
+          0.267
+        ],
+        [
+          "UH...",
+          0.992
+        ],
+        [
+          "WHAT?",
+          1.0
+        ],
+        [
+          "DID I DO",
+          0.952
+        ],
+        [
+          "SOMETHING",
+          1.0
+        ],
+        [
+          "WRONG?",
+          1.0
+        ]
+      ],
+      "ep32_066.webp": [
+        [
+          "NICE TO",
+          1.0
+        ],
+        [
+          "MEET YOU.",
+          0.966
+        ],
+        [
+          "NOD",
+          0.903
+        ],
+        [
+          "%",
+          0.39
+        ],
+        [
+          "I DON'T",
+          0.995
+        ],
+        [
+          "RECOGNIZE",
+          1.0
+        ],
+        [
+          "HIM...",
+          0.99
+        ]
+      ],
+      "ep32_071.webp": [
+        [
+          "THE LIBRARY",
+          0.972
+        ],
+        [
+          "YOU ARE LOOKING",
+          0.974
+        ],
+        [
+          "FOR IS ON THE",
+          0.974
+        ],
+        [
+          "38TH FLOOR,",
+          0.997
+        ],
+        [
+          "MY LORD.",
+          0.991
+        ],
+        [
+          "I SHALL",
+          0.999
+        ],
+        [
+          "SEE YOU AT THE",
+          0.992
+        ],
+        [
+          "CONFERENCE.",
+          0.999
+        ],
+        [
+          "THANK YOU FOR",
+          0.999
+        ],
+        [
+          "THE DIRECTIONS.",
+          1.0
+        ]
+      ],
+      "ep32_077.webp": [
+        [
+          "LET'S SEE...",
+          0.963
+        ],
+        [
+          "2",
+          0.424
+        ],
+        [
+          "FWOON",
+          0.64
+        ],
+        [
+          "RIMMAE",
+          0.605
+        ],
+        [
+          "ROWNAE",
+          0.722
+        ],
+        [
+          "FOUND IT.",
+          0.999
+        ]
+      ],
+      "ep32_082.webp": [
+        [
+          "WHAT'S",
+          0.999
+        ],
+        [
+          "ALL THIS",
+          0.983
+        ],
+        [
+          "NOW...?!",
+          0.923
+        ],
+        [
+          "TRANSMIGRANT",
+          0.999
+        ],
+        [
+          "TRIMATIME!",
+          0.975
+        ],
+        [
+          "WITH EXCELLENT",
+          0.994
+        ],
+        [
+          "SENSORY PERCEPTION,",
+          0.983
+        ],
+        [
+          "ONE CAN BEGIN TO",
+          0.965
+        ],
+        [
+          "GAUGE THE OPPONENT'S",
+          0.999
+        ],
+        [
+          "STRENGTH AFTER",
+          1.0
+        ],
+        [
+          "REACHING FOURTH-TIER.",
+          0.999
+        ],
+        [
+          "I CAN EASILY READ",
+          0.981
+        ],
+        [
+          "ANOTHER MAGE'S",
+          0.998
+        ],
+        [
+          "TIER WITH THIS RING!",
+          0.996
+        ],
+        [
+          "I WAS BORN",
+          0.991
+        ],
+        [
+          "WITH GREAT SENSORY",
+          0.994
+        ],
+        [
+          "PERCEPTION.",
+          0.995
+        ]
+      ]
+    },
+    "rec_only_sec": 3.55
+  },
+  {
+    "engine": "2_PP-OCRv6_small_det + PP-OCRv6_med_rec",
+    "total_sec": 20.01,
+    "sec_per_page": 1.67,
+    "total_lines": 145,
+    "noise_hits": 8,
+    "cjk_hallucinations": 1,
+    "known_bugs_remaining": 1,
+    "key_phrases_ok": "3/4",
+    "pages": {
+      "ep32_006.webp": [
+        [
+          "THE MANA ORB",
+          0.999
+        ],
+        [
+          "THAT CAME WITH",
+          1.0
+        ],
+        [
+          "THE LETTER CONTAINED",
+          1.0
+        ],
+        [
+          "A FIVE-SECOND",
+          0.999
+        ],
+        [
+          "MOVING IMAGE...",
+          1.0
+        ],
+        [
+          "AH... AAAHHH...",
+          0.933
+        ],
+        [
+          "FORGIVE ME... READ",
+          0.974
+        ],
+        [
+          "THE HOLY LETTER...",
+          0.991
+        ],
+        [
+          "MUST... READ IT...",
+          0.973
+        ],
+        [
+          "COME TO THE",
+          0.945
+        ],
+        [
+          "HOLY KINGDOM..",
+          0.952
+        ],
+        [
+          "REVERE THE",
+          1.0
+        ],
+        [
+          "SACRED MOON...",
+          1.0
+        ],
+        [
+          "TWITCH",
+          0.984
+        ],
+        [
+          "TREMBLE",
+          0.881
+        ],
+        [
+          "8",
+          0.218
+        ],
+        [
+          "C",
+          0.138
+        ],
+        [
+          "AHHH...",
+          0.924
+        ],
+        [
+          "WE HAVE..",
+          0.996
+        ]
+      ],
+      "ep32_011.webp": [
+        [
+          "HERETICS, WAS FACING",
+          1.0
+        ],
+        [
+          "SEVERE BACKLASH.",
+          1.0
+        ],
+        [
+          "ARGH...",
+          0.999
+        ],
+        [
+          "THIS MUST BE",
+          0.994
+        ],
+        [
+          "PALATEO'S",
+          1.0
+        ],
+        [
+          "WORK...!",
+          0.952
+        ],
+        [
+          "SIVELE",
+          0.347
+        ],
+        [
+          "00",
+          0.542
+        ],
+        [
+          "HOW COULD",
+          1.0
+        ],
+        [
+          "HE HAVE DEEPER",
+          0.974
+        ],
+        [
+          "CONNECTIONS",
+          1.0
+        ],
+        [
+          "THAN WE DO...?",
+          0.998
+        ]
+      ],
+      "ep32_014.webp": [
+        [
+          "YOU WILL",
+          1.0
+        ],
+        [
+          "NEVER SEE ME",
+          1.0
+        ],
+        [
+          "INVOLVED IN",
+          1.0
+        ],
+        [
+          "POLITICS EVER",
+          1.0
+        ],
+        [
+          "AGAIN.",
+          1.0
+        ],
+        [
+          "SO PLEASE...",
+          0.981
+        ],
+        [
+          "ANYTHING BUT",
+          1.0
+        ],
+        [
+          "THE LETTER OF",
+          1.0
+        ],
+        [
+          "INQUISITION...!",
+          0.997
+        ],
+        [
+          "00",
+          0.92
+        ],
+        [
+          "UH... WHAT",
+          0.997
+        ],
+        [
+          "DOES THAT",
+          1.0
+        ],
+        [
+          "HAVE TO DO",
+          1.0
+        ],
+        [
+          "WITH ME?",
+          0.969
+        ]
+      ],
+      "ep32_016.webp": [
+        [
+          "COUNT",
+          1.0
+        ],
+        [
+          "PALATEO IS TRULY",
+          1.0
+        ],
+        [
+          "REMARKABLE...!",
+          0.99
+        ],
+        [
+          "a",
+          0.727
+        ]
+      ],
+      "ep32_027.webp": [
+        [
+          "EVEN IF IT TURNS",
+          1.0
+        ],
+        [
+          "OUT TO BE A TRAP,",
+          0.997
+        ],
+        [
+          "IT SHOULD BE EASY",
+          1.0
+        ],
+        [
+          "WORK FOR SOMEONE",
+          1.0
+        ],
+        [
+          "LIKE ME, WHO'S BEEN",
+          0.985
+        ],
+        [
+          "EXPLORING DOWN",
+          0.999
+        ],
+        [
+          "TO LEVEL 50.",
+          1.0
+        ],
+        [
+          "00",
+          0.823
+        ],
+        [
+          "...AND WE",
+          0.999
+        ],
+        [
+          "GET TO KEEP THAT",
+          0.998
+        ],
+        [
+          "MONEY EVEN IF",
+          0.98
+        ],
+        [
+          "WE FAIL.",
+          1.0
+        ]
+      ],
+      "ep32_045.webp": [
+        [
+          "THE CENTRAL",
+          0.996
+        ],
+        [
+          "TOWER LOOKS",
+          1.0
+        ],
+        [
+          "ESPECIALLY TALL.",
+          1.0
+        ],
+        [
+          "I WASN'T",
+          0.978
+        ],
+        [
+          "EXPECTING",
+          1.0
+        ],
+        [
+          "IT TO BE A",
+          0.998
+        ],
+        [
+          "SKYSCRAPER...",
+          1.0
+        ],
+        [
+          "HONESTLY, IT'S",
+          0.994
+        ],
+        [
+          "KINDA COOL SEEING",
+          1.0
+        ],
+        [
+          "A GAME GRAPHIC",
+          0.997
+        ],
+        [
+          "IN REAL LIFE.",
+          0.999
+        ],
+        [
+          "WELCOME",
+          1.0
+        ],
+        [
+          "TO THE RUBY",
+          1.0
+        ],
+        [
+          "TOWER, MY LORD",
+          1.0
+        ],
+        [
+          "ALLON.",
+          1.0
+        ]
+      ],
+      "ep32_052.webp": [
+        [
+          "春",
+          0.27
+        ],
+        [
+          "ARGH!!!",
+          0.929
+        ],
+        [
+          "I SWEAR, I'M",
+          0.999
+        ],
+        [
+          "GONNA HEAR AN",
+          0.982
+        ],
+        [
+          "APOLOGY FROM THAT",
+          1.0
+        ],
+        [
+          "WENCH'S MOUTH",
+          1.0
+        ],
+        [
+          "ONE DAY!!!",
+          1.0
+        ],
+        [
+          "OH? LOOK",
+          0.999
+        ],
+        [
+          "WHO IT IS!",
+          1.0
+        ],
+        [
+          "IT'S THE",
+          1.0
+        ],
+        [
+          "SAD EXCUSE OF",
+          1.0
+        ],
+        [
+          "A MAGE WHO GOT",
+          1.0
+        ],
+        [
+          "TOTALLY CRUSHED",
+          1.0
+        ],
+        [
+          "LAST YEAR!",
+          1.0
+        ]
+      ],
+      "ep32_060.webp": [
+        [
+          "SHE GETS",
+          1.0
+        ],
+        [
+          "WEIRDER EVERY",
+          1.0
+        ],
+        [
+          "TIME I SEE HER.",
+          0.986
+        ],
+        [
+          "WHAT SORT OF",
+          0.947
+        ],
+        [
+          "MISUNDERSTANDING",
+          1.0
+        ],
+        [
+          "HAS SHE GOT BREWING",
+          0.986
+        ],
+        [
+          "IN HER HEAD...?",
+          0.983
+        ],
+        [
+          "100",
+          0.645
+        ],
+        [
+          "FREEZE",
+          0.999
+        ],
+        [
+          "BOLE",
+          0.66
+        ],
+        [
+          "UH...",
+          0.999
+        ],
+        [
+          "WHAT?",
+          1.0
+        ],
+        [
+          "DID I DO",
+          0.961
+        ],
+        [
+          "SOMETHING",
+          1.0
+        ],
+        [
+          "WRONG?",
+          1.0
+        ]
+      ],
+      "ep32_066.webp": [
+        [
+          "NICE TO",
+          1.0
+        ],
+        [
+          "MEET YOU.",
+          1.0
+        ],
+        [
+          "NOD",
+          0.998
+        ],
+        [
+          "0",
+          0.675
+        ],
+        [
+          "I DON'T",
+          0.94
+        ],
+        [
+          "RECOGNIZE",
+          1.0
+        ],
+        [
+          "HIM...",
+          0.999
+        ]
+      ],
+      "ep32_071.webp": [
+        [
+          "THE LIBRARY",
+          1.0
+        ],
+        [
+          "YOU ARE LOOKING",
+          0.999
+        ],
+        [
+          "FOR IS ON THE",
+          1.0
+        ],
+        [
+          "38TH FLOOR,",
+          0.999
+        ],
+        [
+          "MY LORD.",
+          1.0
+        ],
+        [
+          "I SHALL",
+          0.997
+        ],
+        [
+          "SEE YOU AT THE",
+          0.997
+        ],
+        [
+          "CONFERENCE.",
+          1.0
+        ],
+        [
+          "THANK YOU FOR",
+          1.0
+        ],
+        [
+          "THE DIRECTIONS.",
+          0.994
+        ]
+      ],
+      "ep32_077.webp": [
+        [
+          "LET'S SEE...",
+          0.991
+        ],
+        [
+          "182",
+          0.604
+        ],
+        [
+          "FWOOM",
+          0.972
+        ],
+        [
+          "RUMMAGE",
+          0.991
+        ],
+        [
+          "RUMMAGE",
+          0.938
+        ],
+        [
+          "FOUND IT.",
+          1.0
+        ]
+      ],
+      "ep32_082.webp": [
+        [
+          "WHAT'S",
+          1.0
+        ],
+        [
+          "ALL THIS",
+          1.0
+        ],
+        [
+          "NOW...?!",
+          0.993
+        ],
+        [
+          "TRANSMIGRANT",
+          1.0
+        ],
+        [
+          "TRIVIATIME!",
+          1.0
+        ],
+        [
+          "WITH EXCELLENT",
+          1.0
+        ],
+        [
+          "SENSORY PERCEPTION,",
+          1.0
+        ],
+        [
+          "ONE CAN BEGIN TO",
+          1.0
+        ],
+        [
+          "GAUGE THE OPPONENT'S",
+          0.978
+        ],
+        [
+          "STRENGTH AFTER",
+          1.0
+        ],
+        [
+          "REACHING FOURTH-TIER.",
+          1.0
+        ],
+        [
+          "I CAN EASILY READ",
+          0.985
+        ],
+        [
+          "ANOTHER MAGE'S",
+          1.0
+        ],
+        [
+          "TIER WITH THIS RING!",
+          0.999
+        ],
+        [
+          "I WAS BORN",
+          0.999
+        ],
+        [
+          "WITH GREAT SENSORY",
+          1.0
+        ],
+        [
+          "PERCEPTION.",
+          1.0
+        ]
+      ]
+    },
+    "rec_only_sec": 12.35
+  },
+  {
+    "engine": "3_ComicTextDetector + en_PP-OCRv5_mobile_rec",
+    "total_sec": 16.39,
+    "sec_per_page": 1.37,
+    "total_lines": 159,
+    "noise_hits": 10,
+    "cjk_hallucinations": 0,
+    "known_bugs_remaining": 0,
+    "key_phrases_ok": "2/4",
+    "pages": {
+      "ep32_006.webp": [
+        [
+          "THE MANA ORE",
+          0.966
+        ],
+        [
+          "THAT CAME WITH",
+          0.998
+        ],
+        [
+          "THE LETTER CONTAINEL",
+          0.983
+        ],
+        [
+          "A FIVE-SECONL",
+          0.988
+        ],
+        [
+          "MOVING IMAGE",
+          0.996
+        ],
+        [
+          "AH.. AAAHHH.",
+          0.879
+        ],
+        [
+          "ORGIVE ME.READ",
+          0.965
+        ],
+        [
+          "THE HOLY LETTER.",
+          0.965
+        ],
+        [
+          "MUSTREADIT.",
+          0.939
+        ],
+        [
+          "COMETOTHE",
+          0.999
+        ],
+        [
+          "HOLY KINGDOM",
+          0.988
+        ],
+        [
+          "REVERE THE",
+          0.977
+        ],
+        [
+          "SACRED MOON",
+          0.979
+        ],
+        [
+          "WITC",
+          0.919
+        ],
+        [
+          "DEMBLE",
+          0.818
+        ],
+        [
+          "8",
+          0.531
+        ],
+        [
+          "AHHH",
+          0.998
+        ],
+        [
+          "WE HAVE",
+          0.971
+        ]
+      ],
+      "ep32_011.webp": [
+        [
+          "HERETICS. WAS FACING",
+          0.957
+        ],
+        [
+          "SEVERE BACKLASH",
+          0.993
+        ],
+        [
+          "ARGH",
+          0.997
+        ],
+        [
+          "THIS MUST BE",
+          0.941
+        ],
+        [
+          "PALATEO'S",
+          1.0
+        ],
+        [
+          "WORK",
+          0.994
+        ],
+        [
+          "MC",
+          0.848
+        ],
+        [
+          "",
+          0.0
+        ],
+        [
+          ":",
+          0.878
+        ],
+        [
+          "HOW COULT",
+          0.911
+        ],
+        [
+          "HE HAVE DEEPER",
+          0.997
+        ],
+        [
+          "CONNECTIONS",
+          0.998
+        ],
+        [
+          "THAN WE DO...?",
+          0.983
+        ],
+        [
+          "2",
+          0.999
+        ]
+      ],
+      "ep32_014.webp": [
+        [
+          "YOU WILL",
+          0.886
+        ],
+        [
+          "NEVER SEE ME",
+          0.996
+        ],
+        [
+          "INVOLVED IN",
+          0.98
+        ],
+        [
+          "POLITICS EVER",
+          0.998
+        ],
+        [
+          "AGAIN",
+          1.0
+        ],
+        [
+          "SO PLEASE",
+          1.0
+        ],
+        [
+          "ANYTHING BU",
+          0.998
+        ],
+        [
+          "The letter Of",
+          0.684
+        ],
+        [
+          "INQUISITION...!",
+          0.885
+        ],
+        [
+          "I",
+          0.408
+        ],
+        [
+          "1",
+          0.445
+        ],
+        [
+          "0",
+          0.329
+        ],
+        [
+          "UH...",
+          0.893
+        ],
+        [
+          "WHAT",
+          0.92
+        ],
+        [
+          "DOES THAT",
+          0.982
+        ],
+        [
+          "HAVE TO DC",
+          0.986
+        ],
+        [
+          "WITH ME?",
+          0.995
+        ]
+      ],
+      "ep32_016.webp": [
+        [
+          "COUNT",
+          0.979
+        ],
+        [
+          "PALATEO IS TRULY",
+          0.986
+        ],
+        [
+          "REMARKABLE...!",
+          0.962
+        ]
+      ],
+      "ep32_027.webp": [
+        [
+          "EVEN IF IT TURNS",
+          0.962
+        ],
+        [
+          "OUT TO BE A TRAP",
+          0.967
+        ],
+        [
+          "IT SHOULD BE EASY",
+          0.969
+        ],
+        [
+          "WORK FOR SOMEONE",
+          0.965
+        ],
+        [
+          "LIKE ME. WHOS BEEN",
+          0.961
+        ],
+        [
+          "EXPLORING DOWN",
+          0.988
+        ],
+        [
+          "TO LEVEL 50",
+          0.963
+        ],
+        [
+          "AND WE",
+          0.971
+        ],
+        [
+          "GET TO KEEP THAT",
+          0.919
+        ],
+        [
+          "MONEY EVEN IF",
+          0.994
+        ],
+        [
+          "WE FAIL",
+          0.921
+        ]
+      ],
+      "ep32_045.webp": [
+        [
+          "THE CENTRAL",
+          0.947
+        ],
+        [
+          "TOWER LOOKS",
+          1.0
+        ],
+        [
+          "ESPECIALLY TALI",
+          0.95
+        ],
+        [
+          "LWASN\")",
+          0.838
+        ],
+        [
+          "EXPECTINC",
+          0.966
+        ],
+        [
+          "IT TO BE A",
+          0.997
+        ],
+        [
+          "SKYSCRAPER",
+          0.997
+        ],
+        [
+          "HONESTLY, IT'S",
+          0.969
+        ],
+        [
+          "KINDA COOL SEEING",
+          0.99
+        ],
+        [
+          "A GAME GRAPHIC",
+          0.999
+        ],
+        [
+          "IN REAL LIFE",
+          0.978
+        ],
+        [
+          "WELCOME",
+          1.0
+        ],
+        [
+          "TO THE RUB)",
+          0.929
+        ],
+        [
+          "TOWER. MY LORD",
+          0.974
+        ],
+        [
+          "ALLON",
+          1.0
+        ]
+      ],
+      "ep32_052.webp": [
+        [
+          "VRCH!!",
+          0.775
+        ],
+        [
+          "I SWEAR. I'N",
+          0.968
+        ],
+        [
+          "GONNA HEAR AN",
+          0.999
+        ],
+        [
+          "APOLOGY FROM THAI",
+          0.962
+        ],
+        [
+          "WENCH'S MOUTH",
+          0.992
+        ],
+        [
+          "ONE DAYM",
+          0.964
+        ],
+        [
+          "OH? LOOK",
+          0.992
+        ],
+        [
+          "WHO IT IS!",
+          0.975
+        ],
+        [
+          "T'S THE",
+          0.996
+        ],
+        [
+          "SAD EXCUSE OF",
+          0.942
+        ],
+        [
+          "A MAGE WHO GOT",
+          0.996
+        ],
+        [
+          "TOTALLY CRUSHED",
+          0.989
+        ],
+        [
+          "LAST YEAR!",
+          0.998
+        ]
+      ],
+      "ep32_060.webp": [
+        [
+          "SHE GETS",
+          0.987
+        ],
+        [
+          "WEIRDER EVERS",
+          0.961
+        ],
+        [
+          "TIME LSEE HER",
+          0.957
+        ],
+        [
+          "WHAT SORT OF",
+          0.961
+        ],
+        [
+          "MISUNDERSTANDING",
+          0.998
+        ],
+        [
+          "HASISHE GOTBREWING",
+          0.974
+        ],
+        [
+          "INHER HEAD..?",
+          0.936
+        ],
+        [
+          "HV",
+          0.785
+        ],
+        [
+          "REFZI",
+          0.835
+        ],
+        [
+          "",
+          0.0
+        ],
+        [
+          "UH..",
+          0.999
+        ],
+        [
+          "WHAT",
+          0.998
+        ],
+        [
+          "DIDLDC",
+          0.967
+        ],
+        [
+          "SOMETHING",
+          0.998
+        ],
+        [
+          "WRONG?",
+          0.916
+        ]
+      ],
+      "ep32_066.webp": [
+        [
+          "NICE TO",
+          1.0
+        ],
+        [
+          "MEET YOU",
+          0.997
+        ],
+        [
+          "NOD",
+          0.821
+        ],
+        [
+          "I DON'T",
+          0.89
+        ],
+        [
+          "RECOGNIZE",
+          0.986
+        ],
+        [
+          "HIM..",
+          0.986
+        ]
+      ],
+      "ep32_071.webp": [
+        [
+          "THE LIBRARY",
+          0.999
+        ],
+        [
+          "YOU ARE LOOKINC",
+          0.922
+        ],
+        [
+          "FOR IS ON THE",
+          0.996
+        ],
+        [
+          "38TH FLOOR",
+          0.996
+        ],
+        [
+          "MY LORD",
+          0.953
+        ],
+        [
+          "I SHALL",
+          0.886
+        ],
+        [
+          "SEE YOU AT THE",
+          0.957
+        ],
+        [
+          "CONFERENCE.",
+          0.997
+        ],
+        [
+          "THANK YOU FOR",
+          0.983
+        ],
+        [
+          "THE DIRECTIONS",
+          0.997
+        ]
+      ],
+      "ep32_077.webp": [
+        [
+          "LET'S SEE...",
+          0.913
+        ],
+        [
+          "5",
+          0.195
+        ],
+        [
+          "ce",
+          0.203
+        ],
+        [
+          "WOON",
+          0.91
+        ],
+        [
+          "cioreEae",
+          0.328
+        ],
+        [
+          "",
+          0.0
+        ],
+        [
+          "",
+          0.0
+        ],
+        [
+          "BSBU",
+          0.458
+        ],
+        [
+          "VMMAGt",
+          0.628
+        ],
+        [
+          "VMMAGE",
+          0.877
+        ],
+        [
+          "FOUND IT",
+          0.983
+        ]
+      ],
+      "ep32_082.webp": [
+        [
+          "NHAT\"S",
+          0.928
+        ],
+        [
+          "ALTTHIS",
+          0.871
+        ],
+        [
+          "NOW 2",
+          0.878
+        ],
+        [
+          "TRANSMIGRANT",
+          0.987
+        ],
+        [
+          "TRMATIME",
+          0.959
+        ],
+        [
+          "GRVI",
+          0.652
+        ],
+        [
+          "20",
+          0.637
+        ],
+        [
+          "• . . . . . . . . . . . . . . . . . . .",
+          0.808
+        ],
+        [
+          "• • . . . . • • •",
+          0.719
+        ],
+        [
+          "WITH EXCELLENT",
+          0.954
+        ],
+        [
+          "SENSORY PERCEPTION",
+          0.999
+        ],
+        [
+          ".",
+          0.964
+        ],
+        [
+          "2",
+          0.433
+        ],
+        [
+          "ONE CAN BEGIN TO",
+          0.996
+        ],
+        [
+          "GAUGE THE OPPONENT'S",
+          0.976
+        ],
+        [
+          "STRENGTH AFTER",
+          0.996
+        ],
+        [
+          "REACHING FOURTH-TIER",
+          0.998
+        ],
+        [
+          ".................",
+          0.923
+        ],
+        [
+          "I CAN EASILY REAL",
+          0.93
+        ],
+        [
+          "ANOTHER MAGE'S",
+          0.978
+        ],
+        [
+          "TIER WITH THIS RING!",
+          0.962
+        ],
+        [
+          "I WAS BORN",
+          0.921
+        ],
+        [
+          "WITH GREAT SENSORY",
+          0.983
+        ],
+        [
+          "PERCEPTION",
+          0.996
+        ],
+        [
+          "—",
+          0.595
+        ],
+        [
+          "L",
+          0.671
+        ]
+      ]
+    },
+    "det_sec": 13.74,
+    "rec_only_sec": 2.65
+  },
+  {
+    "engine": "4_ComicTextDetector + PP-OCRv6_med_rec",
+    "total_sec": 27.43,
+    "sec_per_page": 2.29,
+    "total_lines": 159,
+    "noise_hits": 12,
+    "cjk_hallucinations": 1,
+    "known_bugs_remaining": 1,
+    "key_phrases_ok": "3/4",
+    "pages": {
+      "ep32_006.webp": [
+        [
+          "THE MANA ORE",
+          0.982
+        ],
+        [
+          "THAT CAME WITH",
+          0.989
+        ],
+        [
+          "THE LETTER CONTAINEL",
+          0.967
+        ],
+        [
+          "A FIVE-SECOND",
+          0.962
+        ],
+        [
+          "MOVINGIMAGE",
+          0.992
+        ],
+        [
+          "AH... AAAHHH....",
+          0.949
+        ],
+        [
+          "FORGIVE ME... READ",
+          0.941
+        ],
+        [
+          "THE HOLY LETTER..",
+          0.976
+        ],
+        [
+          "MUST.READ IT..",
+          0.862
+        ],
+        [
+          "COMETOTHE",
+          1.0
+        ],
+        [
+          "HOLY KINGDOM",
+          0.969
+        ],
+        [
+          "REVERETHE",
+          1.0
+        ],
+        [
+          "SACRED MOON",
+          0.952
+        ],
+        [
+          "WITCH",
+          0.993
+        ],
+        [
+          "REMBLE",
+          0.989
+        ],
+        [
+          "80",
+          0.729
+        ],
+        [
+          "AHHH",
+          1.0
+        ],
+        [
+          "WEHAVE",
+          0.952
+        ]
+      ],
+      "ep32_011.webp": [
+        [
+          "HERETICS. WAS FACING",
+          0.97
+        ],
+        [
+          "SEVERE BACKLASH",
+          0.984
+        ],
+        [
+          "ARGH",
+          1.0
+        ],
+        [
+          "THIS MUST BE",
+          0.909
+        ],
+        [
+          "PALATEO'S",
+          0.985
+        ],
+        [
+          "WORK..!",
+          0.881
+        ],
+        [
+          "Mt",
+          0.955
+        ],
+        [
+          "ol",
+          0.52
+        ],
+        [
+          "0",
+          0.502
+        ],
+        [
+          "HOW COULI",
+          0.958
+        ],
+        [
+          "HE HAVE DEEPER",
+          0.984
+        ],
+        [
+          "CONNECTIONS",
+          0.998
+        ],
+        [
+          "THAN WE DO...?",
+          0.956
+        ],
+        [
+          "2",
+          0.999
+        ]
+      ],
+      "ep32_014.webp": [
+        [
+          "YOU WILL",
+          0.988
+        ],
+        [
+          "NEVER SEE ME",
+          0.994
+        ],
+        [
+          "INVOLVED IN",
+          0.997
+        ],
+        [
+          "POLITICS EVER",
+          0.999
+        ],
+        [
+          "AGAIN",
+          1.0
+        ],
+        [
+          "SO PLEASE",
+          0.981
+        ],
+        [
+          "ANYTHING BUT",
+          0.998
+        ],
+        [
+          "THE LETTER OF",
+          0.989
+        ],
+        [
+          "INQUISITION...",
+          0.964
+        ],
+        [
+          "1",
+          0.768
+        ],
+        [
+          "1",
+          0.808
+        ],
+        [
+          "0",
+          0.934
+        ],
+        [
+          "UH...",
+          0.911
+        ],
+        [
+          "WHAT",
+          0.982
+        ],
+        [
+          "DOES THAT",
+          0.986
+        ],
+        [
+          "HAVE TO DC",
+          0.965
+        ],
+        [
+          "WITH ME?",
+          0.96
+        ]
+      ],
+      "ep32_016.webp": [
+        [
+          "COUNT",
+          0.999
+        ],
+        [
+          "PALATEO IS TRULY",
+          0.987
+        ],
+        [
+          "REMARKABLE...!",
+          0.974
+        ]
+      ],
+      "ep32_027.webp": [
+        [
+          "EVEN IF IT TURNS",
+          0.979
+        ],
+        [
+          "OUT TO BE A TRAP",
+          0.962
+        ],
+        [
+          "IT SHOULD BE EASY",
+          0.973
+        ],
+        [
+          "WORK FOR SOMEONE",
+          0.985
+        ],
+        [
+          "LIKE ME., WHO’S BEEN",
+          0.921
+        ],
+        [
+          "EXPLORING DOWN",
+          0.988
+        ],
+        [
+          "TO LEVEL 50",
+          0.982
+        ],
+        [
+          "AND WE",
+          0.997
+        ],
+        [
+          "GET TO KEEP THAT",
+          0.994
+        ],
+        [
+          "MONEY EVEN IF",
+          0.986
+        ],
+        [
+          "WE FAIL",
+          0.931
+        ]
+      ],
+      "ep32_045.webp": [
+        [
+          "THE CENTRAL",
+          0.997
+        ],
+        [
+          "TOWER LOOKS",
+          0.995
+        ],
+        [
+          "ESPECIALLY TALL",
+          0.991
+        ],
+        [
+          "IWASN1",
+          0.839
+        ],
+        [
+          "EXPECTING",
+          0.977
+        ],
+        [
+          "IT TO BE A",
+          0.974
+        ],
+        [
+          "SKYSCRAPER",
+          1.0
+        ],
+        [
+          "HONESTLY, IT'S",
+          0.998
+        ],
+        [
+          "KINDA COOL SEEING",
+          0.974
+        ],
+        [
+          "A GAME GRAPHIC",
+          0.996
+        ],
+        [
+          "IN REAL LIFE",
+          0.987
+        ],
+        [
+          "WELCOME",
+          1.0
+        ],
+        [
+          "TO THE RUBY",
+          0.919
+        ],
+        [
+          "TOWER, MY LORD",
+          0.972
+        ],
+        [
+          "ALLON",
+          1.0
+        ]
+      ],
+      "ep32_052.webp": [
+        [
+          "ARGH!!",
+          0.999
+        ],
+        [
+          "I SWEAR, I'N",
+          0.953
+        ],
+        [
+          "GONNA HEAR AN",
+          0.976
+        ],
+        [
+          "APOLOGY FROM THAT",
+          0.992
+        ],
+        [
+          "WENCH'S MOUTH",
+          0.997
+        ],
+        [
+          "ONE DAY!!!",
+          0.979
+        ],
+        [
+          "OH? LOOK",
+          0.99
+        ],
+        [
+          "WHO IT IS!",
+          0.984
+        ],
+        [
+          "T'S THE",
+          0.949
+        ],
+        [
+          "SAD EXCUSE OF",
+          0.996
+        ],
+        [
+          "A MAGE WHO GOT",
+          0.996
+        ],
+        [
+          "TOTALLY CRUSHED",
+          0.998
+        ],
+        [
+          "LAST YEAR!",
+          0.994
+        ]
+      ],
+      "ep32_060.webp": [
+        [
+          "SHE GETS",
+          0.992
+        ],
+        [
+          "WEIRDER EVERY",
+          0.983
+        ],
+        [
+          "TIME LSEE HER",
+          0.965
+        ],
+        [
+          "WHAT SORT OF",
+          0.991
+        ],
+        [
+          "MISUNDERSTANDING",
+          1.0
+        ],
+        [
+          "HASISHE GOT BREWING",
+          0.982
+        ],
+        [
+          "IN HER HEAD...?",
+          0.986
+        ],
+        [
+          "HV",
+          0.915
+        ],
+        [
+          "REEZE",
+          0.891
+        ],
+        [
+          "4",
+          0.373
+        ],
+        [
+          "UH..",
+          0.977
+        ],
+        [
+          "WHAT?",
+          0.919
+        ],
+        [
+          "DID LDC",
+          0.98
+        ],
+        [
+          "SOMETHING",
+          0.999
+        ],
+        [
+          "WRONG?",
+          0.988
+        ]
+      ],
+      "ep32_066.webp": [
+        [
+          "NICE TO",
+          0.997
+        ],
+        [
+          "MEET YOU",
+          0.988
+        ],
+        [
+          "VOD",
+          0.977
+        ],
+        [
+          "LDON'T",
+          0.933
+        ],
+        [
+          "RECOGNIZE",
+          0.983
+        ],
+        [
+          "HIM..",
+          0.988
+        ]
+      ],
+      "ep32_071.webp": [
+        [
+          "THE LIBRARY",
+          0.999
+        ],
+        [
+          "YOU ARE LOOKING",
+          0.936
+        ],
+        [
+          "FOR IS ON THE",
+          0.997
+        ],
+        [
+          "38TH FLOOR",
+          0.999
+        ],
+        [
+          "MY LORD",
+          0.986
+        ],
+        [
+          "I SHALL",
+          0.977
+        ],
+        [
+          "SEE YOU AT THE",
+          0.998
+        ],
+        [
+          "CONFERENCE.",
+          0.998
+        ],
+        [
+          "THANK YOU FOR",
+          0.996
+        ],
+        [
+          "THE DIRECTIONS",
+          0.994
+        ]
+      ],
+      "ep32_077.webp": [
+        [
+          "LET'S SEE..",
+          0.989
+        ],
+        [
+          "8",
+          0.83
+        ],
+        [
+          "cc",
+          0.281
+        ],
+        [
+          "WOO",
+          0.999
+        ],
+        [
+          "BWocworerecom",
+          0.342
+        ],
+        [
+          "8B0du0",
+          0.252
+        ],
+        [
+          "nsncosmatrecg",
+          0.552
+        ],
+        [
+          "SBU",
+          0.556
+        ],
+        [
+          "RVMMAGE",
+          0.839
+        ],
+        [
+          "RUMMAGE",
+          0.994
+        ],
+        [
+          "FOUND IT",
+          0.99
+        ]
+      ],
+      "ep32_082.webp": [
+        [
+          "WHAT'S",
+          0.999
+        ],
+        [
+          "ALL THIS",
+          0.953
+        ],
+        [
+          "NOW?",
+          0.932
+        ],
+        [
+          "TRANSMIGRANT",
+          1.0
+        ],
+        [
+          "TRIVIATIME!",
+          0.995
+        ],
+        [
+          "GRIVI",
+          0.875
+        ],
+        [
+          "01",
+          0.358
+        ],
+        [
+          "•••••••••• •• •• •••••",
+          0.662
+        ],
+        [
+          "● • • •• • • ••",
+          0.661
+        ],
+        [
+          "WITH EXCELLENT",
+          0.998
+        ],
+        [
+          "SENSORY PERCEPTION",
+          0.986
+        ],
+        [
+          ".",
+          0.379
+        ],
+        [
+          "00",
+          0.329
+        ],
+        [
+          "ONE CAN BEGIN TO",
+          0.951
+        ],
+        [
+          "GAUGE THE OPPONENT'S",
+          0.99
+        ],
+        [
+          "STRENGTH AFTER",
+          0.996
+        ],
+        [
+          "REACHING FOURTH-TIER",
+          0.992
+        ],
+        [
+          "●•••••••••••••••.",
+          0.403
+        ],
+        [
+          "I CAN EASILY READ",
+          0.932
+        ],
+        [
+          "ANOTHER MAGE'S",
+          0.974
+        ],
+        [
+          "TIERWITHTHISRING",
+          0.999
+        ],
+        [
+          "I WAS BORN",
+          0.933
+        ],
+        [
+          "WITH GREAT SENSORY",
+          0.995
+        ],
+        [
+          "PERCEPTION.",
+          0.991
+        ],
+        [
+          "一",
+          0.253
+        ],
+        [
+          "N",
+          0.84
+        ]
+      ]
+    },
+    "det_sec": 13.74,
+    "rec_only_sec": 13.69
+  },
+  {
+    "engine": "5_ComicTextDetector + mit48pxctc_ocr (4pg)",
+    "total_sec": 97.08,
+    "sec_per_page": 97.08,
+    "total_lines": 15,
+    "noise_hits": 0,
+    "cjk_hallucinations": 0,
+    "known_bugs_remaining": 0,
+    "key_phrases_ok": "0/1",
+    "pages": {
+      "ep32_045.webp": [
+        [
+          "THE CENTRA",
+          0.999
+        ],
+        [
+          "TOWER LOOK",
+          0.998
+        ],
+        [
+          "ESPECIALLY TAL",
+          0.968
+        ],
+        [
+          "IWASN",
+          0.899
+        ],
+        [
+          "FXPFCTIN",
+          0.908
+        ],
+        [
+          "ITTO BF",
+          0.806
+        ],
+        [
+          "KYSCRAPF",
+          0.951
+        ],
+        [
+          "HONESTLY, IT",
+          0.992
+        ],
+        [
+          "KINDA COOLSEEIN",
+          0.928
+        ],
+        [
+          "A GAME GRAPH",
+          0.995
+        ],
+        [
+          "IN REALLIF",
+          0.985
+        ],
+        [
+          "WELCOME",
+          0.84
+        ],
+        [
+          "TO THE RUB",
+          0.98
+        ],
+        [
+          "TOWER. MY LOR",
+          0.94
+        ],
+        [
+          "ALLON",
+          0.939
+        ]
+      ]
+    },
+    "rec_only_sec": 95.93
+  }
+]

@@ -99,6 +99,7 @@ export function StudioSpace({
   const [pipelineLang, setPipelineLang] = useState<PipelineLang>(normalizePipelineLang(savedPrefs.pipelineLang, 'auto'));
   const [selectedGlossary, setSelectedGlossary] = useState<string>('');
   const [smartStitch, setSmartStitch] = useState<boolean>(savedPrefs.smartStitch !== undefined ? Boolean(savedPrefs.smartStitch) : true);
+  const [autoGlossary, setAutoGlossary] = useState<boolean>(savedPrefs.autoGlossary !== undefined ? Boolean(savedPrefs.autoGlossary) : false);
   const [overwriteManualEdits, setOverwriteManualEdits] = useState<boolean>(false);
   const [editorFlaggedOnly, setEditorFlaggedOnly] = useState<boolean>(false);
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState<boolean>(false);
@@ -197,6 +198,7 @@ export function StudioSpace({
         JSON.stringify({
           pipelineLang,
           smartStitch,
+          autoGlossary,
           showArabic,
           readingWidthPct,
           gapless,
@@ -208,7 +210,7 @@ export function StudioSpace({
     } catch {
       // ignore quota errors
     }
-  }, [pipelineLang, smartStitch, showArabic, readingWidthPct, gapless, autoScrollSpeed, readerBg, readerBrightness]);
+  }, [pipelineLang, smartStitch, autoGlossary, showArabic, readingWidthPct, gapless, autoScrollSpeed, readerBg, readerBrightness]);
 
   // Single-page, editor page cursor, and lightbox cursor
   const [activePageIdx, setActivePageIdx] = useState(0);
@@ -379,6 +381,7 @@ export function StudioSpace({
         flagged_only: Boolean(opts.flagged_only),
         bypass_tm_cache: Boolean(opts.bypass_tm_cache || opts.flagged_only),
         repair_from_prev: Boolean(opts.repair_from_prev),
+        auto_glossary: autoGlossary,
       };
 
       try {
@@ -502,7 +505,7 @@ export function StudioSpace({
         onNotify('Failed to start pipeline', err instanceof Error ? err.message : 'Unknown error', 'error');
       }
     },
-    [chapter, detail?.images.length, hasUnsavedEdits, onLog, onNotify, onRefreshCaptures, onUpdateDetail, overwriteManualEdits, pipelineLang, selectedGlossary, smartStitch]
+    [chapter, detail?.images.length, hasUnsavedEdits, onLog, onNotify, onRefreshCaptures, onUpdateDetail, overwriteManualEdits, pipelineLang, selectedGlossary, smartStitch, autoGlossary]
   );
 
   const runPipeline = useCallback(
@@ -769,6 +772,8 @@ export function StudioSpace({
         glossarySeriesList={glossarySeriesList}
         smartStitch={smartStitch}
         onChangeSmartStitch={setSmartStitch}
+        autoGlossary={autoGlossary}
+        onChangeAutoGlossary={setAutoGlossary}
         overwriteManualEdits={overwriteManualEdits}
         onChangeOverwriteManualEdits={setOverwriteManualEdits}
         totalManualEdits={totalManualEdits}

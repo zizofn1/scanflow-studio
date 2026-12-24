@@ -125,18 +125,94 @@ def _read_existing_glossary_sync(series: str, is_priv_site: bool) -> tuple[Path,
 
 @router.post("/api/glossaries/{series}/auto")
 async def auto_generate_glossary(series: str, payload: dict):
-    """Use llama-server to automatically extract character names, terms, and gender hints from a chapter."""
+    """Extract character names, terms, and gender hints using Qwen3-4B -> Hy-MT3 (or fallback LLM)."""
+    from core.glossary_extractor import extract_glossary_for_chapters
+    from core.llama_manager import find_ner_model_path
+    from core.pipeline.progress import is_any_pipeline_job_active
+
+    if is_any_pipeline_job_active():
+        raise HTTPException(
+            status_code=409,
+            detail="Un pipeline est déjà en cours — impossible de lancer l'extraction du glossaire.",
+        )
+
+    raw_folders = payload.get("folders")
+    folder_list: list[str] = []
+    if isinstance(raw_folders, list):
+        folder_list = [str(f).strip() for f in raw_folders if str(f).strip()]
     folder = (payload.get("folder") or "").strip()
-    if not folder:
+    if folder and folder not in folder_list:
+        folder_list.insert(0, folder)
+    if not folder_list:
         raise HTTPException(status_code=400, detail="Missing 'folder' in request body")
-    meta, pages = await asyncio.to_thread(_read_glossary_auto_inputs_sync, folder)
-    is_priv_site = is_private_site(meta.get("url", ""), meta.get("title", "") + " " + folder)
-    if not pages:
+    primary_folder = folder_list[0]
+
+    chapter_batches: list[tuple[str, list[dict]]] = []
+    is_priv_site = False
+    primary_lang = str(payload.get("lang") or "en").strip().lower() or "en"
+    for f_name in folder_list:
+        meta, pages = await asyncio.to_thread(_read_glossary_auto_inputs_sync, f_name)
+        if is_private_site(meta.get("url", ""), meta.get("title", "") + " " + f_name):
+            is_priv_site = True
+        if not pages:
+            continue
+        if f_name == primary_folder and meta.get("lang"):
+            primary_lang = str(meta.get("lang")).strip().lower()
+        bubbles: list[dict] = []
+        for pg in pages:
+            for b in pg.get("bubbles", []):
+                if isinstance(b, dict):
+                    bubbles.append(b)
+        if bubbles:
+            chapter_batches.append((f_name, bubbles))
+
+    if not chapter_batches:
         raise HTTPException(status_code=400, detail="Run OCR on this chapter first before generating a glossary.")
 
+    p, is_priv, existing, general_keys = await asyncio.to_thread(_read_existing_glossary_sync, series, is_priv_site)
+    out_series = f"private:{p.stem}" if is_priv else p.stem
+
+    # Preferred path: two-stage Qwen3-4B NER -> Hy-MT3 chained Arabic translation
+    if find_ner_model_path() is not None:
+        merged_existing: Dict[str, Any] = {}
+        if isinstance(existing, dict):
+            merged_existing.update(tr.normalize_glossary_dict(existing))
+        for gk in general_keys:
+            if gk not in merged_existing:
+                merged_existing[gk] = {"ar": "", "type": "title", "gender": "N/A"}
+
+        try:
+            ext_res = await asyncio.to_thread(
+                extract_glossary_for_chapters,
+                out_series,
+                chapter_batches,
+                merged_existing,
+                lang=primary_lang,
+                persist_quarantine=False,
+                hy_mt_url=LLAMA_SERVER_URL,
+            )
+        except Exception as e:
+            raise HTTPException(status_code=503, detail=f"Glossary extractor failed: {e}")
+
+        draft_entries = ext_res.get("draft_entries") or {}
+        return {
+            "ok": True,
+            "draft": True,
+            "engine": "qwen3_hymt3",
+            "series": out_series,
+            "folder": primary_folder,
+            "added": len(draft_entries),
+            "count": len(existing),
+            "quarantined_count": int(ext_res.get("quarantined_count") or 0),
+            "draft_entries": draft_entries,
+            "existing_entries": existing,
+            "private": is_priv,
+        }
+
+    # Graceful fallback when Qwen3-4B GGUF is not installed in models/
     lines = []
-    for p in pages:
-        for b in p.get("bubbles", []):
+    for _label, bubbles in chapter_batches:
+        for b in bubbles:
             src = (b.get("text") or "").strip()
             if len(src) >= 2:
                 lines.append(src)
@@ -144,13 +220,15 @@ async def auto_generate_glossary(series: str, payload: dict):
         return {
             "ok": True,
             "draft": True,
-            "series": series,
-            "folder": folder,
+            "engine": "fallback_llm",
+            "series": out_series,
+            "folder": primary_folder,
             "added": 0,
-            "count": 0,
+            "count": len(existing),
+            "quarantined_count": 0,
             "draft_entries": {},
-            "existing_entries": {},
-            "private": is_priv_site,
+            "existing_entries": existing,
+            "private": is_priv,
         }
 
     sample_block = "\n".join(lines[:90])
@@ -186,7 +264,6 @@ async def auto_generate_glossary(series: str, payload: dict):
         except Exception:
             extracted = {}
 
-    p, is_priv, existing, general_keys = await asyncio.to_thread(_read_existing_glossary_sync, series, is_priv_site)
     draft_entries: Dict[str, Any] = {}
     for k, v in extracted.items():
         k_clean = str(k).strip()
@@ -196,14 +273,15 @@ async def auto_generate_glossary(series: str, payload: dict):
             draft_entries[k_clean] = {"ar": str(v["ar"]).strip(), "gender": str(v.get("gender", "neutral")).lower()}
         elif isinstance(v, str) and v.strip():
             draft_entries[k_clean] = {"ar": v.strip(), "gender": "neutral"}
-    out_series = f"private:{p.stem}" if is_priv else p.stem
     return {
         "ok": True,
         "draft": True,
+        "engine": "fallback_llm",
         "series": out_series,
-        "folder": folder,
+        "folder": primary_folder,
         "added": len(draft_entries),
         "count": len(existing),
+        "quarantined_count": 0,
         "draft_entries": draft_entries,
         "existing_entries": existing,
         "private": is_priv,
