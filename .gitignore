@@ -1,18 +1,29 @@
+# Local data, vault & decrypted exports
 data/
-colab/
-models/
-models_ov/
-ocr-env/
-node_modules/
-frontend/dist/
 output/
+decrypted_patron_of_villains/
+The_Patron_Of_Villains_*.json
+glossaries/private/
 client_secret_*.json
 .vault_key
 *.sflow
 tm_cache.json
+_trash/
+
+# Models & notebooks
+models/
+models_ov/
+*.gguf
+colab/
+
+# Environments, dependencies & build outputs
+.venv/
+ocr-env/
+node_modules/
+frontend/dist/
+
+# Caches & logs
 __pycache__/
 *.pyc
-_trash/
 .pytest_cache/
-glossaries/private/
-colab/data/
+*.log
