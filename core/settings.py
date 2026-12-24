@@ -23,9 +23,9 @@ LLM_PROFILES: Dict[str, Dict[str, Any]] = {
     "turbo": {
         "id": "turbo",
         "label": "Turbo (1.8B Q4_K_M)",
-        "model_name": "Hy-MT3-1.8B-MangaAR-Q4_K_M.gguf",
-        "model_path": "models/Hy-MT3-1.8B-MangaAR-Q4_K_M.gguf",
-        "fallback_model_path": "models/Hy-MT3-1.8B-MangaAR-Q8_0.gguf",
+        "model_name": "Hy-MT3-1.8B-MangaAR-v2-Q4_K_M.gguf",
+        "model_path": "models/Hy-MT3-1.8B-MangaAR-v2-Q4_K_M.gguf",
+        "fallback_model_path": "models/Hy-MT3-1.8B-MangaAR-Q4_K_M.gguf",
         "slots": 2,
         "ctx_size": 3072,
         "description": "Rapide · Léger en RAM · 1.8B Q4_K_M",
@@ -33,9 +33,9 @@ LLM_PROFILES: Dict[str, Dict[str, Any]] = {
     "q8": {
         "id": "q8",
         "label": "Équilibré (1.8B Q8_0)",
-        "model_name": "Hy-MT3-1.8B-MangaAR-Q8_0.gguf",
-        "model_path": "models/Hy-MT3-1.8B-MangaAR-Q8_0.gguf",
-        "fallback_model_path": "models/Hy-MT3-1.8B-MangaAR-Q4_K_M.gguf",
+        "model_name": "Hy-MT3-1.8B-MangaAR-v2-Q8_0.gguf",
+        "model_path": "models/Hy-MT3-1.8B-MangaAR-v2-Q8_0.gguf",
+        "fallback_model_path": "models/Hy-MT3-1.8B-MangaAR-Q8_0.gguf",
         "slots": 2,
         "ctx_size": 3072,
         "description": "Précision améliorée · 1.8B Q8_0",
@@ -43,9 +43,9 @@ LLM_PROFILES: Dict[str, Dict[str, Any]] = {
     "quality": {
         "id": "quality",
         "label": "Qualité (7B Q4_K_M)",
-        "model_name": "Hy-MT3-7B-MangaAR-Q4_K_M.gguf",
-        "model_path": "models/Hy-MT3-7B-MangaAR-Q4_K_M.gguf",
-        "fallback_model_path": "",
+        "model_name": "Hy-MT3-7B-MangaAR-v2-Q4_K_M.gguf",
+        "model_path": "models/Hy-MT3-7B-MangaAR-v2-Q4_K_M.gguf",
+        "fallback_model_path": "models/Hy-MT3-7B-MangaAR-Q4_K_M.gguf",
         "slots": 2,
         "ctx_size": 3072,
         "description": "Qualité supérieure · Plus lourd en RAM · 7B Q4_K_M",
@@ -374,6 +374,7 @@ def get_profiles_info() -> Dict[str, Dict[str, Any]]:
             size_bytes = fallback.stat().st_size
         info[pid] = {
             **profile,
+            "model_name": Path(resolved).name if resolved else profile["model_name"],
             "available": available,
             "resolved_path": resolved,
             "size_bytes": size_bytes,

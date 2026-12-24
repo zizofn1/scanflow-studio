@@ -99,8 +99,11 @@ def test_detect_profile_and_build_llama_args(monkeypatch):
     monkeypatch.setattr(core_settings, "_detect_hardware_specs", lambda: (2, 4, 8.0))
 
     assert core_settings.detect_profile_from_model_path("models/Hy-MT3-1.8B-MangaAR-Q4_K_M.gguf") == "turbo"
+    assert core_settings.detect_profile_from_model_path("models/Hy-MT3-1.8B-MangaAR-v2-Q4_K_M.gguf") == "turbo"
     assert core_settings.detect_profile_from_model_path("models/Hy-MT3-1.8B-MangaAR-Q8_0.gguf") == "q8"
+    assert core_settings.detect_profile_from_model_path("models/Hy-MT3-1.8B-MangaAR-v2-Q8_0.gguf") == "q8"
     assert core_settings.detect_profile_from_model_path("models/Hy-MT3-7B-MangaAR-Q4_K_M.gguf") == "quality"
+    assert core_settings.detect_profile_from_model_path("models/Hy-MT3-7B-MangaAR-v2-Q4_K_M.gguf") == "quality"
     assert core_settings.detect_profile_from_model_path("") is None
 
     def _flag_val(args, flag):
