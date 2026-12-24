@@ -33,6 +33,7 @@ import {
   fetchSeriesFlagged,
   getChapterExportUrl,
   getSeriesExportUrl,
+  resetCapturePipeline,
   startPipelineJob,
   subscribeToPipelineJob,
   syncCaptureToDrive,
@@ -53,6 +54,11 @@ import {
   type ExtChaptersPhase,
 } from '../../utils/extensionBridge';
 import { toConcretePipelineLang } from '../../utils/lang';
+import {
+  decideAutoAllAction,
+  inspectChapterForAutoAll,
+  type AutoAllPreflightInfo,
+} from '../../utils/pipelinePreflight';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { RemoteChapters } from './RemoteChapters';
 
@@ -118,6 +124,11 @@ export function SeriesDetail({
   const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<string | null>(null);
   const [confirmRepairChapter, setConfirmRepairChapter] = useState<CaptureSummary | null>(null);
   const [repairBusyFolder, setRepairBusyFolder] = useState<string | null>(null);
+  const [autoAllChapter, setAutoAllChapter] = useState<{
+    chapter: CaptureSummary;
+    preflight: AutoAllPreflightInfo;
+  } | null>(null);
+  const [autoAllResetBusy, setAutoAllResetBusy] = useState(false);
   const repairUnsubRef = useRef<(() => void) | null>(null);
   const [driveSyncFolder, setDriveSyncFolder] = useState<string | null>(null);
   const [driveMsg, setDriveMsg] = useState<Record<string, string>>({});
@@ -1011,7 +1022,14 @@ export function SeriesDetail({
 
                     <button
                       type="button"
-                      onClick={() => onOpenChapter(chapter, true)}
+                      onClick={() => {
+                        const preflight = inspectChapterForAutoAll(chapter);
+                        if (decideAutoAllAction(preflight) === 'run_immediately') {
+                          onOpenChapter(chapter, true);
+                          return;
+                        }
+                        setAutoAllChapter({ chapter, preflight });
+                      }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600/10 dark:bg-indigo-500/15 hover:bg-indigo-600/20 dark:hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 transition-colors whitespace-nowrap"
                     >
                       <Play className="h-3 w-3 fill-current" aria-hidden="true" />
@@ -1162,6 +1180,89 @@ export function SeriesDetail({
           </div>
         )}
       </section>
+
+      <ConfirmDialog
+        open={autoAllChapter !== null}
+        title={
+          autoAllChapter?.preflight.state === 'completed'
+            ? 'Chapitre déjà traduit'
+            : 'Progression existante détectée'
+        }
+        description="Choisissez de continuer à partir de la progression actuelle ou de recommencer depuis le début (les images brutes, cover.* et les métadonnées du chapitre sont préservées)."
+        confirmLabel="Continuer"
+        secondaryLabel={autoAllResetBusy ? 'Réinitialisation...' : 'Recommencer depuis le début'}
+        secondaryVariant="warning"
+        cancelLabel="Annuler"
+        variant="default"
+        busy={autoAllResetBusy}
+        onConfirm={() => {
+          const target = autoAllChapter?.chapter;
+          setAutoAllChapter(null);
+          if (!target) return;
+          void (async () => {
+            try {
+              await startPipelineJob({
+                folder: target.folder,
+                lang: toConcretePipelineLang(target.lang || series.lang),
+                series: target.series || series.name,
+                auto_stitch: true,
+                run_ocr: true,
+                run_translate: true,
+                run_typeset: true,
+                stream_pages: true,
+                resume: true,
+                ctx_window: 1,
+              });
+              onOpenChapter(target, false);
+            } catch (err) {
+              onNotify?.(
+                'Erreur Auto All',
+                err instanceof Error ? err.message : 'Impossible de reprendre le chapitre.',
+                'error'
+              );
+            }
+          })();
+        }}
+        onSecondary={() => {
+          const target = autoAllChapter?.chapter;
+          if (!target) return;
+          setAutoAllResetBusy(true);
+          void (async () => {
+            try {
+              await resetCapturePipeline(target.folder);
+              await onRefreshCaptures?.();
+              setAutoAllChapter(null);
+              onOpenChapter(target, true);
+            } catch (err) {
+              onNotify?.(
+                'Impossible de réinitialiser',
+                err instanceof Error ? err.message : 'Erreur lors de la réinitialisation du chapitre.',
+                'error'
+              );
+            } finally {
+              setAutoAllResetBusy(false);
+            }
+          })();
+        }}
+        onCancel={() => setAutoAllChapter(null)}
+      >
+        {autoAllChapter && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+            <span
+              className={`px-2 py-0.5 rounded-full font-bold ${
+                autoAllChapter.preflight.state === 'completed'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              {autoAllChapter.preflight.state === 'completed' ? 'Terminé' : 'En cours / Partiel'}
+            </span>
+            <span className="text-slate-600 dark:text-slate-300">
+              {autoAllChapter.preflight.summaryText}
+            </span>
+          </div>
+        )}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={confirmRepairChapter !== null}

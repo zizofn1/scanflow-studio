@@ -59,6 +59,25 @@ export async function deleteCapture(folder: string): Promise<{ ok: boolean }> {
   return { ok: true };
 }
 
+export async function resetCapturePipeline(folder: string): Promise<{
+  ok: boolean;
+  folder: string;
+  pipeline_state: 'clean';
+  removed_artifacts: string[];
+  preserved_images: number;
+  preserved_cover: boolean;
+}> {
+  const res = await apiRequest(
+    `/api/captures/${encodeURIComponent(folder)}/reset-pipeline`,
+    { method: 'POST' },
+    30000
+  );
+  if (!res.ok) {
+    throw await readJsonDetailError(res, `Reset failed (${res.status})`);
+  }
+  return res.json();
+}
+
 export async function importChapterToWorkspace(payload: {
   title: string;
   url: string;

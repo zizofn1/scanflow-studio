@@ -29,6 +29,7 @@ from core.models import (
 from core.pipeline_runtime import (
     _jobs_lock,
     cancel_job_state,
+    get_active_job_for_folder,
     get_job_cancel_event,
     get_jobs_persistence_status,
     jobs,
@@ -44,7 +45,13 @@ from core.pipeline_runtime import (
     translate_lock,
     update_job_progress,
 )
-from core.storage import atomic_write_json, read_capture_json, resolve_capture_dir, safe_segment
+from core.storage import (
+    atomic_write_json,
+    read_capture_json,
+    reset_chapter_pipeline_sync,
+    resolve_capture_dir,
+    safe_segment,
+)
 from routers.catalog import extract_chapter, list_series_chapters
 
 router = APIRouter()
@@ -377,6 +384,15 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
 @router.post("/api/jobs/pipeline")
 async def start_pipeline_job(req: PipelineJobRequest):
     target_dir = await asyncio.to_thread(resolve_capture_dir, req.folder)
+    if req.reset_existing:
+        active_job_id = get_active_job_for_folder(target_dir.name)
+        if active_job_id:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot reset and restart while job {active_job_id} is active for '{target_dir.name}'",
+            )
+        await asyncio.to_thread(reset_chapter_pipeline_sync, target_dir)
+        req = req.model_copy(update={"resume": False})
     with _jobs_lock:
         for existing in jobs.values():
             if existing.get("folder") == target_dir.name and existing.get("status") == "running" and existing.get("_alive"):

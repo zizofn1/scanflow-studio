@@ -48,6 +48,7 @@ from core.models import (
 )
 from core.pipeline_runtime import (
     archive_jsons_and_purge_images,
+    get_active_job_for_folder,
     parse_ch_num_simple,
     purge_expired_local_images_sync,
     sync_chapter_to_drive_sync,
@@ -61,11 +62,13 @@ from core.settings import load_settings
 from core.storage import (
     StorageReadError,
     atomic_write_json,
+    compute_chapter_pipeline_state,
     folder_lock,
     natural_sort_key,
     read_capture_json,
     record_chapter_link,
     record_discover_source,
+    reset_chapter_pipeline_sync,
     resolve_capture_dir,
     safe_segment,
     verify_chapter_images_integrity,
@@ -426,6 +429,10 @@ async def import_chapter(req: ImportChapterRequest):
         "has_ocr": False,
         "has_translation": False,
         "has_typeset": False,
+        "has_translated_vault": False,
+        "has_prev_translations": False,
+        "translated_pages_count": 0,
+        "pipeline_state": "clean",
         "is_locked": is_locked,
         "in_dataset": False,
         "cover_url": cover_url_out,
@@ -611,7 +618,13 @@ def _build_capture_summary(d: Path) -> dict:
     all_files = vault.list_vault_files(d)
     imgs = sorted((Path(f).name for f in all_files if "/" not in f and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
     prep_imgs = sorted((Path(f).name for f in all_files if f.startswith("prepared/") and Path(f).suffix.lower() in VALID_IMG_EXTS), key=natural_sort_key)
-    has_typeset = any(f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS for f in all_files)
+    translated_imgs = [f for f in all_files if f.startswith("translated/") and Path(f).suffix.lower() in VALID_IMG_EXTS]
+    has_typeset = bool(translated_imgs)
+    has_ocr = (d / "ocr_bubbles.json").exists()
+    has_translation = (d / "translated_bubbles.json").exists()
+    has_prev_translations = (d / "prev_translated_bubbles.json").exists()
+    root_page_count = sum(1 for f in imgs if Path(f).stem.lower() != "cover")
+    total_pages = len(prep_imgs) if prep_imgs else root_page_count
     storage_error = None
     try:
         meta = read_capture_json(d / "chapter_info.json", {}) or {}
@@ -638,6 +651,14 @@ def _build_capture_summary(d: Path) -> dict:
         cover_url = None
     images_integrity = meta.get("images_integrity")
     images_incomplete = bool(isinstance(images_integrity, dict) and images_integrity.get("complete") is False)
+    pipeline_state = compute_chapter_pipeline_state(
+        total_pages=total_pages,
+        translated_pages_count=len(translated_imgs),
+        has_ocr=has_ocr,
+        has_translation=has_translation,
+        has_prev_translations=has_prev_translations,
+        read_confirmed_at=meta.get("read_confirmed_at"),
+    )
     return {
         "folder": d.name,
         "path": str(d),
@@ -650,9 +671,13 @@ def _build_capture_summary(d: Path) -> dict:
         "image_count": len(prep_imgs) if prep_imgs else len(imgs),
         "raw_count": len(imgs),
         "has_prepared": bool(prep_imgs),
-        "has_ocr": (d / "ocr_bubbles.json").exists(),
-        "has_translation": (d / "translated_bubbles.json").exists(),
+        "has_ocr": has_ocr,
+        "has_translation": has_translation,
         "has_typeset": has_typeset,
+        "has_translated_vault": has_typeset,
+        "has_prev_translations": has_prev_translations,
+        "translated_pages_count": len(translated_imgs),
+        "pipeline_state": pipeline_state,
         "is_locked": (d / vault.VAULT_FILENAME).exists(),
         "cover_url": cover_url,
         "drive_status": meta.get("drive_status", ""),
@@ -752,6 +777,34 @@ def get_capture_detail(folder: str):
             "translated_url": f"/captures/{target_dir.name}/{tr_rel}" if tr_rel else None,
         })
 
+    ocr_bubble_count = sum(
+        len(p.get("bubbles") or [])
+        for p in (ocr_pages if isinstance(ocr_pages, list) else [])
+        if isinstance(p, dict)
+    )
+    translated_bubble_count = sum(
+        1
+        for p in (translated_pages if isinstance(translated_pages, list) else [])
+        if isinstance(p, dict)
+        for b in (p.get("bubbles") or [])
+        if isinstance(b, dict) and (b.get("translation") or "").strip()
+    )
+    translated_pages_count = sum(1 for img in images_out if img.get("translated_url"))
+    has_translated_vault = translated_pages_count > 0
+    has_prev_translations = (target_dir / "prev_translated_bubbles.json").exists()
+    has_ocr = bool(ocr_pages) or (target_dir / "ocr_bubbles.json").exists()
+    has_translation = bool(translated_pages) or (target_dir / "translated_bubbles.json").exists()
+    read_confirmed_at = meta.get("read_confirmed_at")
+    pipeline_state = compute_chapter_pipeline_state(
+        total_pages=len(images_out),
+        translated_pages_count=translated_pages_count,
+        has_ocr=has_ocr,
+        has_translation=has_translation,
+        has_prev_translations=has_prev_translations,
+        ocr_bubble_count=ocr_bubble_count,
+        translated_bubble_count=translated_bubble_count,
+        read_confirmed_at=read_confirmed_at,
+    )
     images_integrity = meta.get("images_integrity")
     images_incomplete = bool(isinstance(images_integrity, dict) and images_integrity.get("complete") is False)
     return {
@@ -765,12 +818,35 @@ def get_capture_detail(folder: str):
         "lang": meta.get("lang", "korean"),
         "using_prepared": use_prep,
         "is_locked": (target_dir / vault.VAULT_FILENAME).exists(),
+        "has_ocr": has_ocr,
+        "has_translation": has_translation,
+        "has_typeset": has_translated_vault,
+        "has_translated_vault": has_translated_vault,
+        "has_prev_translations": has_prev_translations,
+        "ocr_bubble_count": ocr_bubble_count,
+        "translated_bubble_count": translated_bubble_count,
+        "translated_pages_count": translated_pages_count,
+        "read_confirmed_at": read_confirmed_at,
+        "pipeline_state": pipeline_state,
         "images_integrity": images_integrity,
         "images_incomplete": images_incomplete,
         "images": images_out,
         "ocr_pages": ocr_pages,
         "translated_pages": translated_pages,
     }
+
+
+@router.post("/api/captures/{folder}/reset-pipeline")
+async def reset_capture_pipeline(folder: str):
+    """Clear stale OCR/translation/typeset artifacts while preserving raw images, cover.*, and metadata."""
+    target_dir = await asyncio.to_thread(resolve_capture_dir, folder)
+    active_job_id = get_active_job_for_folder(target_dir.name)
+    if active_job_id:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot reset pipeline while job {active_job_id} is active for '{target_dir.name}'",
+        )
+    return await asyncio.to_thread(reset_chapter_pipeline_sync, target_dir)
 
 
 @router.put("/api/captures/{folder}/category")

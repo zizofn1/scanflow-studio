@@ -64,6 +64,8 @@ export interface RepairStats {
   unrecovered_prev_count: number;
 }
 
+export type ChapterPipelineState = 'clean' | 'partial' | 'completed';
+
 export interface CaptureSummary {
   folder: string;
   title: string;
@@ -77,6 +79,10 @@ export interface CaptureSummary {
   has_ocr: boolean;
   has_translation: boolean;
   has_typeset: boolean;
+  has_translated_vault?: boolean;
+  has_prev_translations?: boolean;
+  translated_pages_count?: number;
+  pipeline_state?: ChapterPipelineState;
   in_dataset: boolean;
   cover_url: string;
   updated_at?: string;
@@ -163,6 +169,16 @@ export interface CaptureDetail {
   url: string;
   lang: string;
   using_prepared: boolean;
+  has_ocr?: boolean;
+  has_translation?: boolean;
+  has_typeset?: boolean;
+  has_translated_vault?: boolean;
+  has_prev_translations?: boolean;
+  ocr_bubble_count?: number;
+  translated_bubble_count?: number;
+  translated_pages_count?: number;
+  read_confirmed_at?: number | null;
+  pipeline_state?: ChapterPipelineState;
   images_incomplete?: boolean;
   images_integrity?: ImagesIntegrity | null;
   images: CaptureImageItem[];
@@ -270,6 +286,7 @@ export interface PipelineRequest {
   run_typeset: boolean;
   stream_pages: boolean;
   resume?: boolean;
+  reset_existing?: boolean;
   ctx_window?: number;
   workers?: number;
   overwrite_manual_edits?: boolean;

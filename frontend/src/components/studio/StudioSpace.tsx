@@ -16,11 +16,17 @@ import {
   fetchActiveJobs,
   fetchCaptureDetail,
   reTypesetSinglePage,
+  resetCapturePipeline,
   saveBubbles,
   startPipelineJob,
   subscribeToPipelineJob,
 } from '../../services/api';
 import { withCacheBuster } from '../../utils/bubbleCanvas';
+import {
+  decideAutoAllAction,
+  inspectChapterForAutoAll,
+  type AutoAllPreflightInfo,
+} from '../../utils/pipelinePreflight';
 import { BubbleEditorView } from '../BubbleEditorView';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { GridView } from './GridView';
@@ -100,6 +106,8 @@ export function StudioSpace({
     label: string;
     onConfirm: () => void;
   } | null>(null);
+  const [autoAllPreflight, setAutoAllPreflight] = useState<AutoAllPreflightInfo | null>(null);
+  const [autoAllResetBusy, setAutoAllResetBusy] = useState<boolean>(false);
   const [draftResetToken, setDraftResetToken] = useState<number>(0);
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
   const [showArabic, setShowArabic] = useState<boolean>(savedPrefs.showArabic !== undefined ? Boolean(savedPrefs.showArabic) : true);
@@ -510,13 +518,82 @@ export function StudioSpace({
     [confirmDiscardIfDirty, executePipeline, hasUnsavedEdits]
   );
 
+  const handleRequestAutoAll = useCallback(() => {
+    if (!chapter) return;
+    const info = inspectChapterForAutoAll(chapter, detail);
+    if (decideAutoAllAction(info) === 'run_immediately') {
+      runPipeline({ run_ocr: true, run_translate: true, run_typeset: true, label: 'Auto All' });
+      return;
+    }
+    setAutoAllPreflight(info);
+  }, [chapter, detail, runPipeline]);
+
+  const handleAutoAllRestart = useCallback(async () => {
+    if (!chapter) return;
+    const doResetAndStart = async () => {
+      setAutoAllResetBusy(true);
+      try {
+        await resetCapturePipeline(chapter.folder);
+        onUpdateDetail((prev) => {
+          if (!prev || prev.folder !== chapter.folder) return prev;
+          return {
+            ...prev,
+            has_ocr: false,
+            has_translation: false,
+            has_typeset: false,
+            has_translated_vault: false,
+            has_prev_translations: false,
+            ocr_bubble_count: 0,
+            translated_bubble_count: 0,
+            translated_pages_count: 0,
+            pipeline_state: 'clean',
+            ocr_pages: [],
+            translated_pages: [],
+            images: (prev.images || []).map((img) => ({
+              ...img,
+              translated_url: undefined,
+              debug_url: undefined,
+            })),
+          };
+        });
+        await onRefreshCaptures();
+        setAutoAllPreflight(null);
+        await executePipeline({
+          run_ocr: true,
+          run_translate: true,
+          run_typeset: true,
+          resume: false,
+          skipDirtyConfirm: true,
+          label: 'Auto All',
+        });
+      } catch (err) {
+        onNotify(
+          'Impossible de réinitialiser',
+          err instanceof Error ? err.message : 'Erreur lors de la réinitialisation du chapitre.',
+          'error'
+        );
+      } finally {
+        setAutoAllResetBusy(false);
+      }
+    };
+
+    if (hasUnsavedEdits) {
+      setAutoAllPreflight(null);
+      confirmDiscardIfDirty('réinitialiser et relancer Auto All', () => {
+        void doResetAndStart();
+      });
+      return;
+    }
+    await doResetAndStart();
+  }, [chapter, confirmDiscardIfDirty, executePipeline, hasUnsavedEdits, onNotify, onRefreshCaptures, onUpdateDetail]);
+
   // Handle "Auto All" one-click trigger coming from Library or Command Palette
   useEffect(() => {
     if (autoTriggerToken > 0 && autoTriggerToken !== lastAutoTokenRef.current && chapter && detail) {
       lastAutoTokenRef.current = autoTriggerToken;
-      runPipeline({ run_ocr: true, run_translate: true, run_typeset: true, label: 'Auto All' });
+      handleRequestAutoAll();
     }
-  }, [autoTriggerToken, chapter, detail, runPipeline]);
+  }, [autoTriggerToken, chapter, detail, handleRequestAutoAll]);
 
   // Re-attach to any running background Auto All job when returning to this chapter or refreshing
   useEffect(() => {
@@ -707,6 +784,7 @@ export function StudioSpace({
         onOpenShortcuts={() => setShortcutsOpen(true)}
         activeJob={activeJob}
         onRunPipeline={runPipeline}
+        onRequestAutoAll={handleRequestAutoAll}
         onCancelJob={handleCancelJob}
         onDismissJob={() => setActiveJob(null)}
         effectiveArabic={effectiveArabic}
@@ -837,6 +915,60 @@ export function StudioSpace({
           onMarkChapterRead={onMarkChapterRead}
         />
       )}
+
+      <ConfirmDialog
+        open={autoAllPreflight !== null}
+        title={
+          autoAllPreflight?.state === 'completed'
+            ? 'Chapitre déjà traduit'
+            : 'Progression existante détectée'
+        }
+        description="Choisissez de continuer à partir de la progression actuelle ou de recommencer depuis le début (les images brutes, cover.* et les métadonnées du chapitre sont préservées)."
+        confirmLabel="Continuer"
+        secondaryLabel={autoAllResetBusy ? 'Réinitialisation...' : 'Recommencer depuis le début'}
+        secondaryVariant="warning"
+        cancelLabel="Annuler"
+        variant="default"
+        busy={autoAllResetBusy}
+        onConfirm={() => {
+          setAutoAllPreflight(null);
+          runPipeline({
+            run_ocr: true,
+            run_translate: true,
+            run_typeset: true,
+            resume: true,
+            label: 'Auto All (Continuer)',
+          });
+        }}
+        onSecondary={() => {
+          void handleAutoAllRestart();
+        }}
+        onCancel={() => setAutoAllPreflight(null)}
+      >
+        {autoAllPreflight && (
+          <div className="mt-2 space-y-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`px-2 py-0.5 rounded-full font-bold ${
+                  autoAllPreflight.state === 'completed'
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                }`}
+              >
+                {autoAllPreflight.state === 'completed' ? 'Terminé' : 'En cours / Partiel'}
+              </span>
+              <span className="text-slate-600 dark:text-slate-300">
+                {autoAllPreflight.summaryText}
+              </span>
+            </div>
+            {autoAllPreflight.manualEditCount > 0 && (
+              <p className="text-amber-700 dark:text-amber-300 font-medium">
+                {autoAllPreflight.manualEditCount} édition(s) manuelle(s) seront préservées avec « Continuer », mais supprimées avec « Recommencer depuis le début ».
+              </p>
+            )}
+          </div>
+        )}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={pendingDiscardAction !== null}

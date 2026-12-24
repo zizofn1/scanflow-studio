@@ -42,6 +42,22 @@ def is_any_pipeline_job_active() -> bool:
     return False
 
 
+def get_active_job_for_folder(folder_name: str) -> Optional[str]:
+    """Return the job_id of an active (running/queued/paused) job targeting folder_name, if any."""
+    with _jobs_lock:
+        for jid, j in jobs.items():
+            if not j.get("_alive"):
+                continue
+            if j.get("status") not in ("running", "queued", "paused"):
+                continue
+            if j.get("folder") == folder_name:
+                return jid
+            folders = j.get("folders")
+            if isinstance(folders, list) and folder_name in folders:
+                return jid
+    return None
+
+
 def get_jobs_persistence_status() -> Dict[str, Any]:
     """Return a copy of the latest jobs_state.json persistence health status."""
     with _jobs_status_lock:

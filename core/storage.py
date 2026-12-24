@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import threading
 import time
 from contextlib import contextmanager
@@ -311,4 +312,205 @@ def verify_chapter_images_integrity(
         "failed": failed,
         "corrupt": corrupt,
         "checked_at": checked_at,
+    }
+
+
+def compute_chapter_pipeline_state(
+    *,
+    total_pages: int,
+    translated_pages_count: int,
+    has_ocr: bool,
+    has_translation: bool,
+    has_prev_translations: bool = False,
+    ocr_bubble_count: Optional[int] = None,
+    translated_bubble_count: Optional[int] = None,
+    read_confirmed_at: Optional[float] = None,
+) -> str:
+    """Classify a chapter's pipeline state as 'clean', 'partial', or 'completed'."""
+    has_translated_output = translated_pages_count > 0
+    if ocr_bubble_count is not None and translated_bubble_count is not None:
+        if (
+            ocr_bubble_count == 0
+            and translated_bubble_count == 0
+            and not has_translated_output
+            and not has_prev_translations
+        ):
+            return "clean"
+    else:
+        if not (has_ocr or has_translation or has_translated_output or has_prev_translations):
+            return "clean"
+
+    threshold = max(1, int(total_pages * 0.9)) if total_pages > 0 else 1
+    if has_translated_output and (
+        (
+            total_pages > 0
+            and translated_pages_count >= threshold
+            and (
+                has_translation
+                or (translated_bubble_count or 0) > 0
+                or bool(read_confirmed_at)
+                or translated_pages_count >= total_pages
+            )
+        )
+        or (bool(read_confirmed_at) and has_translation)
+    ):
+        return "completed"
+    return "partial"
+
+
+def reset_chapter_pipeline_sync(target_dir: Path) -> Dict[str, Any]:
+    """Reset stale OCR/translation/typeset artifacts while preserving chapter images, cover.*, and metadata."""
+    from core.captures_cache import invalidate_captures_cache
+
+    removed_artifacts: List[str] = []
+    preserved_images = 0
+    preserved_cover = False
+
+    with folder_lock(target_dir.name):
+        vault_path = target_dir / vault.VAULT_FILENAME
+        had_vault = vault_path.exists()
+
+        loose_files: List[str] = []
+        for p in target_dir.rglob("*"):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(target_dir).as_posix()
+            if rel == vault.VAULT_FILENAME:
+                continue
+            loose_files.append(rel)
+
+        loose_set = set(loose_files)
+        vault_files: List[str] = []
+        if had_vault:
+            try:
+                with vault.open_chapter_vault(target_dir) as cv:
+                    vault_files = [
+                        rel
+                        for rel in cv.list_files()
+                        if rel not in loose_set
+                    ]
+                    all_rels = sorted(set(loose_files) | set(vault_files))
+
+                    vault_cover_rels = [
+                        rel
+                        for rel in vault_files
+                        if "/" not in rel
+                        and Path(rel).stem.lower() == "cover"
+                        and Path(rel).suffix.lower() in VALID_IMG_EXTS
+                    ]
+                    has_loose_cover = any(
+                        "/" not in rel
+                        and Path(rel).stem.lower() == "cover"
+                        and Path(rel).suffix.lower() in VALID_IMG_EXTS
+                        for rel in loose_files
+                    )
+                    if not has_loose_cover and vault_cover_rels:
+                        for rel in vault_cover_rels:
+                            raw = cv.read_file(rel)
+                            if raw:
+                                (target_dir / rel).write_bytes(raw)
+                                has_loose_cover = True
+                                break
+
+                    root_raw_rels = [
+                        rel
+                        for rel in all_rels
+                        if "/" not in rel
+                        and Path(rel).stem.lower() != "cover"
+                        and Path(rel).suffix.lower() in VALID_IMG_EXTS
+                    ]
+                    if root_raw_rels:
+                        for rel in root_raw_rels:
+                            dest = target_dir / rel
+                            if not dest.exists():
+                                raw = cv.read_file(rel)
+                                if raw:
+                                    dest.write_bytes(raw)
+                    else:
+                        prep_rels = [
+                            rel
+                            for rel in all_rels
+                            if rel.startswith("prepared/")
+                            and Path(rel).suffix.lower() in VALID_IMG_EXTS
+                        ]
+                        for rel in prep_rels:
+                            name = Path(rel).name
+                            if Path(name).stem.lower() == "cover" and has_loose_cover:
+                                continue
+                            dest = target_dir / name
+                            if not dest.exists():
+                                raw = cv.read_file(rel)
+                                if raw:
+                                    dest.write_bytes(raw)
+            except Exception as exc:
+                logger.warning("Failed inspecting vault during reset for %s: %s", target_dir.name, exc)
+        else:
+            has_loose_cover = any(
+                "/" not in rel
+                and Path(rel).stem.lower() == "cover"
+                and Path(rel).suffix.lower() in VALID_IMG_EXTS
+                for rel in loose_files
+            )
+            has_root_raw = any(
+                "/" not in rel
+                and Path(rel).stem.lower() != "cover"
+                and Path(rel).suffix.lower() in VALID_IMG_EXTS
+                for rel in loose_files
+            )
+            if not has_root_raw:
+                prep_dir = target_dir / "prepared"
+                if prep_dir.exists() and prep_dir.is_dir():
+                    for p in sorted(prep_dir.iterdir(), key=natural_sort_key):
+                        if not p.is_file() or p.suffix.lower() not in VALID_IMG_EXTS:
+                            continue
+                        if p.stem.lower() == "cover" and has_loose_cover:
+                            continue
+                        dest = target_dir / p.name
+                        if not dest.exists():
+                            shutil.move(str(p), str(dest))
+
+        if had_vault and vault_path.exists():
+            vault_path.unlink(missing_ok=True)
+            removed_artifacts.append(vault.VAULT_FILENAME)
+
+        for sub in ("prepared", "translated", "debug_ocr"):
+            sub_dir = target_dir / sub
+            if sub_dir.exists():
+                shutil.rmtree(sub_dir, ignore_errors=True)
+                removed_artifacts.append(f"{sub}/")
+
+        for jf in ("ocr_bubbles.json", "translated_bubbles.json", "prev_translated_bubbles.json"):
+            jp = target_dir / jf
+            if jp.exists():
+                jp.unlink(missing_ok=True)
+                removed_artifacts.append(jf)
+
+        meta_path = target_dir / "chapter_info.json"
+        if meta_path.exists():
+            meta = read_capture_json(meta_path, {}, raise_on_error=False) or {}
+            if isinstance(meta, dict):
+                meta.pop("stitch_manifest", None)
+                meta.pop("auto_stitch", None)
+                atomic_write_json(meta_path, meta)
+
+        remaining_root_imgs = [
+            p
+            for p in target_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS
+        ]
+        preserved_cover = any(p.stem.lower() == "cover" for p in remaining_root_imgs)
+        preserved_images = sum(1 for p in remaining_root_imgs if p.stem.lower() != "cover")
+
+        if had_vault and remaining_root_imgs:
+            vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS, drop_root_raw_if_prepared=False)
+
+        invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
+
+    return {
+        "ok": True,
+        "folder": target_dir.name,
+        "pipeline_state": "clean",
+        "removed_artifacts": removed_artifacts,
+        "preserved_images": preserved_images,
+        "preserved_cover": preserved_cover,
     }

@@ -304,6 +304,7 @@ class PipelineJobRequest(BaseModel):
     run_typeset: bool = True
     stream_pages: bool = True
     resume: bool = False
+    reset_existing: bool = False
     ctx_window: int = 1
     workers: Optional[int] = None
     overwrite_manual_edits: bool = False

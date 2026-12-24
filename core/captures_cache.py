@@ -12,6 +12,7 @@ _STAT_FILES = (
     "chapter_info.json",
     "ocr_bubbles.json",
     "translated_bubbles.json",
+    "prev_translated_bubbles.json",
     "chapter_vault.sflow",
     "prepared",
     "translated",

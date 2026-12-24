@@ -73,6 +73,7 @@ export interface PipelineBarProps {
   onOpenShortcuts: () => void;
   activeJob: PipelineJobEvent | null;
   onRunPipeline: (opts: PipelineRunOptions) => void;
+  onRequestAutoAll?: () => void;
   onCancelJob: () => void;
   onDismissJob: () => void;
   effectiveArabic: boolean;
@@ -107,6 +108,7 @@ export function PipelineBar({
   onOpenShortcuts,
   activeJob,
   onRunPipeline,
+  onRequestAutoAll,
   onCancelJob,
   onDismissJob,
   effectiveArabic,
@@ -483,9 +485,13 @@ export function PipelineBar({
             <button
               type="button"
               disabled={activeJob?.status === 'running'}
-              onClick={() =>
-                onRunPipeline({ run_ocr: true, run_translate: true, run_typeset: true, label: 'Auto All' })
-              }
+              onClick={() => {
+                if (onRequestAutoAll) {
+                  onRequestAutoAll();
+                } else {
+                  onRunPipeline({ run_ocr: true, run_translate: true, run_typeset: true, label: 'Auto All' });
+                }
+              }}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-bold shadow-md shadow-indigo-500/25 disabled:opacity-50 transition-all whitespace-nowrap"
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
