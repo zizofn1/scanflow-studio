@@ -6,6 +6,7 @@ import json
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -200,6 +201,83 @@ def load_jobs_state(*, jobs_state_path: Optional[Path] = None) -> bool:
     return True
 
 
+def mark_job_started(job: dict, *, now: Optional[float] = None) -> float:
+    """Record the Unix timestamp when job execution actually starts."""
+    ts = round(time.time() if now is None else now, 3)
+    with _jobs_lock:
+        if not isinstance(job.get("started_at"), (int, float)) or float(job["started_at"]) <= 0:
+            job["started_at"] = ts
+        job.setdefault("finished_at", None)
+        job.setdefault("elapsed_s", 0.0)
+        job.setdefault("elapsed_sec", 0.0)
+        if not isinstance(job.get("step_timings"), dict):
+            job["step_timings"] = {}
+        return float(job["started_at"])
+
+
+def record_step_timing(
+    job: dict,
+    step_name: str,
+    duration_s: float,
+    *,
+    accumulate: bool = True,
+) -> None:
+    """Record or accumulate exact seconds spent in a pipeline step."""
+    dur = max(0.0, float(duration_s))
+    with _jobs_lock:
+        timings = job.get("step_timings")
+        if not isinstance(timings, dict):
+            timings = {}
+            job["step_timings"] = timings
+        if accumulate and isinstance(timings.get(step_name), (int, float)):
+            timings[step_name] = round(float(timings[step_name]) + dur, 1)
+        else:
+            timings[step_name] = round(dur, 1)
+
+
+@contextmanager
+def track_job_step(job: dict, step_name: str, *, accumulate: bool = True):
+    """Context manager that records wall-clock seconds spent in a pipeline step."""
+    t0 = time.time()
+    try:
+        yield t0
+    finally:
+        record_step_timing(job, step_name, time.time() - t0, accumulate=accumulate)
+
+
+def mark_job_finished(
+    job: dict,
+    status: str,
+    message: Optional[str] = None,
+    *,
+    error: Optional[str] = None,
+    now: Optional[float] = None,
+) -> float:
+    """Freeze finished_at and exact wall-clock elapsed_s/elapsed_sec upon job termination."""
+    ts = round(time.time() if now is None else now, 3)
+    with _jobs_lock:
+        job["status"] = status
+        job["eta_sec"] = 0
+        job["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        if message is not None:
+            job["message"] = message
+        if error is not None:
+            job["error"] = error
+        if status == "done":
+            job["pct"] = 100
+        if job.get("finished_at") is None:
+            job["finished_at"] = ts
+        started_at = job.get("started_at")
+        if isinstance(started_at, (int, float)) and float(started_at) > 0:
+            elapsed = max(0.0, round(float(job["finished_at"]) - float(started_at), 1))
+        else:
+            prev = job.get("elapsed_s", job.get("elapsed_sec", 0.0))
+            elapsed = max(0.0, round(float(prev or 0.0), 1))
+        job["elapsed_s"] = elapsed
+        job["elapsed_sec"] = elapsed
+        return elapsed
+
+
 def update_job_progress(
     job: dict,
     stage: str,
@@ -212,17 +290,24 @@ def update_job_progress(
 ) -> None:
     tot = max(1, tot)
     frac = min(1.0, max(0.0, cur / tot))
-    elapsed = time.time() - stage_start_ts
+    now_ts = time.time()
+    stage_elapsed = now_ts - stage_start_ts
     with _jobs_lock:
+        started_at = job.get("started_at")
+        if isinstance(started_at, (int, float)) and float(started_at) > 0:
+            total_elapsed = max(0.0, round(now_ts - float(started_at), 1))
+        else:
+            total_elapsed = max(0.0, round(stage_elapsed, 1))
         job["stage"] = stage
         job["current"] = cur
         job["total"] = tot
         job["pct"] = min(100, max(0, int(round(pct_offset + frac * pct_span))))
         job["message"] = message
         job["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        job["elapsed_sec"] = round(elapsed, 1)
-        if cur > 0 and cur < tot and elapsed > 0.3:
-            job["eta_sec"] = max(1, int(round((elapsed / cur) * (tot - cur))))
+        job["elapsed_s"] = total_elapsed
+        job["elapsed_sec"] = total_elapsed
+        if cur > 0 and cur < tot and stage_elapsed > 0.3:
+            job["eta_sec"] = max(1, int(round((stage_elapsed / cur) * (tot - cur))))
         elif cur >= tot:
             job["eta_sec"] = 0
     save_jobs_state(force=False)

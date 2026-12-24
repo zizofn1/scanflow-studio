@@ -4,9 +4,12 @@ import type { CaptureSummary, RecentReadItem, StudioViewMode } from '../../types
 import {
   extractSeriesName,
   filterContinueReadingItems,
-  formatChapterLabel,
   normalizeSeriesKey,
 } from '../../utils/grouping';
+import {
+  cleanSeriesDisplayName,
+  formatShortChapterBadge,
+} from '../../utils/chapterHelpers';
 import { getCaptureThumbUrl } from '../../services/api';
 import { CoverImage } from '../CoverImage';
 
@@ -77,10 +80,10 @@ export function ContinueShelf({
               </div>
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="text-xs font-bold text-slate-900 dark:text-white truncate pr-5">
-                  {chapter.series || chapter.title}
+                  {cleanSeriesDisplayName(chapter.series || extractSeriesName(chapter))}
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                  <span className="font-mono-tabular truncate">{formatChapterLabel(chapter)}</span>
+                  <span className="font-mono-tabular truncate">{formatShortChapterBadge(chapter)}</span>
                   <span className="font-mono-tabular text-indigo-500 font-semibold">{Math.round(pct)}%</span>
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-[#1e2436] overflow-hidden">

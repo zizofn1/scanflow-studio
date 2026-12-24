@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  Clock,
   Download,
   Languages,
   Pause,
@@ -17,6 +18,7 @@ import {
   pausePipelineJob,
   resumePipelineJob,
 } from '../services/api';
+import { cleanChapterDisplayName } from '../utils/chapterHelpers';
 
 interface JobsSpaceProps {
   jobs: Array<Record<string, unknown>>;
@@ -26,9 +28,83 @@ interface JobsSpaceProps {
 
 const ACTIVE_STATUSES = new Set(['running', 'paused', 'interrupted', 'queued']);
 
+const STEP_LABELS: Record<string, string> = {
+  download: 'DL',
+  ocr: 'OCR',
+  glossary: 'Glossaire',
+  translate: 'Trad',
+  typeset: 'Typeset',
+};
+const STEP_ORDER = ['download', 'ocr', 'glossary', 'translate', 'typeset'];
+
+function formatJobElapsed(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  if (h > 0) {
+    return `${h}h ${String(m).padStart(2, '0')}m ${String(rem).padStart(2, '0')}s`;
+  }
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function formatCompactStepTime(seconds: number): string {
+  const s = Math.max(0, seconds);
+  if (s >= 60) {
+    const m = Math.floor(s / 60);
+    const rem = Math.round(s % 60);
+    return rem > 0 ? `${m}m ${rem}s` : `${m}m`;
+  }
+  return `${Math.round(s)}s`;
+}
+
+function getOrderedStepTimings(raw: unknown): Array<[string, number]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+  const entries = Object.entries(raw as Record<string, unknown>)
+    .map(([k, v]) => [k, Number(v)] as [string, number])
+    .filter(([, v]) => Number.isFinite(v) && v >= 0);
+  entries.sort(([a], [b]) => {
+    const ia = STEP_ORDER.indexOf(a);
+    const ib = STEP_ORDER.indexOf(b);
+    if (ia === -1 && ib === -1) return a.localeCompare(b);
+    if (ia === -1) return 1;
+    if (ib === -1) return -1;
+    return ia - ib;
+  });
+  return entries;
+}
+
+function getFrozenElapsed(j: Record<string, unknown>): number {
+  const e1 = Number(j.elapsed_s);
+  if (Number.isFinite(e1) && e1 > 0) return e1;
+  const e2 = Number(j.elapsed_sec);
+  if (Number.isFinite(e2) && e2 > 0) return e2;
+  const s = Number(j.started_at);
+  const f = Number(j.finished_at);
+  if (Number.isFinite(s) && Number.isFinite(f) && s > 0 && f >= s) {
+    return Math.round((f - s) * 10) / 10;
+  }
+  return 0;
+}
+
 export function JobsSpace({ jobs, onRefreshJobs, onNotify }: JobsSpaceProps) {
   const [subTab, setSubTab] = useState<'translation' | 'download'>('translation');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [nowSec, setNowSec] = useState<number>(() => Date.now() / 1000);
+
+  const hasRunning = useMemo(
+    () => jobs.some((j) => String(j.status || '') === 'running'),
+    [jobs]
+  );
+
+  useEffect(() => {
+    if (!hasRunning) return;
+    setNowSec(Date.now() / 1000);
+    const id = setInterval(() => {
+      setNowSec(Date.now() / 1000);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [hasRunning]);
 
   const { downloadJobs, translationJobs, activeCount } = useMemo(() => {
     const dl: Array<Record<string, unknown>> = [];
@@ -187,12 +263,18 @@ export function JobsSpace({ jobs, onRefreshJobs, onNotify }: JobsSpaceProps) {
               const jid = String(j.job_id || '');
               const status = String(j.status || '');
               const pct = Number(j.pct || 0);
-              const seriesLabel = String(j.series || j.folder || jid);
+              const seriesLabel = cleanChapterDisplayName(String(j.series || j.folder || jid));
               const stageLabel = String(j.stage || status);
               const msg = String(j.message || '');
               const qTot = Number(j.queue_total || 0);
               const qIdx = Number(j.queue_index || 0);
               const busy = busyId === jid;
+              const startedAt = Number(j.started_at || 0);
+              const liveElapsed =
+                status === 'running' && startedAt > 0
+                  ? Math.max(0, nowSec - startedAt)
+                  : getFrozenElapsed(j);
+              const stepTimings = getOrderedStepTimings(j.step_timings);
               return (
                 <div
                   key={jid}
@@ -212,6 +294,15 @@ export function JobsSpace({ jobs, onRefreshJobs, onNotify }: JobsSpaceProps) {
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {liveElapsed > 0 && (
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#1c2233] font-mono-tabular text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                          title="Durée écoulée"
+                        >
+                          <Clock className="h-3 w-3 text-indigo-400" aria-hidden="true" />
+                          {formatJobElapsed(liveElapsed)}
+                        </span>
+                      )}
                       <span className="font-mono-tabular text-xs font-bold text-slate-700 dark:text-slate-200 mr-1">
                         {pct}%
                       </span>
@@ -252,6 +343,19 @@ export function JobsSpace({ jobs, onRefreshJobs, onNotify }: JobsSpaceProps) {
                   <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                     <span className="font-semibold text-indigo-400">{stageLabel}</span> — {msg}
                   </div>
+
+                  {stepTimings.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                      {stepTimings.map(([k, v]) => (
+                        <span
+                          key={k}
+                          className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#1c2233] text-slate-600 dark:text-slate-300"
+                        >
+                          {STEP_LABELS[k] || k} {formatCompactStepTime(v)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
 
                   <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-[#1e2436] overflow-hidden">
                     <div
@@ -309,10 +413,11 @@ export function JobsSpace({ jobs, onRefreshJobs, onNotify }: JobsSpaceProps) {
             {finishedJobs.map((j) => {
               const jid = String(j.job_id || '');
               const status = String(j.status || '');
-              const seriesLabel = String(j.series || j.folder || jid);
+              const seriesLabel = cleanChapterDisplayName(String(j.series || j.folder || jid));
               const msg = String(j.message || '');
               const updatedAt = String(j.updated_at || '');
-              const elapsed = Number(j.elapsed_sec || 0);
+              const elapsed = getFrozenElapsed(j);
+              const stepTimings = getOrderedStepTimings(j.step_timings);
               return (
                 <div
                   key={jid}
@@ -325,9 +430,26 @@ export function JobsSpace({ jobs, onRefreshJobs, onNotify }: JobsSpaceProps) {
                     {renderStatusBadge(status)}
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{msg}</p>
+                  {stepTimings.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                      {stepTimings.map(([k, v], i) => (
+                        <span key={k}>
+                          {i > 0 && <span className="mr-1 opacity-50">·</span>}
+                          <span>
+                            {STEP_LABELS[k] || k} {formatCompactStepTime(v)}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div className="flex items-center justify-between text-[10px] font-mono-tabular text-slate-400">
                     <span>{updatedAt}</span>
-                    {elapsed > 0 && <span>{elapsed}s</span>}
+                    {elapsed > 0 && (
+                      <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 font-semibold">
+                        <Clock className="h-3 w-3 text-indigo-400" aria-hidden="true" />
+                        {formatJobElapsed(elapsed)}
+                      </span>
+                    )}
                   </div>
                 </div>
               );

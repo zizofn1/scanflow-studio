@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import {
   applyGroupFilter,
   buildImportedChapterMatcher,
+  cleanChapterDisplayName,
+  cleanSeriesDisplayName,
   extractAvailableGroups,
+  formatShortChapterBadge,
   normalizeCanonicalChapterKey,
   selectChaptersByRange,
 } from './chapterHelpers';
@@ -188,4 +191,43 @@ test('buildImportedChapterMatcher matches by URL or canonical chapter number wit
   assert.equal(matcher.isImported({ chapter: '99', url: 'https://diff.example/12' }), true);
   // Does NOT match chapter 12 from a different series when URL differs
   assert.equal(matcher.isImported({ chapter: '12', url: 'https://comix.li/title/demo/12' }), false);
+});
+
+test('cleanChapterDisplayName and cleanSeriesDisplayName strip capture timestamps and release dates', () => {
+  assert.equal(
+    cleanChapterDisplayName('The_Patron_Of_Villains_—_Episode_13_2026-12-18_14-58'),
+    'The Patron Of Villains — Episode 13'
+  );
+  assert.equal(
+    cleanSeriesDisplayName('The_Patron_Of_Villains_—_Episode_13_2026-12-18_14-58'),
+    'The Patron Of Villains'
+  );
+  assert.equal(cleanChapterDisplayName('Chapter 2 October 1, 2026'), 'Chapter 2');
+  assert.equal(cleanChapterDisplayName('Chapter 114 August 26, 2026'), 'Chapter 114');
+  assert.equal(cleanChapterDisplayName('Chapter 1 November 15, 2025'), 'Chapter 1');
+  assert.equal(cleanChapterDisplayName('Ch. 12 - Jan 5, 2025'), 'Ch. 12');
+  assert.equal(cleanChapterDisplayName('Chapter 7 15/11/2025'), 'Chapter 7');
+  assert.equal(cleanChapterDisplayName('Chapter 7 (2026-12-18)'), 'Chapter 7');
+});
+
+test('formatShortChapterBadge extracts compact non-truncating badges after stripping dates', () => {
+  assert.equal(
+    formatShortChapterBadge({ chapter: '34', title: 'The Patron Of Villains — Episode 34' }),
+    'Ep. 34'
+  );
+  assert.equal(
+    formatShortChapterBadge({ chapter: '', title: 'Chapter 114 August 26, 2026' }),
+    'Ch. 114'
+  );
+  assert.equal(
+    formatShortChapterBadge({ chapter: '', title: '화산귀환 1화 2026-12-18' }),
+    '1화'
+  );
+  assert.equal(
+    formatShortChapterBadge({
+      chapter: '013',
+      title: 'The_Patron_Of_Villains_—_Episode_13_2026-12-18_14-58',
+    }),
+    'Ep. 13'
+  );
 });

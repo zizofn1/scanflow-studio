@@ -22,7 +22,7 @@ from core.pipeline.ocr_stage import (
     cleanup_redundant_raw_images,
     get_ocr_engine,
 )
-from core.pipeline.progress import _jobs_lock, get_job_cancel_event, update_job_progress
+from core.pipeline.progress import _jobs_lock, get_job_cancel_event, record_step_timing, update_job_progress
 from core.pipeline.repair_merge import (
     make_engine_crop_ocr_fn,
     match_and_reuse_translations,
@@ -80,6 +80,12 @@ def run_streaming_pipeline_sync(
     ocr_input_dir = target_dir
     stitch_manifest = None
     pct_offset = 0
+    ocr_dur_s = 0.0
+    typeset_dur_s = 0.0
+    ocr_wall_t0: Optional[float] = None
+    ocr_wall_counted = False
+    translate_t0: Optional[float] = None
+    translate_t1: Optional[float] = None
     prep_dir = target_dir / "prepared"
     existing_prep = sorted(
         (p for p in prep_dir.iterdir()
@@ -108,6 +114,7 @@ def run_streaming_pipeline_sync(
             progress_cb=_stitch_cb,
             cancel_event=ev,
         )
+        ocr_dur_s += max(0.0, time.time() - stitch_t0)
         if stitch_manifest.get("prepared_count", 0) > 0:
             ocr_input_dir = prep_dir
         pct_offset = 6
@@ -210,6 +217,7 @@ def run_streaming_pipeline_sync(
                 rep_q.put(eng_item)
 
         all_ocr_pages: List[Optional[dict]] = [None] * total_pages
+        repair_ocr_t0 = time.time()
         with ThreadPoolExecutor(max_workers=len(repair_engines)) as rep_ex:
             rep_futs = [rep_ex.submit(_rep_ocr_one, str(f_path)) for f_path in files]
             for i, rf in enumerate(rep_futs):
@@ -223,6 +231,7 @@ def run_streaming_pipeline_sync(
                 p_res = rf.result()
                 p_res["image"] = str(files[i])
                 all_ocr_pages[i] = p_res
+        ocr_dur_s += max(0.0, time.time() - repair_ocr_t0)
 
         if not _cancelled() and all(p is not None for p in all_ocr_pages):
             prev_pages = read_capture_json(prev_tr_path, []) or []
@@ -298,6 +307,7 @@ def run_streaming_pipeline_sync(
                 finally:
                     ocr_q.put(eng_item)
 
+            ocr_wall_t0 = time.time()
             for i, f_path in enumerate(files):
                 if _cancelled():
                     break
@@ -313,7 +323,7 @@ def run_streaming_pipeline_sync(
             )
 
         def _enqueue_page_for_llm(p_idx: int, page_ocr_raw: dict) -> None:
-            nonlocal ocr_saved_to_disk, flat_idx, chapter_card, glossary_ar_phrases, card_seeded_from_p0
+            nonlocal ocr_saved_to_disk, flat_idx, chapter_card, glossary_ar_phrases, card_seeded_from_p0, ocr_wall_counted, translate_t0
             if _cancelled():
                 return
             f_path = files[p_idx]
@@ -333,6 +343,9 @@ def run_streaming_pipeline_sync(
             if not ocr_saved_to_disk and all(x is not None for x in ocr_pages_snapshot):
                 atomic_write_json(target_dir / "ocr_bubbles.json", ocr_pages_snapshot)
                 ocr_saved_to_disk = True
+                if ocr_wall_t0 is not None and not ocr_wall_counted:
+                    ocr_dur_s += max(0.0, time.time() - ocr_wall_t0)
+                    ocr_wall_counted = True
                 if ocr_input_dir != target_dir:
                     cleanup_redundant_raw_images(target_dir)
 
@@ -380,6 +393,8 @@ def run_streaming_pipeline_sync(
                 if fut is None:
                     if _cancelled():
                         break
+                    if translate_t0 is None:
+                        translate_t0 = time.time()
                     fut = llm_ex.submit(_llm_worker, g_idx, txt, list(eff_ctx), b_lang, use_ctx)
                     dedup_futs[dedup_key] = fut
                 page_tasks.append((g_idx, b_idx, txt, list(eff_ctx), b_lang, use_ctx))
@@ -510,12 +525,16 @@ def run_streaming_pipeline_sync(
                     bubble.pop("edited_by", None)
                 tr.apply_glossary_compliance_guard(bubble, glossary)
                 flat_results.append(res or {"src": txt, "ar": ""})
+            if translate_t0 is not None:
+                translate_t1 = time.time()
 
             if _cancelled():
                 break
 
             _drain_ready_ocr(block_until_idx=-1)
+            t_ts = time.time()
             render_translated_image(page_ocr, str(out_file), font_path)
+            typeset_dur_s += max(0.0, time.time() - t_ts)
             translated_pages.append(page_ocr)
 
             atomic_write_json(target_dir / "translated_bubbles.json", translated_pages)
@@ -540,6 +559,15 @@ def run_streaming_pipeline_sync(
                 if ocr_input_dir != target_dir:
                     cleanup_redundant_raw_images(target_dir)
     finally:
+        if ocr_wall_t0 is not None and not ocr_wall_counted:
+            ocr_dur_s += max(0.0, time.time() - ocr_wall_t0)
+            ocr_wall_counted = True
+        if ocr_dur_s > 0:
+            record_step_timing(job, "ocr", ocr_dur_s)
+        if translate_t0 is not None and translate_t1 is not None:
+            record_step_timing(job, "translate", max(0.0, translate_t1 - translate_t0))
+        if typeset_dur_s > 0:
+            record_step_timing(job, "typeset", typeset_dur_s)
         for f_ocr in ocr_futs:
             if f_ocr is not None:
                 f_ocr.cancel()

@@ -27,6 +27,11 @@ import type {
   StudioViewMode,
 } from '../../types/scanflow';
 import { formatChapterLabel, parseChapterNumber } from '../../utils/grouping';
+import {
+  cleanChapterDisplayName,
+  cleanSeriesDisplayName,
+  formatShortChapterBadge,
+} from '../../utils/chapterHelpers';
 import { CoverImage } from '../CoverImage';
 import {
   fetchSeriesCover,
@@ -476,7 +481,7 @@ export function SeriesDetail({
             </div>
 
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
-              {series.name}
+              {cleanSeriesDisplayName(series.name)}
             </h1>
 
             {synopsis && (
@@ -854,7 +859,7 @@ export function SeriesDetail({
                         type="checkbox"
                         checked={isChecked}
                         onChange={() => toggleFolderCheck(chapter.folder)}
-                        aria-label={`Select ${chapter.title}`}
+                        aria-label={`Select ${cleanChapterDisplayName(chapter.title || chapter.folder)}`}
                         className="h-4 w-4 rounded border-slate-300 dark:border-[#323a52] bg-white dark:bg-[#0b0d14] text-indigo-600 focus:ring-indigo-500"
                       />
                     </label>
@@ -870,7 +875,7 @@ export function SeriesDetail({
                               : 'text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400'
                           }`}
                         >
-                          {formatChapterLabel(chapter)} — {chapter.title}
+                          {formatShortChapterBadge(chapter)} — {cleanChapterDisplayName(chapter.title || chapter.folder)}
                         </button>
                         {readChapters?.has(chapter.folder) && (
                           <button
@@ -980,7 +985,7 @@ export function SeriesDetail({
                         )}
                         <span aria-hidden="true">·</span>
                         <select
-                          aria-label={`Catégorie pour ${chapter.title}`}
+                          aria-label={`Catégorie pour ${cleanChapterDisplayName(chapter.title || chapter.folder)}`}
                           disabled={chapterCategoryBusy === chapter.folder}
                           value={normalizeCategoryId(chapter.category || series.category)}
                           onChange={async (e) => {
@@ -1050,7 +1055,7 @@ export function SeriesDetail({
                         disabled={repairBusyFolder === chapter.folder}
                         onClick={() => setConfirmRepairChapter(chapter)}
                         title="Re-télécharger les images manquantes, réutiliser les traductions et récupérer les bulles OCR manquées"
-                        aria-label={`Réparer ${chapter.title}`}
+                        aria-label={`Réparer ${cleanChapterDisplayName(chapter.title || chapter.folder)}`}
                         className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors disabled:opacity-45 whitespace-nowrap ${
                           chapter.images_incomplete
                             ? 'border-amber-500/50 bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200'
@@ -1175,7 +1180,7 @@ export function SeriesDetail({
                         type="button"
                         onClick={() => setConfirmDeleteFolder(chapter.folder)}
                         title="Supprimer les images (conserve les données JSON pour l'entraînement)"
-                        aria-label={`Delete ${chapter.title}`}
+                        aria-label={`Delete ${cleanChapterDisplayName(chapter.title || chapter.folder)}`}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors"
                       >
                         <Trash2 className="h-4 w-4" aria-hidden="true" />

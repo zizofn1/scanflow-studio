@@ -34,7 +34,11 @@ import {
   syncCaptureToDrive,
 } from '../../services/api';
 import { formatEta } from '../../utils/bubbleCanvas';
-import { formatChapterLabel } from '../../utils/grouping';
+import {
+  cleanChapterDisplayName,
+  cleanSeriesDisplayName,
+  formatShortChapterBadge,
+} from '../../utils/chapterHelpers';
 import { useExtensionVersion } from '../../hooks/useExtensionVersion';
 import { isWebtoonSnapInstalled, reimportChapterImagesWithFallback } from '../../utils/extensionBridge';
 import { ConfirmDialog } from '../ConfirmDialog';
@@ -134,6 +138,9 @@ export function PipelineBar({
   const integrity = detail?.images_integrity ?? chapter.images_integrity ?? null;
   const isImagesIncomplete = Boolean(chapter.images_incomplete || detail?.images_incomplete);
   const chapterSourceUrl = (chapter.url || detail?.url || '').trim();
+  const displaySeries = cleanSeriesDisplayName(chapter.series || chapter.title || chapter.folder);
+  const chapterBadge = formatShortChapterBadge(chapter);
+  const displayTitle = cleanChapterDisplayName(chapter.title || chapter.folder);
 
   const handleConfirmRepair = async () => {
     setConfirmRepairOpen(false);
@@ -268,8 +275,14 @@ export function PipelineBar({
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                <span className="truncate">
-                  {chapter.series} · {formatChapterLabel(chapter)}
+                <span className="min-w-0 truncate" title={displaySeries}>
+                  {displaySeries}
+                </span>
+                <span
+                  data-testid="studio-chapter-badge"
+                  className="shrink-0 px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 font-mono-tabular text-[10px] font-bold whitespace-nowrap"
+                >
+                  {chapterBadge}
                 </span>
                 {isImagesIncomplete && (
                   <span
@@ -283,8 +296,11 @@ export function PipelineBar({
                   </span>
                 )}
               </div>
-              <h1 className="text-sm font-bold text-slate-900 dark:text-white truncate max-w-xs sm:max-w-md">
-                {chapter.title}
+              <h1
+                className="text-sm font-bold text-slate-900 dark:text-white truncate max-w-xs sm:max-w-md"
+                title={displayTitle}
+              >
+                {displayTitle}
               </h1>
             </div>
           </div>

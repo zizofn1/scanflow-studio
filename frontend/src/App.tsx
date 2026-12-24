@@ -27,6 +27,7 @@ import type {
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { startSeriesPipelineJob } from './services/api';
 import { toSeriesId } from './utils/grouping';
+import { cleanChapterDisplayName, cleanSeriesDisplayName } from './utils/chapterHelpers';
 import { useCaptures } from './hooks/useCaptures';
 import { REQUIRED_EXTENSION_VERSION, useExtensionVersion } from './hooks/useExtensionVersion';
 import { useHealth } from './hooks/useHealth';
@@ -407,7 +408,7 @@ export default function App() {
       : activeSpace === 'discover'
         ? 'Catalogue / Discover & Extract'
         : activeSpace === 'studio' && activeChapter
-          ? `${NAV_ITEMS.find((n) => n.id === 'studio')?.label} / ${activeChapter.series}`
+          ? `${NAV_ITEMS.find((n) => n.id === 'studio')?.label} / ${cleanSeriesDisplayName(activeChapter.series || activeChapter.title)}`
           : NAV_ITEMS.find((n) => n.id === activeSpace)?.label;
 
   return (
@@ -973,7 +974,7 @@ export default function App() {
                     const jid = String(j.job_id || '');
                     const status = String(j.status || '');
                     const pct = Number(j.pct || 0);
-                    const seriesLabel = String(j.series || j.folder || jid);
+                    const seriesLabel = cleanChapterDisplayName(String(j.series || j.folder || jid));
                     const stageLabel = String(j.stage || status);
                     const msg = String(j.message || '');
                     const qTot = Number(j.queue_total || 0);

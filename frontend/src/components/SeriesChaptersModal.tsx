@@ -44,6 +44,8 @@ import {
 import {
   applyGroupFilter,
   buildImportedChapterMatcher,
+  cleanChapterDisplayName,
+  cleanSeriesDisplayName,
   extractAvailableGroups,
   normalizeCanonicalChapterKey,
   parseRangeInput,
@@ -539,7 +541,7 @@ export function SeriesChaptersModal({
         <div className="px-5 py-4 border-b border-slate-200 dark:border-[#23293a] flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-base font-bold text-slate-900 dark:text-white truncate">
-              {series.title}
+              {cleanSeriesDisplayName(series.title)}
             </h2>
             <p className="text-xs text-slate-500 truncate">{series.author || series.source}</p>
           </div>
@@ -887,7 +889,7 @@ export function SeriesChaptersModal({
                           className="h-4 w-4 rounded text-indigo-600 focus:ring-indigo-500 shrink-0"
                         />
                         <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                          {ch.title}
+                          {cleanChapterDisplayName(ch.title)}
                         </span>
                         {groupLabel && (
                           <span

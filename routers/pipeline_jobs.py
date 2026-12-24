@@ -33,7 +33,10 @@ from core.pipeline_runtime import (
     get_job_cancel_event,
     get_jobs_persistence_status,
     jobs,
+    mark_job_finished,
+    mark_job_started,
     ocr_lock,
+    record_step_timing,
     run_ocr_sync,
     run_streaming_pipeline_sync,
     run_translate_sync,
@@ -42,6 +45,7 @@ from core.pipeline_runtime import (
     serialize_job_snapshot,
     series_queue_lock,
     snapshot_all_jobs,
+    track_job_step,
     translate_lock,
     update_job_progress,
 )
@@ -117,6 +121,11 @@ async def start_ocr_batch_job(req: OCRBatchRequest):
         "message": f"Batch OCR: 0/{len(req.folders)} chapters",
         "current": 0,
         "total": len(req.folders),
+        "started_at": None,
+        "finished_at": None,
+        "elapsed_s": 0.0,
+        "elapsed_sec": 0.0,
+        "step_timings": {},
         "cancelled": False,
         "_alive": True,
         "_cancel_event": threading.Event(),
@@ -127,6 +136,7 @@ async def start_ocr_batch_job(req: OCRBatchRequest):
 
     async def _runner():
         try:
+            mark_job_started(job)
             workers = min(3, max(1, req.workers), max(1, len(req.folders)))
             slot_queue: asyncio.Queue = asyncio.Queue()
             for s_id in range(workers):
@@ -169,15 +179,15 @@ async def start_ocr_batch_job(req: OCRBatchRequest):
                     active_names.pop(slot_id, None)
                     slot_queue.put_nowait(slot_id)
 
-            await asyncio.gather(*(_run_one(f) for f in req.folders))
-            with _jobs_lock:
-                job["status"] = "cancelled" if job["cancelled"] else "done"
-                job["message"] = "Cancelled" if job["cancelled"] else f"Batch OCR complete ({done_count}/{len(req.folders)} chapters, {workers}x parallel)!"
+            with track_job_step(job, "ocr"):
+                await asyncio.gather(*(_run_one(f) for f in req.folders))
+            mark_job_finished(
+                job,
+                "cancelled" if job["cancelled"] else "done",
+                "Cancelled" if job["cancelled"] else f"Batch OCR complete ({done_count}/{len(req.folders)} chapters, {workers}x parallel)!",
+            )
         except Exception as e:
-            with _jobs_lock:
-                job["status"] = "error"
-                job["error"] = str(e)
-                job["message"] = f"Error: {e}"
+            mark_job_finished(job, "error", f"Error: {e}", error=str(e))
         finally:
             with _jobs_lock:
                 job["_alive"] = False
@@ -238,7 +248,11 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
         "current": 0,
         "total": total_ch,
         "pct": 0,
+        "started_at": None,
+        "finished_at": None,
+        "elapsed_s": 0.0,
         "elapsed_sec": 0.0,
+        "step_timings": {},
         "eta_sec": None,
         "completed_pages": [],
         "cancelled": False,
@@ -292,7 +306,11 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                     "current": 0,
                     "total": 1,
                     "pct": 0,
+                    "started_at": round(time.time(), 3),
+                    "finished_at": None,
+                    "elapsed_s": 0.0,
                     "elapsed_sec": 0.0,
+                    "step_timings": {},
                     "eta_sec": None,
                     "completed_pages": [],
                     "cancelled": False,
@@ -312,7 +330,13 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                             job["pct"] = min(99, int(base_pct + cur_pct))
                             job["stage"] = f"Ch {ch_idx + 1}/{total_ch} · {sub_job.get('stage', '')}"
                             job["message"] = f"[{ch_idx + 1}/{total_ch}] {target_dir.name[:32]} — {sub_job.get('message', '')}"
-                            job["elapsed_sec"] = round(time.time() - t_series, 1)
+                            started_at = job.get("started_at")
+                            cur_elapsed = round(
+                                time.time() - (float(started_at) if isinstance(started_at, (int, float)) and started_at > 0 else t_series),
+                                1,
+                            )
+                            job["elapsed_s"] = cur_elapsed
+                            job["elapsed_sec"] = cur_elapsed
                         await asyncio.to_thread(save_jobs_state, False)
                         await asyncio.sleep(0.4)
 
@@ -330,6 +354,9 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                 finally:
                     with _jobs_lock:
                         sub_job["status"] = "cancelled" if job["cancelled"] else "done"
+                        sub_timings = dict(sub_job.get("step_timings") or {})
+                    for step_k, step_v in sub_timings.items():
+                        record_step_timing(job, step_k, float(step_v), accumulate=True)
                     sync_task.cancel()
                     try:
                         await sync_task
@@ -341,34 +368,33 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                         job["chapters_done"].append(target_dir.name)
                     await asyncio.to_thread(save_jobs_state, True)
 
-            with _jobs_lock:
-                job["elapsed_sec"] = round(time.time() - t_series, 1)
-                job["pct"] = 100 if not job["cancelled"] else job["pct"]
-                job["eta_sec"] = 0
-                job["status"] = "cancelled" if job["cancelled"] else "done"
-                job["message"] = (
+            mark_job_finished(
+                job,
+                "cancelled" if job["cancelled"] else "done",
+                (
                     f"Annulé ({len(job['chapters_done'])}/{total_ch} chapitres terminés)"
                     if job["cancelled"]
                     else f"Terminé ! {len(job['chapters_done'])}/{total_ch} chapitres traduits (AR ✓)"
-                )
+                ),
+            )
             await asyncio.to_thread(save_jobs_state, True)
         except Exception as e:
-            with _jobs_lock:
-                job["elapsed_sec"] = round(time.time() - t_series, 1)
-                job["status"] = "cancelled" if job["cancelled"] else "error"
-                job["error"] = str(e)
-                job["message"] = f"Erreur: {e}"
+            mark_job_finished(
+                job,
+                "cancelled" if job["cancelled"] else "error",
+                f"Erreur: {e}",
+                error=str(e),
+            )
             await asyncio.to_thread(save_jobs_state, True)
 
     async def _runner():
         try:
             async with series_queue_lock:
                 if job["cancelled"]:
-                    with _jobs_lock:
-                        job["status"] = "cancelled"
-                        job["message"] = "Annulé"
+                    mark_job_finished(job, "cancelled", "Annulé")
                     await asyncio.to_thread(save_jobs_state, True)
                     return
+                mark_job_started(job)
                 with _jobs_lock:
                     job["status"] = "running"
                     job["stage"] = "starting"
@@ -411,7 +437,11 @@ async def start_pipeline_job(req: PipelineJobRequest):
         "current": 0,
         "total": 1,
         "pct": 0,
+        "started_at": None,
+        "finished_at": None,
+        "elapsed_s": 0.0,
         "elapsed_sec": 0.0,
+        "step_timings": {},
         "eta_sec": None,
         "completed_pages": [],
         "cancelled": False,
@@ -463,56 +493,57 @@ async def start_pipeline_job(req: PipelineJobRequest):
                 repair_stats_ns: Optional[dict] = None
 
                 if req.run_ocr and not req.flagged_only and not job["cancelled"]:
-                    t0 = time.time()
-                    job["stage"] = "ocr"
-                    job["message"] = "Smart Stitching & OCR..."
+                    with track_job_step(job, "ocr"):
+                        t0 = time.time()
+                        job["stage"] = "ocr"
+                        job["message"] = "Smart Stitching & OCR..."
 
-                    def ocr_cb(cur, tot, phase="stitch"):
-                        label = f"Smart Stitch {cur}/{tot}" if phase == "stitch" else f"OCR {cur}/{tot}"
-                        update_job_progress(job, phase, cur, tot, label, t0)
+                        def ocr_cb(cur, tot, phase="stitch"):
+                            label = f"Smart Stitch {cur}/{tot}" if phase == "stitch" else f"OCR {cur}/{tot}"
+                            update_job_progress(job, phase, cur, tot, label, t0)
 
-                    async with ocr_lock:
-                        ocr_res = await asyncio.to_thread(
-                            run_ocr_sync,
-                            target_dir,
-                            OCRRequest(
-                                folder=req.folder,
-                                lang=req.lang,
-                                auto_stitch=req.auto_stitch,
-                                overwrite_manual_edits=req.overwrite_manual_edits,
-                            ),
-                            ocr_cb,
-                            0,
-                            get_job_cancel_event(job),
-                        )
-                        if is_repair_nonstream and not job["cancelled"]:
-                            from core.pipeline.ocr_stage import get_ocr_engine
-                            from core.pipeline.repair_merge import (
-                                make_engine_crop_ocr_fn,
-                                match_and_reuse_translations,
-                                recover_missed_ocr_bubbles,
+                        async with ocr_lock:
+                            ocr_res = await asyncio.to_thread(
+                                run_ocr_sync,
+                                target_dir,
+                                OCRRequest(
+                                    folder=req.folder,
+                                    lang=req.lang,
+                                    auto_stitch=req.auto_stitch,
+                                    overwrite_manual_edits=req.overwrite_manual_edits,
+                                ),
+                                ocr_cb,
+                                0,
+                                get_job_cancel_event(job),
                             )
-                            from ocr_engine import load_image_safe
-
-                            def _apply_repair_merge():
-                                prev_pages = read_capture_json(prev_tr_path, []) or []
-                                new_pages = ocr_res.get("pages") or read_capture_json(target_dir / "ocr_bubbles.json", []) or []
-                                alignment = match_and_reuse_translations(prev_pages, new_pages)
-                                ocr_lang_code = "korean" if str(ocr_res.get("lang") or "kr").lower() in ("kr", "ko", "korean") else "ch"
-                                eng = get_ocr_engine(ocr_lang_code, slot_id=0)
-                                rs = recover_missed_ocr_bubbles(
-                                    prev_pages,
-                                    new_pages,
-                                    alignment,
-                                    lambda p_idx: load_image_safe(str(new_pages[p_idx]["image"])),
-                                    make_engine_crop_ocr_fn(eng),
+                            if is_repair_nonstream and not job["cancelled"]:
+                                from core.pipeline.ocr_stage import get_ocr_engine
+                                from core.pipeline.repair_merge import (
+                                    make_engine_crop_ocr_fn,
+                                    match_and_reuse_translations,
+                                    recover_missed_ocr_bubbles,
                                 )
-                                atomic_write_json(target_dir / "ocr_bubbles.json", new_pages)
-                                return rs
+                                from ocr_engine import load_image_safe
 
-                            repair_stats_ns = await asyncio.to_thread(_apply_repair_merge)
-                            with _jobs_lock:
-                                job["repair_stats"] = repair_stats_ns
+                                def _apply_repair_merge():
+                                    prev_pages = read_capture_json(prev_tr_path, []) or []
+                                    new_pages = ocr_res.get("pages") or read_capture_json(target_dir / "ocr_bubbles.json", []) or []
+                                    alignment = match_and_reuse_translations(prev_pages, new_pages)
+                                    ocr_lang_code = "korean" if str(ocr_res.get("lang") or "kr").lower() in ("kr", "ko", "korean") else "ch"
+                                    eng = get_ocr_engine(ocr_lang_code, slot_id=0)
+                                    rs = recover_missed_ocr_bubbles(
+                                        prev_pages,
+                                        new_pages,
+                                        alignment,
+                                        lambda p_idx: load_image_safe(str(new_pages[p_idx]["image"])),
+                                        make_engine_crop_ocr_fn(eng),
+                                    )
+                                    atomic_write_json(target_dir / "ocr_bubbles.json", new_pages)
+                                    return rs
+
+                                repair_stats_ns = await asyncio.to_thread(_apply_repair_merge)
+                                with _jobs_lock:
+                                    job["repair_stats"] = repair_stats_ns
 
                 if req.auto_glossary and req.run_translate and not req.flagged_only and not job["cancelled"]:
                     from core.glossary_extractor import (
@@ -566,7 +597,8 @@ async def start_pipeline_job(req: PipelineJobRequest):
                             return added_count
 
                         try:
-                            added_g = await asyncio.to_thread(_run_auto_glossary_step)
+                            with track_job_step(job, "glossary"):
+                                added_g = await asyncio.to_thread(_run_auto_glossary_step)
                             with _jobs_lock:
                                 job["message"] = (
                                     f"Auto-Glossaire : +{added_g} terme(s) ajouté(s)"
@@ -582,106 +614,109 @@ async def start_pipeline_job(req: PipelineJobRequest):
                             job["message"] = "Auto-Glossaire ignoré (Qwen3-4B absent de models/)"
 
                 if req.run_translate and not job["cancelled"]:
-                    t0 = time.time()
-                    job["stage"] = "translate"
-                    job["message"] = (
-                        "Retraduction des bulles signalées..."
-                        if req.flagged_only
-                        else "Traduction des bulles..."
-                    )
-
-                    def tr_cb(cur, tot):
-                        update_job_progress(job, "translate", cur, tot, f"Traduction {cur}/{tot} bulles", t0)
-
-                    async with translate_lock:
-                        tr_res = await asyncio.to_thread(
-                            run_translate_sync,
-                            target_dir,
-                            TranslateRequest(
-                                folder=req.folder,
-                                lang=req.lang,
-                                series=req.series,
-                                workers=req.workers,
-                                ctx_window=req.ctx_window,
-                                overwrite_manual_edits=req.overwrite_manual_edits,
-                                flagged_only=req.flagged_only,
-                                bypass_tm_cache=bool(req.bypass_tm_cache or req.flagged_only),
-                                repair_from_prev=is_repair_nonstream,
-                            ),
-                            tr_cb,
-                            lambda: job["cancelled"],
-                            get_job_cancel_event(job),
+                    with track_job_step(job, "translate"):
+                        t0 = time.time()
+                        job["stage"] = "translate"
+                        job["message"] = (
+                            "Retraduction des bulles signalées..."
+                            if req.flagged_only
+                            else "Traduction des bulles..."
                         )
-                    if req.flagged_only:
-                        modified_page_indices = list(tr_res.get("modified_page_indices") or [])
-                        retranslated_bubbles = int(tr_res.get("retranslated_bubbles") or 0)
-                        if retranslated_bubbles == 0 or not modified_page_indices:
-                            done_message = (
-                                "Aucune bulle signalée éligible à retraduire "
-                                "(les éditions manuelles sont préservées)."
+
+                        def tr_cb(cur, tot):
+                            update_job_progress(job, "translate", cur, tot, f"Traduction {cur}/{tot} bulles", t0)
+
+                        async with translate_lock:
+                            tr_res = await asyncio.to_thread(
+                                run_translate_sync,
+                                target_dir,
+                                TranslateRequest(
+                                    folder=req.folder,
+                                    lang=req.lang,
+                                    series=req.series,
+                                    workers=req.workers,
+                                    ctx_window=req.ctx_window,
+                                    overwrite_manual_edits=req.overwrite_manual_edits,
+                                    flagged_only=req.flagged_only,
+                                    bypass_tm_cache=bool(req.bypass_tm_cache or req.flagged_only),
+                                    repair_from_prev=is_repair_nonstream,
+                                ),
+                                tr_cb,
+                                lambda: job["cancelled"],
+                                get_job_cancel_event(job),
                             )
+                        if req.flagged_only:
+                            modified_page_indices = list(tr_res.get("modified_page_indices") or [])
+                            retranslated_bubbles = int(tr_res.get("retranslated_bubbles") or 0)
+                            if retranslated_bubbles == 0 or not modified_page_indices:
+                                done_message = (
+                                    "Aucune bulle signalée éligible à retraduire "
+                                    "(les éditions manuelles sont préservées)."
+                                )
 
                 if req.run_typeset and not job["cancelled"]:
                     if req.flagged_only and not modified_page_indices:
                         pass
                     else:
-                        t0 = time.time()
-                        job["stage"] = "typeset"
-                        job["message"] = "Typesetting arabe..."
+                        with track_job_step(job, "typeset"):
+                            t0 = time.time()
+                            job["stage"] = "typeset"
+                            job["message"] = "Typesetting arabe..."
 
-                        def ts_cb(cur, tot):
-                            update_job_progress(job, "typeset", cur, tot, f"Typeset {cur}/{tot} pages", t0)
+                            def ts_cb(cur, tot):
+                                update_job_progress(job, "typeset", cur, tot, f"Typeset {cur}/{tot} pages", t0)
 
-                        ts_res = await asyncio.to_thread(
-                            run_typeset_sync,
-                            target_dir,
-                            None,
-                            ts_cb,
-                            get_job_cancel_event(job),
-                            modified_page_indices,
-                        )
-                        rendered = ts_res.get("rendered") or []
-                        if rendered:
-                            with _jobs_lock:
-                                job["completed_pages"].extend(rendered)
-                        if req.flagged_only:
-                            done_message = (
-                                f"Retraduit {retranslated_bubbles} bulle(s) signalée(s) "
-                                f"sur {len(modified_page_indices or [])} page(s) !"
+                            ts_res = await asyncio.to_thread(
+                                run_typeset_sync,
+                                target_dir,
+                                None,
+                                ts_cb,
+                                get_job_cancel_event(job),
+                                modified_page_indices,
                             )
-                        elif repair_stats_ns is not None:
-                            try:
-                                prev_tr_path.unlink(missing_ok=True)
-                            except OSError:
-                                pass
-                            done_message = (
-                                f"Réparé : {repair_stats_ns['reused_count']} réutilisées, "
-                                f"{repair_stats_ns['newly_translated_needed']} nouvelles traduites, "
-                                f"{repair_stats_ns['recovered_ocr_count']} récupérées par OCR"
-                            )
+                            rendered = ts_res.get("rendered") or []
+                            if rendered:
+                                with _jobs_lock:
+                                    job["completed_pages"].extend(rendered)
+                            if req.flagged_only:
+                                done_message = (
+                                    f"Retraduit {retranslated_bubbles} bulle(s) signalée(s) "
+                                    f"sur {len(modified_page_indices or [])} page(s) !"
+                                )
+                            elif repair_stats_ns is not None:
+                                try:
+                                    prev_tr_path.unlink(missing_ok=True)
+                                except OSError:
+                                    pass
+                                done_message = (
+                                    f"Réparé : {repair_stats_ns['reused_count']} réutilisées, "
+                                    f"{repair_stats_ns['newly_translated_needed']} nouvelles traduites, "
+                                    f"{repair_stats_ns['recovered_ocr_count']} récupérées par OCR"
+                                )
 
-            with _jobs_lock:
-                job["pct"] = 100 if not job["cancelled"] else job["pct"]
-                job["eta_sec"] = 0
-                job["status"] = "cancelled" if job["cancelled"] else "done"
-                job["message"] = "Annulé" if job["cancelled"] else done_message
+            mark_job_finished(
+                job,
+                "cancelled" if job["cancelled"] else "done",
+                "Annulé" if job["cancelled"] else done_message,
+            )
             await asyncio.to_thread(save_jobs_state, True)
         except Exception as e:
-            with _jobs_lock:
-                job["status"] = "cancelled" if job["cancelled"] else "error"
-                job["error"] = str(e)
-                job["message"] = f"Erreur: {e}"
+            mark_job_finished(
+                job,
+                "cancelled" if job["cancelled"] else "error",
+                f"Erreur: {e}",
+                error=str(e),
+            )
             await asyncio.to_thread(save_jobs_state, True)
 
     async def _runner():
         try:
             async with series_queue_lock:
                 if job["cancelled"]:
-                    with _jobs_lock:
-                        job["status"] = "cancelled"
-                        job["message"] = "Annulé"
+                    mark_job_finished(job, "cancelled", "Annulé")
                     await asyncio.to_thread(save_jobs_state, True)
                     return
+                mark_job_started(job)
                 with _jobs_lock:
                     job["status"] = "running"
                     job["stage"] = "starting"
@@ -728,8 +763,7 @@ def cancel_job(job_id: str):
             raise HTTPException(status_code=404, detail="Job not found")
         cancel_job_state(job)
         if not job.get("_alive"):
-            job["status"] = "cancelled"
-            job["message"] = "Annulé"
+            mark_job_finished(job, "cancelled", "Annulé")
     save_jobs_state(force=True)
     return {"ok": True}
 
@@ -847,6 +881,11 @@ def track_download_job(payload: dict):
                 "current": int(payload.get("current") or 0),
                 "total": max(1, int(payload.get("total") or 1)),
                 "pct": int(payload.get("pct") or 0),
+                "started_at": round(time.time(), 3),
+                "finished_at": None,
+                "elapsed_s": 0.0,
+                "elapsed_sec": 0.0,
+                "step_timings": {},
                 "created_at": now_str,
                 "updated_at": now_str,
                 "cancelled": False,
@@ -861,6 +900,12 @@ def track_download_job(payload: dict):
             existing["updated_at"] = now_str
             if existing.get("status") in ("done", "error", "cancelled"):
                 existing["_alive"] = False
+                el = mark_job_finished(existing, str(existing["status"]))
+                record_step_timing(existing, "download", el, accumulate=False)
+            elif isinstance(existing.get("started_at"), (int, float)) and float(existing["started_at"]) > 0:
+                el = max(0.0, round(time.time() - float(existing["started_at"]), 1))
+                existing["elapsed_s"] = el
+                existing["elapsed_sec"] = el
         job_copy = {k: v for k, v in existing.items() if not k.startswith("_")}
     save_jobs_state(force=True)
     return {"ok": True, "job_id": jid, "job": job_copy}
@@ -897,6 +942,11 @@ async def start_overnight_job(req: OvernightQueueRequest):
         "message": f"Discovering chapters for {len(urls)} series...",
         "current": 0,
         "total": len(urls),
+        "started_at": None,
+        "finished_at": None,
+        "elapsed_s": 0.0,
+        "elapsed_sec": 0.0,
+        "step_timings": {},
         "cancelled": False,
         "paused": False,
         "_alive": True,
@@ -911,6 +961,7 @@ async def start_overnight_job(req: OvernightQueueRequest):
 
     async def _runner():
         try:
+            mark_job_started(job)
             existing_by_url = await asyncio.to_thread(_index_existing_captures_sync)
 
             chapter_tasks: List[dict] = []
@@ -1041,14 +1092,18 @@ async def start_overnight_job(req: OvernightQueueRequest):
                     slot_queue.put_nowait(slot_id)
 
             await asyncio.gather(*(_process_chapter(c) for c in chapter_tasks))
-            with _jobs_lock:
-                job["status"] = "cancelled" if job["cancelled"] else "done"
-                job["message"] = "Cancelled" if job["cancelled"] else f"Overnight queue complete ({done_count}/{len(chapter_tasks)} chapters)!"
+            mark_job_finished(
+                job,
+                "cancelled" if job["cancelled"] else "done",
+                "Cancelled" if job["cancelled"] else f"Overnight queue complete ({done_count}/{len(chapter_tasks)} chapters)!",
+            )
         except Exception as e:
-            with _jobs_lock:
-                job["status"] = "cancelled" if job["cancelled"] else "error"
-                job["error"] = str(e)
-                job["message"] = f"Error: {e}"
+            mark_job_finished(
+                job,
+                "cancelled" if job["cancelled"] else "error",
+                f"Error: {e}",
+                error=str(e),
+            )
         finally:
             with _jobs_lock:
                 job["_alive"] = False

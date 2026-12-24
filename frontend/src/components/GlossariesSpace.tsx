@@ -19,6 +19,7 @@ import type {
   PendingGlossaryDraft,
 } from '../types/scanflow';
 import { autoGenerateGlossary, fetchGlossary, saveGlossary } from '../services/api';
+import { cleanChapterDisplayName, cleanSeriesDisplayName } from '../utils/chapterHelpers';
 
 interface GlossariesSpaceProps {
   seriesList: string[];
@@ -410,7 +411,7 @@ export function GlossariesSpace({
               >
                 {ocrCaptures.map((c) => (
                   <option key={c.folder} value={c.folder}>
-                    {c.series ? `${c.series} — ` : ''}{c.title}
+                    {c.series ? `${cleanSeriesDisplayName(c.series)} — ` : ''}{cleanChapterDisplayName(c.title || c.folder)}
                   </option>
                 ))}
               </select>
@@ -440,7 +441,7 @@ export function GlossariesSpace({
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                  {draftSourceFolder ? `Source: ${draftSourceFolder} · ` : ''}
+                  {draftSourceFolder ? `Source: ${cleanChapterDisplayName(draftSourceFolder)} · ` : ''}
                   {draftCounts.pending} pending · {draftCounts.accepted} accepted · {draftCounts.rejected} rejected — nothing is saved until you click Apply.
                 </p>
               </div>

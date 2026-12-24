@@ -9,7 +9,8 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import type { CaptureDetail, CaptureSummary } from '../../types/scanflow';
-import { extractSeriesName, formatChapterLabel } from '../../utils/grouping';
+import { extractSeriesName } from '../../utils/grouping';
+import { formatShortChapterBadge } from '../../utils/chapterHelpers';
 import { SplitCurtainViewer } from '../SplitCurtainViewer';
 
 export interface WebtoonViewProps {
@@ -345,7 +346,7 @@ export function WebtoonView({
           className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#23293a] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1a2030] disabled:opacity-40 whitespace-nowrap"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          <span>{prevChapter ? `Prev (${formatChapterLabel(prevChapter)})` : 'No Previous Chapter'}</span>
+          <span>{prevChapter ? `Prev (${formatShortChapterBadge(prevChapter)})` : 'No Previous Chapter'}</span>
         </button>
 
         <span className="text-xs font-mono-tabular text-slate-500 dark:text-slate-400">
@@ -365,7 +366,7 @@ export function WebtoonView({
             }}
             className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold whitespace-nowrap"
           >
-            <span>Next ({formatChapterLabel(nextChapter)})</span>
+            <span>Next ({formatShortChapterBadge(nextChapter)})</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         ) : (

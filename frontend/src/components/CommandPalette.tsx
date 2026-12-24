@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { CaptureSummary, SeriesGroup, SpaceId } from '../types/scanflow';
-import { formatChapterLabel } from '../utils/grouping';
+import { cleanSeriesDisplayName, formatShortChapterBadge } from '../utils/chapterHelpers';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -153,7 +153,7 @@ export function CommandPalette({
       list.unshift({
         id: 'act-auto-all',
         group: 'Studio Action',
-        label: `Run Auto All on ${activeChapter.series} (${formatChapterLabel(activeChapter)})`,
+        label: `Run Auto All on ${cleanSeriesDisplayName(activeChapter.series || activeChapter.title)} (${formatShortChapterBadge(activeChapter)})`,
         hint: 'OCR → AR → Typeset',
         icon: Sparkles,
         run: () => onOpenChapter(activeChapter, true),

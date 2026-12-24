@@ -1,5 +1,111 @@
-import type { MangaChapterListing, SeriesGroup } from '../types/scanflow';
-import { normalizeSeriesKey } from './grouping';
+import type { CaptureSummary, MangaChapterListing, SeriesGroup } from '../types/scanflow';
+import { cleanSeriesSuffixes, normalizeSeriesKey } from './grouping';
+
+const MONTH_PATTERN =
+  '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?';
+
+const WRAPPED_DATE_RE = new RegExp(
+  `[\\(\\[\\{]\\s*(?:(?:19|20)\\d{2}[-/.]\\d{1,2}[-/.]\\d{1,2}(?:[T\\s_-]\\d{2}[:_-]\\d{2}(?:[:_-]\\d{2})?)?|\\d{1,2}[-/.]\\d{1,2}[-/.](?:19|20)\\d{2}|${MONTH_PATTERN}\\s+\\d{1,2},?\\s+(?:19|20)\\d{2}|\\d{1,2}\\s+${MONTH_PATTERN}\\s+(?:19|20)\\d{2})\\s*[\\)\\]\\}]`,
+  'gi'
+);
+const ISO_TS_RE =
+  /\b(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}(?:[T\s_-]\d{2}[:_-]\d{2}(?:[:_-]\d{2})?(?:[_-][0-9a-f]{4,8})?)?\b/gi;
+const COMPACT_TS_RE = /\b(?:19|20)\d{6}(?:[_-]\d{4,6})?\b/g;
+const NUMERIC_DMY_RE = /\b\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2}\b/g;
+const EN_MDY_RE = new RegExp(`\\b${MONTH_PATTERN}\\s+\\d{1,2},?\\s+(?:19|20)\\d{2}\\b`, 'gi');
+const EN_DMY_RE = new RegExp(`\\b\\d{1,2}\\s+${MONTH_PATTERN}\\s+(?:19|20)\\d{2}\\b`, 'gi');
+
+function formatCompactNumber(rawNum: string): string {
+  const [intPartRaw, fracPartRaw] = rawNum.split('.');
+  const intPart = intPartRaw.replace(/^0+(?=\d)/, '') || '0';
+  if (!fracPartRaw) return intPart;
+  const fracPart = fracPartRaw.replace(/0+$/, '');
+  return fracPart ? `${intPart}.${fracPart}` : intPart;
+}
+
+/**
+ * Strips leaked capture timestamps and scraped release dates from chapter/job display names
+ * without modifying raw folder IDs.
+ */
+export function cleanChapterDisplayName(raw?: string | null): string {
+  if (!raw) return '';
+  return raw
+    .replace(/_/g, ' ')
+    .replace(WRAPPED_DATE_RE, ' ')
+    .replace(ISO_TS_RE, ' ')
+    .replace(COMPACT_TS_RE, ' ')
+    .replace(NUMERIC_DMY_RE, ' ')
+    .replace(EN_MDY_RE, ' ')
+    .replace(EN_DMY_RE, ' ')
+    .replace(/\(\s*\)|\[\s*\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/[\s\-–—:|·,]+$/g, '')
+    .replace(/^[\s\-–—:|·,]+/g, '')
+    .trim();
+}
+
+/**
+ * Strips leaked dates/timestamps and chapter suffixes for clean series display names.
+ */
+export function cleanSeriesDisplayName(raw?: string | null): string {
+  if (!raw) return 'Untitled Series';
+  const cleaned = cleanChapterDisplayName(raw);
+  if (!cleaned) return 'Untitled Series';
+  return cleanSeriesSuffixes(cleaned);
+}
+
+/**
+ * Formats a compact, non-truncating chapter badge (e.g., "Ep. 34", "Ch. 114", "1화")
+ * after stripping leaked dates/timestamps so years or days are never mistaken for chapter numbers.
+ */
+export function formatShortChapterBadge(
+  input?:
+    | Pick<CaptureSummary, 'chapter' | 'title' | 'folder'>
+    | { chapter?: string; title?: string; folder?: string }
+    | string
+    | null
+): string {
+  const chRaw = typeof input === 'string' ? '' : input?.chapter || '';
+  const titleRaw = typeof input === 'string' ? input : input?.title || '';
+  const folderRaw = typeof input === 'string' ? '' : input?.folder || '';
+
+  const cleanedChapter = cleanChapterDisplayName(chRaw);
+  const cleanedTitle = cleanChapterDisplayName(titleRaw);
+  const cleanedFolder = cleanChapterDisplayName(folderRaw);
+  const candidates = [cleanedChapter, cleanedTitle, cleanedFolder].filter(Boolean);
+
+  for (const text of candidates) {
+    const kr = text.match(/(\d+(?:\.\d+)?)\s*화/);
+    if (kr) return `${formatCompactNumber(kr[1])}화`;
+  }
+
+  for (const text of candidates) {
+    const ep = text.match(/\b(?:ep\.?|episode)\s*#?\s*(\d+(?:\.\d+)?)/i);
+    if (ep) return `Ep. ${formatCompactNumber(ep[1])}`;
+  }
+
+  for (const text of candidates) {
+    const zh = text.match(/第\s*(\d+(?:\.\d+)?)\s*[話话回]/);
+    if (zh) return `Ch. ${formatCompactNumber(zh[1])}`;
+    const ch = text.match(/\b(?:ch\.?|chapter|chapitre)\s*#?\s*(\d+(?:\.\d+)?)/i);
+    if (ch) return `Ch. ${formatCompactNumber(ch[1])}`;
+  }
+
+  if (/^\d+(?:\.\d+)?$/.test(cleanedChapter)) {
+    return `Ch. ${formatCompactNumber(cleanedChapter)}`;
+  }
+
+  if (cleanedChapter) {
+    return cleanedChapter;
+  }
+
+  for (const text of [cleanedTitle, cleanedFolder]) {
+    const m = text.match(/(\d+(?:\.\d+)?)/);
+    if (m) return `Ch. ${formatCompactNumber(m[1])}`;
+  }
+
+  return 'Ch. 1';
+}
 
 export function normalizeChapterUrl(raw?: string): string {
   if (!raw) return '';

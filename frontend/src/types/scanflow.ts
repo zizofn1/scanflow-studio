@@ -271,6 +271,10 @@ export interface PipelineJobEvent {
   total: number;
   pct: number;
   elapsed_sec: number;
+  elapsed_s?: number;
+  started_at?: number | null;
+  finished_at?: number | null;
+  step_timings?: Record<string, number>;
   eta_sec: number | null;
   completed_pages: CompletedStreamPage[];
   repair_stats?: RepairStats | null;

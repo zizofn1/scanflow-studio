@@ -1,6 +1,7 @@
 import { AlertTriangle, BookOpen, Heart, RefreshCw, Search } from 'lucide-react';
 import type { CaptureSummary, SeriesGroup, StudioViewMode } from '../../types/scanflow';
-import { CATALOG_TAG_TO_LIBRARY_LABEL, formatChapterLabel } from '../../utils/grouping';
+import { CATALOG_TAG_TO_LIBRARY_LABEL } from '../../utils/grouping';
+import { cleanSeriesDisplayName, formatShortChapterBadge } from '../../utils/chapterHelpers';
 import { getCategoryMeta } from '../../utils/categories';
 import { getCaptureThumbUrl } from '../../services/api';
 import { CoverImage } from '../CoverImage';
@@ -202,7 +203,7 @@ export function SeriesGrid({
                   : 'text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400'
               }`}
             >
-              {series.name}
+              {cleanSeriesDisplayName(series.name)}
             </button>
 
             {/* Latest 2 clickable chapters */}
@@ -243,7 +244,7 @@ export function SeriesGrid({
                             : 'text-slate-700 dark:text-slate-200'
                         }`}
                       >
-                        {formatChapterLabel(chap)}
+                        {formatShortChapterBadge(chap)}
                       </span>
                       <span className={`text-[10px] font-bold whitespace-nowrap shrink-0 ${statusTone}`}>
                         {st.label}

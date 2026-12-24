@@ -93,18 +93,28 @@ export function extractSeriesName(capture: Pick<CaptureSummary, 'series' | 'titl
   return cleanSeriesSuffixes(raw);
 }
 
+const MONTH_NAMES_RE_PART =
+  '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?';
+
 export function cleanSeriesSuffixes(name: string): string {
   return name
     .replace(/_/g, ' ')
     .replace(/^第\s*\d+\s*[話话回]\s*[-–—]?\s*\d*\s*/i, '')
     .replace(/^(?:ep\.?|episode|ch\.?|chapter)\s*\d+(?:\.\d+)?\s*[-–—:|]+\s*/i, '')
-    .replace(/\(\s*\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s*\)/g, '')
-    .replace(/\b\d{4}[-/.]\d{2}[-/.]\d{2}(?:[-_]\d{2}[-_]\d{2})?\b/g, '')
-    .replace(/\b\d{8}\b/g, '')
+    .replace(new RegExp(`[(\\[{]\\s*${MONTH_NAMES_RE_PART}\\s+\\d{1,2},?\\s+(?:19|20)\\d{2}\\s*[)\\]}]`, 'gi'), '')
+    .replace(/\(\s*\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}\s*\)/g, '')
+    .replace(new RegExp(`\\b${MONTH_NAMES_RE_PART}\\s+\\d{1,2},?\\s+(?:19|20)\\d{2}\\b`, 'gi'), '')
+    .replace(new RegExp(`\\b\\d{1,2}\\s+${MONTH_NAMES_RE_PART}\\s+(?:19|20)\\d{2}\\b`, 'gi'), '')
+    .replace(/\b(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}(?:[T\s_-]\d{2}[:_-]\d{2}(?:[:_-]\d{2})?(?:[_-][0-9a-f]{4,8})?)?\b/gi, '')
+    .replace(/\b\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2}\b/g, '')
+    .replace(/\b(?:19|20)\d{6}(?:[_-]\d{4,6})?\b/g, '')
     .replace(/\s*:\s*Read\s+Webtoon.*$/i, '')
     .replace(/\s*[-–—:]\s*(ch\.?|chapter|ep\.?|episode|vol\.?)\s*\d+(\.\d+)?.*$/i, '')
     .replace(/\s+(ch\.?|chapter|ep\.?|episode)\s*\d+(\.\d+)?.*$/i, '')
     .replace(/\s+\d+화.*$/i, '')
+    .replace(/\(\s*\)|\[\s*\]/g, '')
+    .replace(/[\s\-–—:|·,]+$/g, '')
+    .replace(/^[\s\-–—:|·,]+/g, '')
     .replace(/\s+/g, ' ')
     .trim() || 'Untitled Series';
 }
@@ -119,10 +129,13 @@ export function parseChapterNumber(chapterStr?: string, title?: string): number 
   }
   const candidates = [chClean, title || ''];
   for (const rawText of candidates) {
-    // Strip dates like "October 23, 2026" or "2026-12-16" so years/days aren't parsed as chapters
+    // Strip dates like "October 23, 2026", "15 Nov 2025", "15/11/2025" or "2026-12-16_14-58" so years/days aren't parsed as chapters
     const text = rawText
-      .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{4}\b/gi, '')
-      .replace(/\b\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\b/g, '');
+      .replace(new RegExp(`\\b${MONTH_NAMES_RE_PART}\\s+\\d{1,2},?\\s+(?:19|20)\\d{2}\\b`, 'gi'), '')
+      .replace(new RegExp(`\\b\\d{1,2}\\s+${MONTH_NAMES_RE_PART}\\s+(?:19|20)\\d{2}\\b`, 'gi'), '')
+      .replace(/\b(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}(?:[T\s_-]\d{2}[:_-]\d{2}(?:[:_-]\d{2})?)?\b/gi, '')
+      .replace(/\b\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2}\b/g, '')
+      .replace(/\b(?:19|20)\d{6}(?:[_-]\d{4,6})?\b/g, '');
     const zh = text.match(/第\s*(\d+(?:\.\d+)?)\s*[話话回]/);
     if (zh) return parseFloat(zh[1]);
     const explicit = text.match(/(?:ch\.?|chapter|ep\.?|episode|#)\s*(\d+(?:\.\d+)?)/i);
@@ -144,7 +157,15 @@ export function formatChapterLabel(chapter: Pick<CaptureSummary, 'chapter' | 'ti
   if (num > 0) {
     return `Ch. ${Number.isInteger(num) ? num : num.toFixed(1)}`;
   }
-  return chapter.chapter || chapter.title || 'Ch. 1';
+  const fallback = (chapter.chapter || chapter.title || 'Ch. 1')
+    .replace(/_/g, ' ')
+    .replace(new RegExp(`\\b${MONTH_NAMES_RE_PART}\\s+\\d{1,2},?\\s+(?:19|20)\\d{2}\\b`, 'gi'), '')
+    .replace(/\b(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}(?:[T\s_-]\d{2}[:_-]\d{2}(?:[:_-]\d{2})?)?\b/gi, '')
+    .replace(/\b\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2}\b/g, '')
+    .replace(/[\s\-–—:|·,]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return fallback || 'Ch. 1';
 }
 
 export function isChapterPageFallbackUrl(url?: string): boolean {

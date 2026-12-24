@@ -36,6 +36,10 @@ import type {
   TmCachePurgeMode,
 } from '../types/scanflow';
 import {
+  cleanChapterDisplayName,
+  cleanSeriesDisplayName,
+} from '../utils/chapterHelpers';
+import {
   authorizeGDrive,
   checkHealth,
   compactVaults,
@@ -1760,7 +1764,7 @@ export function SettingsSpace({
                           <div key={item.folder} className="px-3 py-2 flex items-center justify-between gap-2">
                             <div className="min-w-0">
                               <div className="font-semibold text-slate-900 dark:text-white truncate">
-                                {item.series ? `${item.series} — ` : ''}{item.chapter || item.title}
+                                {item.series ? `${cleanSeriesDisplayName(item.series)} — ` : ''}{cleanChapterDisplayName(item.chapter || item.title)}
                               </div>
                               <div className="text-[10px] text-slate-500">
                                 Lu il y a {item.age_days.toFixed(1)} j ·{' '}
@@ -1791,7 +1795,7 @@ export function SettingsSpace({
                           <div key={item.folder} className="px-3 py-2 flex items-center justify-between gap-2">
                             <div className="min-w-0">
                               <div className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                                {item.series ? `${item.series} — ` : ''}{item.chapter || item.title}
+                                {item.series ? `${cleanSeriesDisplayName(item.series)} — ` : ''}{cleanChapterDisplayName(item.chapter || item.title)}
                               </div>
                               <div className="text-[10px] text-slate-500">
                                 {keepReasonLabel(item.reason, item.days_remaining)}

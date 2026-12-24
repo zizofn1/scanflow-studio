@@ -11,7 +11,12 @@ import type {
   CaptureSummary,
   PipelineJobEvent,
 } from '../../types/scanflow';
-import { extractSeriesName, formatChapterLabel } from '../../utils/grouping';
+import { extractSeriesName } from '../../utils/grouping';
+import {
+  cleanChapterDisplayName,
+  cleanSeriesDisplayName,
+  formatShortChapterBadge,
+} from '../../utils/chapterHelpers';
 import type { PipelineRunOptions } from './PipelineBar';
 
 export interface LectureViewProps {
@@ -174,7 +179,11 @@ export function LectureView({
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('beforeunload', onBeforeUnload);
-    return () => {
+    const displaySeries = cleanSeriesDisplayName(chapter.series || extractSeriesName(chapter));
+  const chapterBadge = formatShortChapterBadge(chapter);
+  const displayTitle = cleanChapterDisplayName(chapter.title || chapter.folder);
+
+  return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('beforeunload', onBeforeUnload);
       if (scrollRafRef.current !== null) {
@@ -206,7 +215,11 @@ export function LectureView({
         el.scrollTop = 0;
       }
     }, 120);
-    return () => clearTimeout(timer);
+    const displaySeries = cleanSeriesDisplayName(chapter.series || extractSeriesName(chapter));
+  const chapterBadge = formatShortChapterBadge(chapter);
+  const displayTitle = cleanChapterDisplayName(chapter.title || chapter.folder);
+
+  return () => clearTimeout(timer);
   }, [chapter.folder, detail.images.length, scrollContainerRef]);
 
   const handleConfirmAndNext = (target: CaptureSummary) => {
@@ -230,6 +243,10 @@ export function LectureView({
       onExitLecture();
     }
   };
+
+  const displaySeries = cleanSeriesDisplayName(chapter.series || extractSeriesName(chapter));
+  const chapterBadge = formatShortChapterBadge(chapter);
+  const displayTitle = cleanChapterDisplayName(chapter.title || chapter.folder);
 
   return (
     /* Pure Distraction-Free Lecture Mode: Eye-Care Themes, Brightness, Auto-Hide HUD & Live Turbo AR */
@@ -279,22 +296,32 @@ export function LectureView({
             : 'opacity-90 sm:opacity-10 hover:opacity-100 focus-within:opacity-100'
         }`}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={() => {
               flushPendingSave();
               onExitLecture();
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold"
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>Quitter</span>
           </button>
-          <span className="hidden lg:inline text-xs font-semibold text-slate-300 truncate max-w-[180px]">
-            {chapter.title}
+          <span
+            className="hidden sm:inline min-w-0 truncate max-w-[160px] lg:max-w-[240px] text-xs font-semibold text-slate-300"
+            title={`${displaySeries} — ${displayTitle}`}
+          >
+            {displaySeries}
           </span>
-          <span className="px-2 py-0.5 rounded bg-white/10 font-mono-tabular text-[11px] text-slate-300">
+          <span
+            data-testid="lecture-chapter-badge"
+            className="shrink-0 px-2 py-0.5 rounded-full bg-indigo-500/25 border border-indigo-400/35 text-indigo-200 font-mono-tabular text-[11px] font-bold whitespace-nowrap"
+            title={displayTitle}
+          >
+            {chapterBadge}
+          </span>
+          <span className="shrink-0 px-2 py-0.5 rounded bg-white/10 font-mono-tabular text-[11px] text-slate-300">
             {readProgress}%
           </span>
         </div>
@@ -440,7 +467,11 @@ export function LectureView({
       >
         {detail.images.map((img, idx) => {
           const displaySrc = effectiveArabic && img.translated_url ? img.translated_url : img.url;
-          return (
+          const displaySeries = cleanSeriesDisplayName(chapter.series || extractSeriesName(chapter));
+  const chapterBadge = formatShortChapterBadge(chapter);
+  const displayTitle = cleanChapterDisplayName(chapter.title || chapter.folder);
+
+  return (
             <img
               key={`${img.filename}-${idx}`}
               src={displaySrc}
@@ -452,7 +483,7 @@ export function LectureView({
           );
         })}
         <div className="w-full py-10 flex flex-col items-center gap-3 text-slate-300">
-          <span className="text-xs">Fin du chapitre · {chapter.title}</span>
+          <span className="text-xs">Fin du chapitre · {displayTitle}</span>
           {nextChapter ? (
             <button
               type="button"
@@ -462,7 +493,7 @@ export function LectureView({
               }}
               className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold"
             >
-              Chapitre suivant → ({formatChapterLabel(nextChapter)})
+              Chapitre suivant → ({formatShortChapterBadge(nextChapter)})
             </button>
           ) : (
             <button

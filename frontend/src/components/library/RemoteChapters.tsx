@@ -18,6 +18,7 @@ import { parseChapterNumber } from '../../utils/grouping';
 import {
   applyGroupFilter,
   buildImportedChapterMatcher,
+  cleanChapterDisplayName,
   extractAvailableGroups,
   normalizeCanonicalChapterKey,
   selectChaptersByRange,
@@ -623,7 +624,7 @@ export function RemoteChapters({
                         className="h-4 w-4 rounded text-indigo-600 focus:ring-indigo-500 shrink-0"
                       />
                       <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                        {ch.title}
+                        {cleanChapterDisplayName(ch.title)}
                       </span>
                       {groupLabel && (
                         <span
