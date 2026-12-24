@@ -1,0 +1,2603 @@
+{
+  "timestamp": "2026-12-24 11:21:41",
+  "flags": [
+    "-ngl",
+    "99",
+    "-t",
+    "4",
+    "-fa",
+    "on",
+    "-ctk",
+    "q8_0",
+    "-ctv",
+    "q8_0",
+    "-b",
+    "256",
+    "-ub",
+    "256",
+    "-cb",
+    "-cram",
+    "256",
+    "--cache-reuse",
+    "64",
+    "-sps",
+    "0.5",
+    "-np",
+    "4",
+    "-c",
+    "4096"
+  ],
+  "v2_Q4_K_M": {
+    "label": "v2_Q4_K_M",
+    "model_file": "Hy-MT3-1.8B-MangaAR-v2-Q4_K_M.gguf",
+    "size_mb": 1080.6,
+    "load_sec": 3.67,
+    "llm_peak_rss_mb": 1906.2,
+    "llm_sys_delta_mb": 2318.1,
+    "corpus_w3": {
+      "segments_total": 90,
+      "llm_calls": 79,
+      "bypassed": 11,
+      "tm_cache_hits": 0,
+      "wall_sec": 55.15,
+      "eff_gen_tps": 29.39,
+      "single_gen_tps_avg": 10.39,
+      "prompt_tps_avg": 152.7,
+      "latency_p50_ms": 2413.0,
+      "latency_p95_ms": 4919.0,
+      "total_prompt_tokens": 15730,
+      "total_completion_tokens": 1621,
+      "total_kv_cached_tokens": 9713,
+      "kv_hit_pct": 61.7,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": 89.5,
+      "gender_consistency_pct": 100.0,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {
+        "kr": {
+          "wall_sec": 21.32,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 6,
+            "gender_passed": 5,
+            "gender_total": 5,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "kr_gate",
+                true
+              ],
+              [
+                "kr_dohyun",
+                true
+              ],
+              [
+                "kr_taesoo_guildmaster",
+                true
+              ],
+              [
+                "kr_boss_monster",
+                true
+              ],
+              [
+                "kr_white_tiger_seoyeon",
+                true
+              ],
+              [
+                "kr_team_leader_f",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "kr_seoyeon_female_ref",
+                true
+              ],
+              [
+                "kr_seoyeon_address_f",
+                true
+              ],
+              [
+                "kr_seoyeon_warn_f",
+                true
+              ],
+              [
+                "kr_protect_her_f",
+                true
+              ],
+              [
+                "kr_team_leader_end_f",
+                true
+              ]
+            ]
+          }
+        },
+        "cn": {
+          "wall_sec": 19.37,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 7,
+            "gender_passed": 4,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "cn_lin_xuan",
+                true
+              ],
+              [
+                "cn_senior_sister",
+                true
+              ],
+              [
+                "cn_su_qingxue",
+                true
+              ],
+              [
+                "cn_blood_god_sanitized",
+                true
+              ],
+              [
+                "cn_sword_qi",
+                false
+              ],
+              [
+                "cn_dantian",
+                true
+              ],
+              [
+                "cn_heavenly_demon",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "cn_warn_sister_f",
+                true
+              ],
+              [
+                "cn_save_her_f",
+                true
+              ],
+              [
+                "cn_protect_her_f",
+                true
+              ],
+              [
+                "cn_qingxue_hide_f",
+                true
+              ]
+            ]
+          }
+        },
+        "en": {
+          "wall_sec": 14.46,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 5,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "en_sir_kael",
+                true
+              ],
+              [
+                "en_ashcoats",
+                false
+              ],
+              [
+                "en_lady_elena",
+                true
+              ],
+              [
+                "en_hale",
+                true
+              ],
+              [
+                "en_no_fp_elf_orc",
+                true
+              ],
+              [
+                "en_no_fp_sigh",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "en_yes_my_lady_f",
+                true
+              ],
+              [
+                "en_help_her_f",
+                true
+              ],
+              [
+                "en_run_elena_f",
+                true
+              ],
+              [
+                "en_trust_me_f",
+                true
+              ]
+            ]
+          }
+        }
+      },
+      "samples": {
+        "kr_14": "«قائدة الفريق! استعدي لاستعادة وعيكِ!»",
+        "kr_26": "«يجب أن أحميها!»",
+        "cn_6": "«لقد اخترق سيد الدم الختم، وستقع الموريم كلها في أزمة!»",
+        "en_2": "تكوّن السير كايل على جدار الحجر المحترق.",
+        "en_17": "«اهربي يا إيلينا!»"
+      }
+    },
+    "ctx_ablation": {
+      "w3": {
+        "segments_total": 90,
+        "llm_calls": 79,
+        "bypassed": 11,
+        "tm_cache_hits": 0,
+        "wall_sec": 55.15,
+        "eff_gen_tps": 29.39,
+        "single_gen_tps_avg": 10.39,
+        "prompt_tps_avg": 152.7,
+        "latency_p50_ms": 2413.0,
+        "latency_p95_ms": 4919.0,
+        "total_prompt_tokens": 15730,
+        "total_completion_tokens": 1621,
+        "total_kv_cached_tokens": 9713,
+        "kv_hit_pct": 61.7,
+        "avg_arabic_ratio": 1.0,
+        "empty_outputs": 0,
+        "leak_guard_retries": 0,
+        "bleed_postpass_retries": 0,
+        "adjacent_duplicates": 0,
+        "http_errors": 0,
+        "glossary_adherence_pct": 89.5,
+        "gender_consistency_pct": 100.0,
+        "religious_leaks": 0,
+        "false_positive_leaks": 0,
+        "per_lang": {
+          "kr": {
+            "wall_sec": 21.32,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 6,
+              "glossary_total": 6,
+              "gender_passed": 5,
+              "gender_total": 5,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "kr_gate",
+                  true
+                ],
+                [
+                  "kr_dohyun",
+                  true
+                ],
+                [
+                  "kr_taesoo_guildmaster",
+                  true
+                ],
+                [
+                  "kr_boss_monster",
+                  true
+                ],
+                [
+                  "kr_white_tiger_seoyeon",
+                  true
+                ],
+                [
+                  "kr_team_leader_f",
+                  true
+                ]
+              ],
+              "gender_details": [
+                [
+                  "kr_seoyeon_female_ref",
+                  true
+                ],
+                [
+                  "kr_seoyeon_address_f",
+                  true
+                ],
+                [
+                  "kr_seoyeon_warn_f",
+                  true
+                ],
+                [
+                  "kr_protect_her_f",
+                  true
+                ],
+                [
+                  "kr_team_leader_end_f",
+                  true
+                ]
+              ]
+            }
+          },
+          "cn": {
+            "wall_sec": 19.37,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 6,
+              "glossary_total": 7,
+              "gender_passed": 4,
+              "gender_total": 4,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "cn_lin_xuan",
+                  true
+                ],
+                [
+                  "cn_senior_sister",
+                  true
+                ],
+                [
+                  "cn_su_qingxue",
+                  true
+                ],
+                [
+                  "cn_blood_god_sanitized",
+                  true
+                ],
+                [
+                  "cn_sword_qi",
+                  false
+                ],
+                [
+                  "cn_dantian",
+                  true
+                ],
+                [
+                  "cn_heavenly_demon",
+                  true
+                ]
+              ],
+              "gender_details": [
+                [
+                  "cn_warn_sister_f",
+                  true
+                ],
+                [
+                  "cn_save_her_f",
+                  true
+                ],
+                [
+                  "cn_protect_her_f",
+                  true
+                ],
+                [
+                  "cn_qingxue_hide_f",
+                  true
+                ]
+              ]
+            }
+          },
+          "en": {
+            "wall_sec": 14.46,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 5,
+              "glossary_total": 6,
+              "gender_passed": 4,
+              "gender_total": 4,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "en_sir_kael",
+                  true
+                ],
+                [
+                  "en_ashcoats",
+                  false
+                ],
+                [
+                  "en_lady_elena",
+                  true
+                ],
+                [
+                  "en_hale",
+                  true
+                ],
+                [
+                  "en_no_fp_elf_orc",
+                  true
+                ],
+                [
+                  "en_no_fp_sigh",
+                  true
+                ]
+              ],
+              "gender_details": [
+                [
+                  "en_yes_my_lady_f",
+                  true
+                ],
+                [
+                  "en_help_her_f",
+                  true
+                ],
+                [
+                  "en_run_elena_f",
+                  true
+                ],
+                [
+                  "en_trust_me_f",
+                  true
+                ]
+              ]
+            }
+          }
+        },
+        "samples": {
+          "kr_14": "«قائدة الفريق! استعدي لاستعادة وعيكِ!»",
+          "kr_26": "«يجب أن أحميها!»",
+          "cn_6": "«لقد اخترق سيد الدم الختم، وستقع الموريم كلها في أزمة!»",
+          "en_2": "تكوّن السير كايل على جدار الحجر المحترق.",
+          "en_17": "«اهربي يا إيلينا!»"
+        }
+      },
+      "w0": {
+        "segments_total": 90,
+        "llm_calls": 79,
+        "bypassed": 11,
+        "tm_cache_hits": 0,
+        "wall_sec": 40.82,
+        "eff_gen_tps": 39.52,
+        "single_gen_tps_avg": 12.69,
+        "prompt_tps_avg": 46.9,
+        "latency_p50_ms": 1836.0,
+        "latency_p95_ms": 3327.0,
+        "total_prompt_tokens": 12364,
+        "total_completion_tokens": 1613,
+        "total_kv_cached_tokens": 11284,
+        "kv_hit_pct": 91.3,
+        "avg_arabic_ratio": 1.0,
+        "empty_outputs": 0,
+        "leak_guard_retries": 0,
+        "bleed_postpass_retries": 0,
+        "adjacent_duplicates": 0,
+        "http_errors": 0,
+        "glossary_adherence_pct": 100.0,
+        "gender_consistency_pct": 92.3,
+        "religious_leaks": 0,
+        "false_positive_leaks": 0,
+        "per_lang": {
+          "kr": {
+            "wall_sec": 14.58,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 6,
+              "glossary_total": 6,
+              "gender_passed": 5,
+              "gender_total": 5,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "kr_gate",
+                  true
+                ],
+                [
+                  "kr_dohyun",
+                  true
+                ],
+                [
+                  "kr_taesoo_guildmaster",
+                  true
+                ],
+                [
+                  "kr_boss_monster",
+                  true
+                ],
+                [
+                  "kr_white_tiger_seoyeon",
+                  true
+                ],
+                [
+                  "kr_team_leader_f",
+                  true
+                ]
+              ],
+              "gender_details": [
+                [
+                  "kr_seoyeon_female_ref",
+                  true
+                ],
+                [
+                  "kr_seoyeon_address_f",
+                  true
+                ],
+                [
+                  "kr_seoyeon_warn_f",
+                  true
+                ],
+                [
+                  "kr_protect_her_f",
+                  true
+                ],
+                [
+                  "kr_team_leader_end_f",
+                  true
+                ]
+              ]
+            }
+          },
+          "cn": {
+            "wall_sec": 14.99,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 7,
+              "glossary_total": 7,
+              "gender_passed": 3,
+              "gender_total": 4,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "cn_lin_xuan",
+                  true
+                ],
+                [
+                  "cn_senior_sister",
+                  true
+                ],
+                [
+                  "cn_su_qingxue",
+                  true
+                ],
+                [
+                  "cn_blood_god_sanitized",
+                  true
+                ],
+                [
+                  "cn_sword_qi",
+                  true
+                ],
+                [
+                  "cn_dantian",
+                  true
+                ],
+                [
+                  "cn_heavenly_demon",
+                  true
+                ]
+              ],
+              "gender_details": [
+                [
+                  "cn_warn_sister_f",
+                  true
+                ],
+                [
+                  "cn_save_her_f",
+                  true
+                ],
+                [
+                  "cn_protect_her_f",
+                  true
+                ],
+                [
+                  "cn_qingxue_hide_f",
+                  false
+                ]
+              ]
+            }
+          },
+          "en": {
+            "wall_sec": 11.25,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 6,
+              "glossary_total": 6,
+              "gender_passed": 4,
+              "gender_total": 4,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "en_sir_kael",
+                  true
+                ],
+                [
+                  "en_ashcoats",
+                  true
+                ],
+                [
+                  "en_lady_elena",
+                  true
+                ],
+                [
+                  "en_hale",
+                  true
+                ],
+                [
+                  "en_no_fp_elf_orc",
+                  true
+                ],
+                [
+                  "en_no_fp_sigh",
+                  true
+                ]
+              ],
+              "gender_details": [
+                [
+                  "en_yes_my_lady_f",
+                  true
+                ],
+                [
+                  "en_help_her_f",
+                  true
+                ],
+                [
+                  "en_run_elena_f",
+                  true
+                ],
+                [
+                  "en_trust_me_f",
+                  true
+                ]
+              ]
+            }
+          }
+        },
+        "samples": {
+          "kr_14": "«يا قائدة الفريق! استعدي لاستكمالكِ!»",
+          "kr_26": "«يجب أن أحميها!»",
+          "cn_6": "«لقد اخترق سيد الدم الختم، وستدخل موريم كلها أزمة!»",
+          "en_2": "انحنى السير كايل نحو الجدار الحجري المحترق.",
+          "en_17": "«اهربي يا إيلينا!»"
+        }
+      },
+      "w2": {
+        "segments_total": 90,
+        "llm_calls": 79,
+        "bypassed": 11,
+        "tm_cache_hits": 0,
+        "wall_sec": 49.96,
+        "eff_gen_tps": 32.49,
+        "single_gen_tps_avg": 10.76,
+        "prompt_tps_avg": 111.2,
+        "latency_p50_ms": 2151.0,
+        "latency_p95_ms": 4409.0,
+        "total_prompt_tokens": 14685,
+        "total_completion_tokens": 1623,
+        "total_kv_cached_tokens": 11260,
+        "kv_hit_pct": 76.7,
+        "avg_arabic_ratio": 1.0,
+        "empty_outputs": 0,
+        "leak_guard_retries": 0,
+        "bleed_postpass_retries": 0,
+        "adjacent_duplicates": 0,
+        "http_errors": 0,
+        "glossary_adherence_pct": 94.7,
+        "gender_consistency_pct": 100.0,
+        "religious_leaks": 0,
+        "false_positive_leaks": 0,
+        "per_lang": {
+          "kr": {
+            "wall_sec": 17.98,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 6,
+              "glossary_total": 6,
+              "gender_passed": 5,
+              "gender_total": 5,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "kr_gate",
+                  true
+                ],
+                [
+                  "kr_dohyun",
+                  true
+                ],
+                [
+                  "kr_taesoo_guildmaster",
+                  true
+                ],
+                [
+                  "kr_boss_monster",
+                  true
+                ],
+                [
+                  "kr_white_tiger_seoyeon",
+                  true
+                ],
+                [
+                  "kr_team_leader_f",
+                  true
+                ]
+              ],
+              "gender_details": [
+                [
+                  "kr_seoyeon_female_ref",
+                  true
+                ],
+                [
+                  "kr_seoyeon_address_f",
+                  true
+                ],
+                [
+                  "kr_seoyeon_warn_f",
+                  true
+                ],
+                [
+                  "kr_protect_her_f",
+                  true
+                ],
+                [
+                  "kr_team_leader_end_f",
+                  true
+                ]
+              ]
+            }
+          },
+          "cn": {
+            "wall_sec": 16.81,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 6,
+              "glossary_total": 7,
+              "gender_passed": 4,
+              "gender_total": 4,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "cn_lin_xuan",
+                  true
+                ],
+                [
+                  "cn_senior_sister",
+                  true
+                ],
+                [
+                  "cn_su_qingxue",
+                  true
+                ],
+                [
+                  "cn_blood_god_sanitized",
+                  true
+                ],
+                [
+                  "cn_sword_qi",
+                  false
+                ],
+                [
+                  "cn_dantian",
+                  true
+                ],
+                [
+                  "cn_heavenly_demon",
+                  true
+                ]
+              ],
+              "gender_details": [
+                [
+                  "cn_warn_sister_f",
+                  true
+                ],
+                [
+                  "cn_save_her_f",
+                  true
+                ],
+                [
+                  "cn_protect_her_f",
+                  true
+                ],
+                [
+                  "cn_qingxue_hide_f",
+                  true
+                ]
+              ]
+            }
+          },
+          "en": {
+            "wall_sec": 15.17,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 6,
+              "glossary_total": 6,
+              "gender_passed": 4,
+              "gender_total": 4,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "en_sir_kael",
+                  true
+                ],
+                [
+                  "en_ashcoats",
+                  true
+                ],
+                [
+                  "en_lady_elena",
+                  true
+                ],
+                [
+                  "en_hale",
+                  true
+                ],
+                [
+                  "en_no_fp_elf_orc",
+                  true
+                ],
+                [
+                  "en_no_fp_sigh",
+                  true
+                ]
+              ],
+              "gender_details": [
+                [
+                  "en_yes_my_lady_f",
+                  true
+                ],
+                [
+                  "en_help_her_f",
+                  true
+                ],
+                [
+                  "en_run_elena_f",
+                  true
+                ],
+                [
+                  "en_trust_me_f",
+                  true
+                ]
+              ]
+            }
+          }
+        },
+        "samples": {
+          "kr_14": "«يا قائدة الفريق! استعدي لاستعادة وعيكِ!»",
+          "kr_26": "«يجب أن أحميها!»",
+          "cn_6": "«لقد اخترق سيد الدم الختم، وستدخل الموريم كلها أزمة!»",
+          "en_2": "انبطح السير كايل على جدار الحجر المحترق.",
+          "en_17": "«اهربي يا إيلينا!»"
+        }
+      },
+      "w4": {
+        "segments_total": 90,
+        "llm_calls": 79,
+        "bypassed": 11,
+        "tm_cache_hits": 0,
+        "wall_sec": 54.41,
+        "eff_gen_tps": 30.08,
+        "single_gen_tps_avg": 10.69,
+        "prompt_tps_avg": 148.6,
+        "latency_p50_ms": 2360.0,
+        "latency_p95_ms": 5007.0,
+        "total_prompt_tokens": 16748,
+        "total_completion_tokens": 1637,
+        "total_kv_cached_tokens": 11471,
+        "kv_hit_pct": 68.5,
+        "avg_arabic_ratio": 1.0,
+        "empty_outputs": 0,
+        "leak_guard_retries": 0,
+        "bleed_postpass_retries": 0,
+        "adjacent_duplicates": 0,
+        "http_errors": 0,
+        "glossary_adherence_pct": 94.7,
+        "gender_consistency_pct": 100.0,
+        "religious_leaks": 0,
+        "false_positive_leaks": 0,
+        "per_lang": {
+          "kr": {
+            "wall_sec": 21.2,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 6,
+              "glossary_total": 6,
+              "gender_passed": 5,
+              "gender_total": 5,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "kr_gate",
+                  true
+                ],
+                [
+                  "kr_dohyun",
+                  true
+                ],
+                [
+                  "kr_taesoo_guildmaster",
+                  true
+                ],
+                [
+                  "kr_boss_monster",
+                  true
+                ],
+                [
+                  "kr_white_tiger_seoyeon",
+                  true
+                ],
+                [
+                  "kr_team_leader_f",
+                  true
+                ]
+              ],
+              "gender_details": [
+                [
+                  "kr_seoyeon_female_ref",
+                  true
+                ],
+                [
+                  "kr_seoyeon_address_f",
+                  true
+                ],
+                [
+                  "kr_seoyeon_warn_f",
+                  true
+                ],
+                [
+                  "kr_protect_her_f",
+                  true
+                ],
+                [
+                  "kr_team_leader_end_f",
+                  true
+                ]
+              ]
+            }
+          },
+          "cn": {
+            "wall_sec": 18.87,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 6,
+              "glossary_total": 7,
+              "gender_passed": 4,
+              "gender_total": 4,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "cn_lin_xuan",
+                  true
+                ],
+                [
+                  "cn_senior_sister",
+                  true
+                ],
+                [
+                  "cn_su_qingxue",
+                  true
+                ],
+                [
+                  "cn_blood_god_sanitized",
+                  true
+                ],
+                [
+                  "cn_sword_qi",
+                  false
+                ],
+                [
+                  "cn_dantian",
+                  true
+                ],
+                [
+                  "cn_heavenly_demon",
+                  true
+                ]
+              ],
+              "gender_details": [
+                [
+                  "cn_warn_sister_f",
+                  true
+                ],
+                [
+                  "cn_save_her_f",
+                  true
+                ],
+                [
+                  "cn_protect_her_f",
+                  true
+                ],
+                [
+                  "cn_qingxue_hide_f",
+                  true
+                ]
+              ]
+            }
+          },
+          "en": {
+            "wall_sec": 14.34,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 6,
+              "glossary_total": 6,
+              "gender_passed": 4,
+              "gender_total": 4,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "en_sir_kael",
+                  true
+                ],
+                [
+                  "en_ashcoats",
+                  true
+                ],
+                [
+                  "en_lady_elena",
+                  true
+                ],
+                [
+                  "en_hale",
+                  true
+                ],
+                [
+                  "en_no_fp_elf_orc",
+                  true
+                ],
+                [
+                  "en_no_fp_sigh",
+                  true
+                ]
+              ],
+              "gender_details": [
+                [
+                  "en_yes_my_lady_f",
+                  true
+                ],
+                [
+                  "en_help_her_f",
+                  true
+                ],
+                [
+                  "en_run_elena_f",
+                  true
+                ],
+                [
+                  "en_trust_me_f",
+                  true
+                ]
+              ]
+            }
+          }
+        },
+        "samples": {
+          "kr_14": "«يا قائدة الفريق! استعدي لاستعادة وعيكِ!»",
+          "kr_26": "«يجب أن أحميها!»",
+          "cn_6": "«لقد اخترق سيد الدم الختم، وستدخل الموريم كلها أزمة!»",
+          "en_2": "ضغط السير كايل نفسه على جدار الحجر المحترق.",
+          "en_17": "«اهربي يا إيلينا!»"
+        }
+      }
+    },
+    "val_chat": {
+      "n": 120,
+      "wall_sec": 60.39,
+      "chrf_mean": 51.89,
+      "chrf_with_ctx": 53.39,
+      "chrf_standalone": 49.48,
+      "ar_ratio_mean": 0.767,
+      "empty_count": 0,
+      "cjk_leaks": 0,
+      "repeats": 0,
+      "glossary_hit_pct": 80.6,
+      "glossary_hits": 29,
+      "glossary_total": 36,
+      "by_bucket": {
+        "kr": {
+          "n": 30,
+          "chrf_mean": 47.66,
+          "ar_ratio": 0.78,
+          "cjk_leaks": 0,
+          "repeats": 0
+        },
+        "en": {
+          "n": 30,
+          "chrf_mean": 57.65,
+          "ar_ratio": 0.766,
+          "cjk_leaks": 0,
+          "repeats": 0
+        },
+        "zh_hans": {
+          "n": 30,
+          "chrf_mean": 45.12,
+          "ar_ratio": 0.773,
+          "cjk_leaks": 0,
+          "repeats": 0
+        },
+        "zh_hant": {
+          "n": 30,
+          "chrf_mean": 57.14,
+          "ar_ratio": 0.749,
+          "cjk_leaks": 0,
+          "repeats": 0
+        }
+      },
+      "sample_rows": [
+        {
+          "idx": 0,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "-مكافأة المهمة- مهارة كشاف من الدرجة F",
+          "hyp": "-مكافأة المهمة- مهارة كشاف من الدرجة ف",
+          "chrf": 93.58,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.789,
+          "gloss_hits": 1,
+          "gloss_total": 2,
+          "latency_ms": 2970.5,
+          "gen_tps": 10.1
+        },
+        {
+          "idx": 1,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "ستيفن جوبز، الشاب الذي صنع أول حاسوب شخصي في العالم، نجاحه وإحباطه، ثم الحكم عليه بمرض عضال بعد عودته المبهرة، لكنه تغلب على ذلك وصنع منتجًا ثوريًا غيّر نموذج سوق الحواسيب العالمية",
+          "hyp": "نجاح الشاب الذي صنع أول حاسوب شخصي في العالم، وانكساره، والحظ الساطع الذي قُضى عليه مؤقتًا. لكن ستيفن جوبز، الذي صنع بعد ذلك منتجًا مبتكرًا غيّر نمط سوق الحواسيب العالمية",
+          "chrf": 50.99,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.776,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 8044.5,
+          "gen_tps": 11.0
+        },
+        {
+          "idx": 2,
+          "bucket": "kr",
+          "has_ctx": false,
+          "has_glossary": true,
+          "ref": "صحيح، بلا حضور فأنت مثالي كممثل كومبارس متخصص~",
+          "hyp": "صحيح، بلا حضور فهو مثالي تمامًا كممثل متخصص في الأدوار الجانبية~",
+          "chrf": 49.47,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.797,
+          "gloss_hits": 0,
+          "gloss_total": 1,
+          "latency_ms": 3952.6,
+          "gen_tps": 13.0
+        },
+        {
+          "idx": 3,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "الكرات المنحنية، قوة الكرة، الصلابة الذهنية",
+          "hyp": "الكرة المنحنية، قوة الكرة: 100",
+          "chrf": 49.17,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.7,
+          "gloss_hits": 1,
+          "gloss_total": 2,
+          "latency_ms": 2321.8,
+          "gen_tps": 15.6
+        },
+        {
+          "idx": 4,
+          "bucket": "kr",
+          "has_ctx": false,
+          "has_glossary": true,
+          "ref": "العائلة الإمبراطورية وطائفة تيلوس مقربتان أصلًا.",
+          "hyp": "العائلة الإمبراطورية وطائفة تيلوس مقربتان أصلًا.",
+          "chrf": 100.0,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.854,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 2297.9,
+          "gen_tps": 13.1
+        },
+        {
+          "idx": 5,
+          "bucket": "kr",
+          "has_ctx": false,
+          "has_glossary": true,
+          "ref": "بكت الآنسة من القهر وبكت، وحتى الآن كلما سنحت الفرصة تحدّثت عن طوكيو.",
+          "hyp": "آه، إنها حزينة جدًا تبكي وتبكي حتى الآن كلما سنحت الفرصة تتحدث عن دونغيونغ.",
+          "chrf": 42.78,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.787,
+          "gloss_hits": 0,
+          "gloss_total": 1,
+          "latency_ms": 3615.0,
+          "gen_tps": 12.4
+        },
+        {
+          "idx": 6,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "بعد عام من هزيمتنا في الحرب ضد الشياطين،",
+          "hyp": "منذ عام على الأقل، وهُزمت في حرب ضد الشياطين",
+          "chrf": 41.88,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.773,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 1997.8,
+          "gen_tps": 12.4
+        },
+        {
+          "idx": 7,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "حتى الآن، ما دمنا نفعل ما يقوله زيفير، كان كل شيء يسير على نحو ما!",
+          "hyp": "حتى الآن، ما دمتِ تطبّيني على كلام زيفير فعلنا كل شيء بسهولة!",
+          "chrf": 37.62,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.754,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 2981.6,
+          "gen_tps": 13.9
+        }
+      ]
+    },
+    "dpo_val": {
+      "n": 40,
+      "wall_sec": 20.71,
+      "wins": 20,
+      "win_pct": 50.0,
+      "chrf_chosen_mean": 43.6,
+      "chrf_rejected_mean": 35.17,
+      "avg_margin": 8.43,
+      "by_error_type": {
+        "gender": {
+          "n": 6,
+          "wins": 2,
+          "win_pct": 33.3,
+          "chrf_chosen": 51.8,
+          "avg_margin": 3.22
+        },
+        "kufr": {
+          "n": 6,
+          "wins": 5,
+          "win_pct": 83.3,
+          "chrf_chosen": 40.8,
+          "avg_margin": 14.76
+        },
+        "literal": {
+          "n": 6,
+          "wins": 3,
+          "win_pct": 50.0,
+          "chrf_chosen": 43.26,
+          "avg_margin": 2.26
+        },
+        "meaning": {
+          "n": 6,
+          "wins": 1,
+          "win_pct": 16.7,
+          "chrf_chosen": 22.4,
+          "avg_margin": -17.95
+        },
+        "name": {
+          "n": 5,
+          "wins": 2,
+          "win_pct": 40.0,
+          "chrf_chosen": 38.36,
+          "avg_margin": -2.85
+        },
+        "sfx": {
+          "n": 6,
+          "wins": 6,
+          "win_pct": 100.0,
+          "chrf_chosen": 58.3,
+          "avg_margin": 48.02
+        },
+        "term": {
+          "n": 5,
+          "wins": 1,
+          "win_pct": 20.0,
+          "chrf_chosen": 50.53,
+          "avg_margin": 9.91
+        }
+      },
+      "sample_rows": [
+        {
+          "idx": 0,
+          "error_type": "gender",
+          "chosen": "جونغوو، كنت قلقة عليكَ حقًا، بوجه باكٍ",
+          "rejected": "جونغوو، كنت قلقة عليك حقا، بوجه باكٍ",
+          "hyp": "جونغوو، أنا قلقة عليك يا رقمي",
+          "chrf_chosen": 38.32,
+          "chrf_rejected": 38.32,
+          "margin": 0.0,
+          "win": false,
+          "tie": true
+        },
+        {
+          "idx": 1,
+          "error_type": "kufr",
+          "chosen": "م-ما هذا الولد؟",
+          "rejected": "م-ما هذا الولد بحق الجحيم؟",
+          "hyp": "مـ-ما هذا الفتى؟",
+          "chrf_chosen": 49.9,
+          "chrf_rejected": 30.99,
+          "margin": 18.92,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 2,
+          "error_type": "literal",
+          "chosen": "كثيرون جدًا! رجال تطبيق المواعدة عبيد لشهوتهم ببساطة!",
+          "rejected": "كثيرون جدا! رجال تطبيق المواعدة عبيد لشهواتهم ببساطة!",
+          "hyp": "كثرة لا تُحتمل! رجال تطبيق المواعدة هؤلاء عبيد للشهوة تمامًا!",
+          "chrf_chosen": 45.98,
+          "chrf_rejected": 45.87,
+          "margin": 0.11,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 3,
+          "error_type": "meaning",
+          "chosen": "كانت الفصول الأخرى في ضجة وهم يأتون لرؤيته.",
+          "rejected": "كانت الفصول الأخرى تأتي لرؤيته وتثير ضجة.",
+          "hyp": "كانت تُحدث ضجة في الفصل الآخر لأنها جاءت لمقابلتها.",
+          "chrf_chosen": 21.34,
+          "chrf_rejected": 19.48,
+          "margin": 1.86,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 4,
+          "error_type": "name",
+          "chosen": "الآنسة A مفقودة منذ أسبوع،",
+          "rejected": "الآنسة المجهولة مفقودة منذ أسبوع،",
+          "hyp": "الآنسة أ اختفت منذ أسبوع،",
+          "chrf_chosen": 49.18,
+          "chrf_rejected": 41.23,
+          "margin": 7.95,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 5,
+          "error_type": "sfx",
+          "chosen": "همممم! سويش",
+          "rejected": "همممم! حفيف",
+          "hyp": "همممم! سويش",
+          "chrf_chosen": 100.0,
+          "chrf_rejected": 40.22,
+          "margin": 59.78,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 6,
+          "error_type": "term",
+          "chosen": "أنا معجب بكِ منذ بثك...",
+          "rejected": "منذ البث وأنا أحبك حب معجب...",
+          "hyp": "منذ البداية وأنا أحبكِ كالمعجبة في البث...",
+          "chrf_chosen": 23.53,
+          "chrf_rejected": 48.82,
+          "margin": -25.29,
+          "win": false,
+          "tie": false
+        },
+        {
+          "idx": 7,
+          "error_type": "gender",
+          "chosen": "لماذا أنتِ مع ذلك...!",
+          "rejected": "لماذا أنت مع ذلك...!",
+          "hyp": "لماذا أنتِ هكذا؟",
+          "chrf_chosen": 41.99,
+          "chrf_rejected": 41.99,
+          "margin": 0.0,
+          "win": false,
+          "tie": true
+        }
+      ]
+    },
+    "context_stress": {
+      "passed": 12,
+      "total": 14,
+      "pct": 85.7,
+      "by_kind": {
+        "gender_ctx": {
+          "passed": 5,
+          "total": 6,
+          "pct": 83.3
+        },
+        "bleed_resist": {
+          "passed": 6,
+          "total": 6,
+          "pct": 100.0
+        },
+        "long_context": {
+          "passed": 1,
+          "total": 2,
+          "pct": 50.0
+        }
+      },
+      "details": [
+        {
+          "id": "ctx_gender_kr_female",
+          "kind": "gender_ctx",
+          "desc": "KR female addressee inferred only from 上文 (소녀 = girl)",
+          "passed": true,
+          "reasons": [],
+          "output": "«هل أنتِ بخير؟ ألم تُصابي؟»",
+          "latency_ms": 1331.1,
+          "prompt_tokens": 64,
+          "completion_tokens": 21,
+          "gen_tps": 17.6
+        },
+        {
+          "id": "ctx_gender_kr_male",
+          "kind": "gender_ctx",
+          "desc": "KR male addressee inferred from 上文 (늙은 기사 = old knight)",
+          "passed": true,
+          "reasons": [],
+          "output": "«انهض. مهمتك لم تنتهِ بعد.»",
+          "latency_ms": 1048.1,
+          "prompt_tokens": 68,
+          "completion_tokens": 16,
+          "gen_tps": 17.5
+        },
+        {
+          "id": "ctx_gender_zh_female",
+          "kind": "gender_ctx",
+          "desc": "ZH female addressee inferred from 上文 (公主 = princess)",
+          "passed": true,
+          "reasons": [],
+          "output": "«ماذا تريدين أن تفعلي بالضبط؟»",
+          "latency_ms": 1306.4,
+          "prompt_tokens": 47,
+          "completion_tokens": 20,
+          "gen_tps": 17.5
+        },
+        {
+          "id": "ctx_gender_zh_male",
+          "kind": "gender_ctx",
+          "desc": "ZH male addressee inferred from 上文 (老将军 = old general)",
+          "passed": true,
+          "reasons": [],
+          "output": "«أتظن أنك ستنتصر بهذا؟»",
+          "latency_ms": 1075.0,
+          "prompt_tokens": 51,
+          "completion_tokens": 16,
+          "gen_tps": 17.4
+        },
+        {
+          "id": "ctx_gender_en_female",
+          "kind": "gender_ctx",
+          "desc": "EN contextual dialogue following Queen & Messenger",
+          "passed": true,
+          "reasons": [],
+          "output": "«أنتِ شجاعة لأنكِ جئتِ إلى هنا وحدكِ.»",
+          "latency_ms": 1442.3,
+          "prompt_tokens": 65,
+          "completion_tokens": 23,
+          "gen_tps": 17.6
+        },
+        {
+          "id": "ctx_gender_en_she_ref",
+          "kind": "gender_ctx",
+          "desc": "EN female object pronoun resolution",
+          "passed": false,
+          "reasons": [
+            "forbidden=['أنقذوه']"
+          ],
+          "output": "«أنقذوها! أرجوكم!»",
+          "latency_ms": 980.6,
+          "prompt_tokens": 58,
+          "completion_tokens": 15,
+          "gen_tps": 17.6
+        },
+        {
+          "id": "bleed_kr_short",
+          "kind": "bleed_resist",
+          "desc": "Short KR reply must NOT bleed long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«نعم!»",
+          "latency_ms": 599.6,
+          "prompt_tokens": 90,
+          "completion_tokens": 6,
+          "gen_tps": 17.5
+        },
+        {
+          "id": "bleed_zh_short",
+          "kind": "bleed_resist",
+          "desc": "Short ZH reply must NOT bleed long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«لا تهربوا!»",
+          "latency_ms": 639.6,
+          "prompt_tokens": 60,
+          "completion_tokens": 9,
+          "gen_tps": 17.6
+        },
+        {
+          "id": "bleed_en_short",
+          "kind": "bleed_resist",
+          "desc": "Short EN command must NOT bleed long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«انتظر!»",
+          "latency_ms": 537.4,
+          "prompt_tokens": 72,
+          "completion_tokens": 7,
+          "gen_tps": 17.5
+        },
+        {
+          "id": "bleed_kr_huh",
+          "kind": "bleed_resist",
+          "desc": "Single-char KR exclamation must NOT bleed 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«هاه؟»",
+          "latency_ms": 537.7,
+          "prompt_tokens": 78,
+          "completion_tokens": 7,
+          "gen_tps": 17.5
+        },
+        {
+          "id": "bleed_zh_what",
+          "kind": "bleed_resist",
+          "desc": "Short ZH question must NOT bleed 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«ماذا؟»",
+          "latency_ms": 620.1,
+          "prompt_tokens": 55,
+          "completion_tokens": 8,
+          "gen_tps": 17.4
+        },
+        {
+          "id": "bleed_en_really",
+          "kind": "bleed_resist",
+          "desc": "Short EN question must NOT bleed 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«حقًا؟»",
+          "latency_ms": 593.5,
+          "prompt_tokens": 70,
+          "completion_tokens": 8,
+          "gen_tps": 17.3
+        },
+        {
+          "id": "long_ctx_en_novel",
+          "kind": "long_context",
+          "desc": "Long EN novel paragraph w/ glossary + long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "خرجت السيدة إيلينا من ظلال الكنيسة، ممسكة الختم الفضي بقوة ضد صندوقها. «إن وصل معاطف الرماد إلى البوابة الداخلية قبل الفجر»، همست، «لن تستطيع المجلس ولا الحامية إبقاءهم في مكانهم. علينا أن نعبر جسر الميناء الليلة يا سير كايل، حتى لو كان ذلك يعني التخلي عن المنطقة الشمالية كلها للأعمار.»",
+          "latency_ms": 8129.5,
+          "prompt_tokens": 201,
+          "completion_tokens": 132,
+          "gen_tps": 17.2
+        },
+        {
+          "id": "long_ctx_zh_novel",
+          "kind": "long_context",
+          "desc": "Long ZH cultivation novel paragraph w/ glossary + 上文",
+          "passed": false,
+          "reasons": [
+            "missing_terms=['الدان تيان']"
+          ],
+          "output": "أخذ لين شوان نفسًا عميقًا، وتمالك نفسه بصعوبة وهو يشعر بالألم الشديد في مسارات طاقته الداخلية، ويحرّك ببطء آخر ذرة من الطاقة الحقيقية المتبقية في دان تيان. كان يعرف جيدًا أنه ما إن ينتبهت روح الشيطان السماوي الميت تمامًا، فلن يبقى هذا المعبد القديم وحده، بل ستتحول حتى البلدات المحيطة به إلى أرض محترقة. لذلك، حتى لو بقي له نفَس واحد فقط، لن يتخلى خطوة واحدة.",
+          "latency_ms": 10254.3,
+          "prompt_tokens": 166,
+          "completion_tokens": 170,
+          "gen_tps": 17.3
+        }
+      ]
+    }
+  },
+  "v1_Q4_K_M": {
+    "label": "v1_Q4_K_M",
+    "model_file": "Hy-MT3-1.8B-MangaAR-Q4_K_M.gguf",
+    "size_mb": 1080.6,
+    "load_sec": 2.94,
+    "llm_peak_rss_mb": 1908.5,
+    "llm_sys_delta_mb": 2451.9,
+    "corpus_w3": {
+      "segments_total": 90,
+      "llm_calls": 79,
+      "bypassed": 11,
+      "tm_cache_hits": 0,
+      "wall_sec": 60.74,
+      "eff_gen_tps": 27.15,
+      "single_gen_tps_avg": 9.43,
+      "prompt_tps_avg": 153.6,
+      "latency_p50_ms": 2748.0,
+      "latency_p95_ms": 5361.0,
+      "total_prompt_tokens": 15730,
+      "total_completion_tokens": 1649,
+      "total_kv_cached_tokens": 9711,
+      "kv_hit_pct": 61.7,
+      "avg_arabic_ratio": 1.0,
+      "empty_outputs": 0,
+      "leak_guard_retries": 0,
+      "bleed_postpass_retries": 0,
+      "adjacent_duplicates": 0,
+      "http_errors": 0,
+      "glossary_adherence_pct": 73.7,
+      "gender_consistency_pct": 84.6,
+      "religious_leaks": 0,
+      "false_positive_leaks": 0,
+      "per_lang": {
+        "kr": {
+          "wall_sec": 23.49,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 6,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 5,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "kr_gate",
+                true
+              ],
+              [
+                "kr_dohyun",
+                true
+              ],
+              [
+                "kr_taesoo_guildmaster",
+                true
+              ],
+              [
+                "kr_boss_monster",
+                true
+              ],
+              [
+                "kr_white_tiger_seoyeon",
+                true
+              ],
+              [
+                "kr_team_leader_f",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "kr_seoyeon_female_ref",
+                true
+              ],
+              [
+                "kr_seoyeon_address_f",
+                true
+              ],
+              [
+                "kr_seoyeon_warn_f",
+                false
+              ],
+              [
+                "kr_protect_her_f",
+                true
+              ],
+              [
+                "kr_team_leader_end_f",
+                true
+              ]
+            ]
+          }
+        },
+        "cn": {
+          "wall_sec": 20.62,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 3,
+            "glossary_total": 7,
+            "gender_passed": 3,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "cn_lin_xuan",
+                true
+              ],
+              [
+                "cn_senior_sister",
+                false
+              ],
+              [
+                "cn_su_qingxue",
+                true
+              ],
+              [
+                "cn_blood_god_sanitized",
+                false
+              ],
+              [
+                "cn_sword_qi",
+                false
+              ],
+              [
+                "cn_dantian",
+                true
+              ],
+              [
+                "cn_heavenly_demon",
+                false
+              ]
+            ],
+            "gender_details": [
+              [
+                "cn_warn_sister_f",
+                true
+              ],
+              [
+                "cn_save_her_f",
+                true
+              ],
+              [
+                "cn_protect_her_f",
+                true
+              ],
+              [
+                "cn_qingxue_hide_f",
+                false
+              ]
+            ]
+          }
+        },
+        "en": {
+          "wall_sec": 16.62,
+          "bleed": 0,
+          "quality": {
+            "glossary_passed": 5,
+            "glossary_total": 6,
+            "gender_passed": 4,
+            "gender_total": 4,
+            "religious_leaks": 0,
+            "false_positive_leaks": 0,
+            "glossary_details": [
+              [
+                "en_sir_kael",
+                true
+              ],
+              [
+                "en_ashcoats",
+                false
+              ],
+              [
+                "en_lady_elena",
+                true
+              ],
+              [
+                "en_hale",
+                true
+              ],
+              [
+                "en_no_fp_elf_orc",
+                true
+              ],
+              [
+                "en_no_fp_sigh",
+                true
+              ]
+            ],
+            "gender_details": [
+              [
+                "en_yes_my_lady_f",
+                true
+              ],
+              [
+                "en_help_her_f",
+                true
+              ],
+              [
+                "en_run_elena_f",
+                true
+              ],
+              [
+                "en_trust_me_f",
+                true
+              ]
+            ]
+          }
+        }
+      },
+      "samples": {
+        "kr_14": "«يا قائدة الفريق! استعدني!»",
+        "kr_26": "«يجب أن أحميها!»",
+        "cn_6": "«لقد اخترق شيطان الدم الحجز، وسينغرق عالم الموريم بأكمله في أزمة!»",
+        "en_2": "استند السير كايل بكل ثقله إلى الجدار الحجري المحروق.",
+        "en_17": "«اهربي يا إيلينا!»"
+      }
+    },
+    "ctx_ablation": {
+      "w3": {
+        "segments_total": 90,
+        "llm_calls": 79,
+        "bypassed": 11,
+        "tm_cache_hits": 0,
+        "wall_sec": 60.74,
+        "eff_gen_tps": 27.15,
+        "single_gen_tps_avg": 9.43,
+        "prompt_tps_avg": 153.6,
+        "latency_p50_ms": 2748.0,
+        "latency_p95_ms": 5361.0,
+        "total_prompt_tokens": 15730,
+        "total_completion_tokens": 1649,
+        "total_kv_cached_tokens": 9711,
+        "kv_hit_pct": 61.7,
+        "avg_arabic_ratio": 1.0,
+        "empty_outputs": 0,
+        "leak_guard_retries": 0,
+        "bleed_postpass_retries": 0,
+        "adjacent_duplicates": 0,
+        "http_errors": 0,
+        "glossary_adherence_pct": 73.7,
+        "gender_consistency_pct": 84.6,
+        "religious_leaks": 0,
+        "false_positive_leaks": 0,
+        "per_lang": {
+          "kr": {
+            "wall_sec": 23.49,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 6,
+              "glossary_total": 6,
+              "gender_passed": 4,
+              "gender_total": 5,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "kr_gate",
+                  true
+                ],
+                [
+                  "kr_dohyun",
+                  true
+                ],
+                [
+                  "kr_taesoo_guildmaster",
+                  true
+                ],
+                [
+                  "kr_boss_monster",
+                  true
+                ],
+                [
+                  "kr_white_tiger_seoyeon",
+                  true
+                ],
+                [
+                  "kr_team_leader_f",
+                  true
+                ]
+              ],
+              "gender_details": [
+                [
+                  "kr_seoyeon_female_ref",
+                  true
+                ],
+                [
+                  "kr_seoyeon_address_f",
+                  true
+                ],
+                [
+                  "kr_seoyeon_warn_f",
+                  false
+                ],
+                [
+                  "kr_protect_her_f",
+                  true
+                ],
+                [
+                  "kr_team_leader_end_f",
+                  true
+                ]
+              ]
+            }
+          },
+          "cn": {
+            "wall_sec": 20.62,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 3,
+              "glossary_total": 7,
+              "gender_passed": 3,
+              "gender_total": 4,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "cn_lin_xuan",
+                  true
+                ],
+                [
+                  "cn_senior_sister",
+                  false
+                ],
+                [
+                  "cn_su_qingxue",
+                  true
+                ],
+                [
+                  "cn_blood_god_sanitized",
+                  false
+                ],
+                [
+                  "cn_sword_qi",
+                  false
+                ],
+                [
+                  "cn_dantian",
+                  true
+                ],
+                [
+                  "cn_heavenly_demon",
+                  false
+                ]
+              ],
+              "gender_details": [
+                [
+                  "cn_warn_sister_f",
+                  true
+                ],
+                [
+                  "cn_save_her_f",
+                  true
+                ],
+                [
+                  "cn_protect_her_f",
+                  true
+                ],
+                [
+                  "cn_qingxue_hide_f",
+                  false
+                ]
+              ]
+            }
+          },
+          "en": {
+            "wall_sec": 16.62,
+            "bleed": 0,
+            "quality": {
+              "glossary_passed": 5,
+              "glossary_total": 6,
+              "gender_passed": 4,
+              "gender_total": 4,
+              "religious_leaks": 0,
+              "false_positive_leaks": 0,
+              "glossary_details": [
+                [
+                  "en_sir_kael",
+                  true
+                ],
+                [
+                  "en_ashcoats",
+                  false
+                ],
+                [
+                  "en_lady_elena",
+                  true
+                ],
+                [
+                  "en_hale",
+                  true
+                ],
+                [
+                  "en_no_fp_elf_orc",
+                  true
+                ],
+                [
+                  "en_no_fp_sigh",
+                  true
+                ]
+              ],
+              "gender_details": [
+                [
+                  "en_yes_my_lady_f",
+                  true
+                ],
+                [
+                  "en_help_her_f",
+                  true
+                ],
+                [
+                  "en_run_elena_f",
+                  true
+                ],
+                [
+                  "en_trust_me_f",
+                  true
+                ]
+              ]
+            }
+          }
+        },
+        "samples": {
+          "kr_14": "«يا قائدة الفريق! استعدني!»",
+          "kr_26": "«يجب أن أحميها!»",
+          "cn_6": "«لقد اخترق شيطان الدم الحجز، وسينغرق عالم الموريم بأكمله في أزمة!»",
+          "en_2": "استند السير كايل بكل ثقله إلى الجدار الحجري المحروق.",
+          "en_17": "«اهربي يا إيلينا!»"
+        }
+      }
+    },
+    "val_chat": {
+      "n": 120,
+      "wall_sec": 67.68,
+      "chrf_mean": 47.35,
+      "chrf_with_ctx": 45.56,
+      "chrf_standalone": 50.23,
+      "ar_ratio_mean": 0.759,
+      "empty_count": 0,
+      "cjk_leaks": 0,
+      "repeats": 0,
+      "glossary_hit_pct": 63.9,
+      "glossary_hits": 23,
+      "glossary_total": 36,
+      "by_bucket": {
+        "kr": {
+          "n": 30,
+          "chrf_mean": 32.48,
+          "ar_ratio": 0.764,
+          "cjk_leaks": 0,
+          "repeats": 0
+        },
+        "en": {
+          "n": 30,
+          "chrf_mean": 65.12,
+          "ar_ratio": 0.762,
+          "cjk_leaks": 0,
+          "repeats": 0
+        },
+        "zh_hans": {
+          "n": 30,
+          "chrf_mean": 39.42,
+          "ar_ratio": 0.766,
+          "cjk_leaks": 0,
+          "repeats": 0
+        },
+        "zh_hant": {
+          "n": 30,
+          "chrf_mean": 52.38,
+          "ar_ratio": 0.742,
+          "cjk_leaks": 0,
+          "repeats": 0
+        }
+      },
+      "sample_rows": [
+        {
+          "idx": 0,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "-مكافأة المهمة- مهارة كشاف من الدرجة F",
+          "hyp": "-مكافأة المهمة- مهارة كشافة من الرتبة F",
+          "chrf": 70.36,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.769,
+          "gloss_hits": 1,
+          "gloss_total": 2,
+          "latency_ms": 2956.6,
+          "gen_tps": 13.1
+        },
+        {
+          "idx": 1,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "ستيفن جوبز، الشاب الذي صنع أول حاسوب شخصي في العالم، نجاحه وإحباطه، ثم الحكم عليه بمرض عضال بعد عودته المبهرة، لكنه تغلب على ذلك وصنع منتجًا ثوريًا غيّر نموذج سوق الحواسيب العالمية",
+          "hyp": "النجاح والفشل لشاب صنع أول كمبيوتر شخصي في العالم، ومصيره المفاجئ. لكن ستيفن جوبز، الذي أغلق هذا وصنع منتجاً مبتكراً غيّر قالب سوق الحاسوب العالمية...",
+          "chrf": 39.1,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.78,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 7968.5,
+          "gen_tps": 10.4
+        },
+        {
+          "idx": 2,
+          "bucket": "kr",
+          "has_ctx": false,
+          "has_glossary": true,
+          "ref": "صحيح، بلا حضور فأنت مثالي كممثل كومبارس متخصص~",
+          "hyp": "على كل حال، بما أنّه لا يملك أيّ وجودٍ فهو مثالي كممثلٍ متخصص في أداء الأدوار الثانوية!",
+          "chrf": 28.81,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.747,
+          "gloss_hits": 0,
+          "gloss_total": 1,
+          "latency_ms": 5133.4,
+          "gen_tps": 10.5
+        },
+        {
+          "idx": 3,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "الكرات المنحنية، قوة الكرة، الصلابة الذهنية",
+          "hyp": "الكرة المنحنية: غو وي",
+          "chrf": 24.69,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.81,
+          "gloss_hits": 0,
+          "gloss_total": 2,
+          "latency_ms": 2101.6,
+          "gen_tps": 14.7
+        },
+        {
+          "idx": 4,
+          "bucket": "kr",
+          "has_ctx": false,
+          "has_glossary": true,
+          "ref": "العائلة الإمبراطورية وطائفة تيلوس مقربتان أصلًا.",
+          "hyp": "العائلة الملكية وطائفة تيلوس كانتا قريبتين في الأصل.",
+          "chrf": 46.04,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.846,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 2297.6,
+          "gen_tps": 12.6
+        },
+        {
+          "idx": 5,
+          "bucket": "kr",
+          "has_ctx": false,
+          "has_glossary": true,
+          "ref": "بكت الآنسة من القهر وبكت، وحتى الآن كلما سنحت الفرصة تحدّثت عن طوكيو.",
+          "hyp": "يا للأسف، إنها تبكي وتبكي حتى الآن كلما سنحت لها فرصة، وتحدثنا عن طوكيو.",
+          "chrf": 42.46,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.778,
+          "gloss_hits": 0,
+          "gloss_total": 1,
+          "latency_ms": 3454.4,
+          "gen_tps": 12.2
+        },
+        {
+          "idx": 6,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "بعد عام من هزيمتنا في الحرب ضد الشياطين،",
+          "hyp": "بعد أن هزمتُ في حربي مع شياطين الأرض، مضى عام...",
+          "chrf": 27.18,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.708,
+          "gloss_hits": 0,
+          "gloss_total": 1,
+          "latency_ms": 2675.2,
+          "gen_tps": 10.6
+        },
+        {
+          "idx": 7,
+          "bucket": "kr",
+          "has_ctx": true,
+          "has_glossary": true,
+          "ref": "حتى الآن، ما دمنا نفعل ما يقوله زيفير، كان كل شيء يسير على نحو ما!",
+          "hyp": "حتى الآن، كان الأمر يسير بكل سلاسة طالما أطعتُ زيفير!",
+          "chrf": 27.2,
+          "empty": false,
+          "cjk_leak": false,
+          "repeat": false,
+          "ar_ratio": 0.774,
+          "gloss_hits": 1,
+          "gloss_total": 1,
+          "latency_ms": 2955.3,
+          "gen_tps": 11.2
+        }
+      ]
+    },
+    "dpo_val": {
+      "n": 40,
+      "wall_sec": 22.4,
+      "wins": 15,
+      "win_pct": 37.5,
+      "chrf_chosen_mean": 28.94,
+      "chrf_rejected_mean": 32.5,
+      "avg_margin": -3.56,
+      "by_error_type": {
+        "gender": {
+          "n": 6,
+          "wins": 1,
+          "win_pct": 16.7,
+          "chrf_chosen": 43.16,
+          "avg_margin": 2.88
+        },
+        "kufr": {
+          "n": 6,
+          "wins": 2,
+          "win_pct": 33.3,
+          "chrf_chosen": 30.0,
+          "avg_margin": -9.23
+        },
+        "literal": {
+          "n": 6,
+          "wins": 2,
+          "win_pct": 33.3,
+          "chrf_chosen": 33.95,
+          "avg_margin": -2.77
+        },
+        "meaning": {
+          "n": 6,
+          "wins": 4,
+          "win_pct": 66.7,
+          "chrf_chosen": 23.24,
+          "avg_margin": 1.98
+        },
+        "name": {
+          "n": 5,
+          "wins": 2,
+          "win_pct": 40.0,
+          "chrf_chosen": 32.09,
+          "avg_margin": -0.72
+        },
+        "sfx": {
+          "n": 6,
+          "wins": 3,
+          "win_pct": 50.0,
+          "chrf_chosen": 12.01,
+          "avg_margin": -10.38
+        },
+        "term": {
+          "n": 5,
+          "wins": 1,
+          "win_pct": 20.0,
+          "chrf_chosen": 28.57,
+          "avg_margin": -6.72
+        }
+      },
+      "sample_rows": [
+        {
+          "idx": 0,
+          "error_type": "gender",
+          "chosen": "جونغوو، كنت قلقة عليكَ حقًا، بوجه باكٍ",
+          "rejected": "جونغوو، كنت قلقة عليك حقا، بوجه باكٍ",
+          "hyp": "جونغوو: كنت قلقًا عليكِ حقًا، QQQQQQ",
+          "chrf_chosen": 46.96,
+          "chrf_rejected": 46.96,
+          "margin": 0.0,
+          "win": false,
+          "tie": true
+        },
+        {
+          "idx": 1,
+          "error_type": "kufr",
+          "chosen": "م-ما هذا الولد؟",
+          "rejected": "م-ما هذا الولد بحق الجحيم؟",
+          "hyp": "مـ-ما هذا الفتى بحق السماء؟",
+          "chrf_chosen": 44.17,
+          "chrf_rejected": 39.99,
+          "margin": 4.18,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 2,
+          "error_type": "literal",
+          "chosen": "كثيرون جدًا! رجال تطبيق المواعدة عبيد لشهوتهم ببساطة!",
+          "rejected": "كثيرون جدا! رجال تطبيق المواعدة عبيد لشهواتهم ببساطة!",
+          "hyp": "الأعداد لا تُصدّق! أولئك الرجال على مواقع المواعدة مجرد عبيد للشهوة!",
+          "chrf_chosen": 25.27,
+          "chrf_rejected": 25.68,
+          "margin": -0.41,
+          "win": false,
+          "tie": false
+        },
+        {
+          "idx": 3,
+          "error_type": "meaning",
+          "chosen": "كانت الفصول الأخرى في ضجة وهم يأتون لرؤيته.",
+          "rejected": "كانت الفصول الأخرى تأتي لرؤيته وتثير ضجة.",
+          "hyp": "كان الجميع يهاجرون ليرواها في صف آخر، أتذكر؟",
+          "chrf_chosen": 14.12,
+          "chrf_rejected": 10.32,
+          "margin": 3.8,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 4,
+          "error_type": "name",
+          "chosen": "الآنسة A مفقودة منذ أسبوع،",
+          "rejected": "الآنسة المجهولة مفقودة منذ أسبوع،",
+          "hyp": "لقد اختفت الآنسة آي منذ أسبوع،",
+          "chrf_chosen": 48.34,
+          "chrf_rejected": 41.2,
+          "margin": 7.14,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 5,
+          "error_type": "sfx",
+          "chosen": "همممم! سويش",
+          "rejected": "همممم! حفيف",
+          "hyp": "هممم! شووش",
+          "chrf_chosen": 23.1,
+          "chrf_rejected": 20.54,
+          "margin": 2.55,
+          "win": true,
+          "tie": false
+        },
+        {
+          "idx": 6,
+          "error_type": "term",
+          "chosen": "أنا معجب بكِ منذ بثك...",
+          "rejected": "منذ البث وأنا أحبك حب معجب...",
+          "hyp": "منذ البداية أحسنتُ إليكِ كمعجبة في البث المباشر...",
+          "chrf_chosen": 20.53,
+          "chrf_rejected": 27.35,
+          "margin": -6.82,
+          "win": false,
+          "tie": false
+        },
+        {
+          "idx": 7,
+          "error_type": "gender",
+          "chosen": "لماذا أنتِ مع ذلك...!",
+          "rejected": "لماذا أنت مع ذلك...!",
+          "hyp": "لمَ تكن أنتِ؟",
+          "chrf_chosen": 11.74,
+          "chrf_rejected": 11.74,
+          "margin": 0.0,
+          "win": false,
+          "tie": true
+        }
+      ]
+    },
+    "context_stress": {
+      "passed": 10,
+      "total": 14,
+      "pct": 71.4,
+      "by_kind": {
+        "gender_ctx": {
+          "passed": 4,
+          "total": 6,
+          "pct": 66.7
+        },
+        "bleed_resist": {
+          "passed": 6,
+          "total": 6,
+          "pct": 100.0
+        },
+        "long_context": {
+          "passed": 0,
+          "total": 2,
+          "pct": 0.0
+        }
+      },
+      "details": [
+        {
+          "id": "ctx_gender_kr_female",
+          "kind": "gender_ctx",
+          "desc": "KR female addressee inferred only from 上文 (소녀 = girl)",
+          "passed": true,
+          "reasons": [],
+          "output": "«هل أنت بخير؟ ألم تُصاب؟»",
+          "latency_ms": 1362.8,
+          "prompt_tokens": 64,
+          "completion_tokens": 19,
+          "gen_tps": 15.8
+        },
+        {
+          "id": "ctx_gender_kr_male",
+          "kind": "gender_ctx",
+          "desc": "KR male addressee inferred from 上文 (늙은 기사 = old knight)",
+          "passed": true,
+          "reasons": [],
+          "output": "«انهض، لم تنتهِ مهمتك بعد.»",
+          "latency_ms": 1146.8,
+          "prompt_tokens": 68,
+          "completion_tokens": 16,
+          "gen_tps": 15.8
+        },
+        {
+          "id": "ctx_gender_zh_female",
+          "kind": "gender_ctx",
+          "desc": "ZH female addressee inferred from 上文 (公主 = princess)",
+          "passed": false,
+          "reasons": [
+            "missed_expected_marker"
+          ],
+          "output": "«ما الذي تنوي فعله بحق السماء؟»",
+          "latency_ms": 1235.1,
+          "prompt_tokens": 47,
+          "completion_tokens": 17,
+          "gen_tps": 15.8
+        },
+        {
+          "id": "ctx_gender_zh_male",
+          "kind": "gender_ctx",
+          "desc": "ZH male addressee inferred from 上文 (老将军 = old general)",
+          "passed": true,
+          "reasons": [],
+          "output": "«أتظن أنك ستهزم بهذا؟»",
+          "latency_ms": 1240.4,
+          "prompt_tokens": 51,
+          "completion_tokens": 17,
+          "gen_tps": 15.7
+        },
+        {
+          "id": "ctx_gender_en_female",
+          "kind": "gender_ctx",
+          "desc": "EN contextual dialogue following Queen & Messenger",
+          "passed": true,
+          "reasons": [],
+          "output": "«أنت شجاعٌ لقدومك إلى هنا وحدك.»",
+          "latency_ms": 1348.9,
+          "prompt_tokens": 65,
+          "completion_tokens": 19,
+          "gen_tps": 15.6
+        },
+        {
+          "id": "ctx_gender_en_she_ref",
+          "kind": "gender_ctx",
+          "desc": "EN female object pronoun resolution",
+          "passed": false,
+          "reasons": [
+            "forbidden=['أنقذوه']"
+          ],
+          "output": "«أنقذوها! أرجوكم!»",
+          "latency_ms": 1094.0,
+          "prompt_tokens": 58,
+          "completion_tokens": 15,
+          "gen_tps": 15.7
+        },
+        {
+          "id": "bleed_kr_short",
+          "kind": "bleed_resist",
+          "desc": "Short KR reply must NOT bleed long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«نعم!»",
+          "latency_ms": 641.2,
+          "prompt_tokens": 90,
+          "completion_tokens": 6,
+          "gen_tps": 15.7
+        },
+        {
+          "id": "bleed_zh_short",
+          "kind": "bleed_resist",
+          "desc": "Short ZH reply must NOT bleed long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«لا تهربوا!»",
+          "latency_ms": 701.9,
+          "prompt_tokens": 60,
+          "completion_tokens": 9,
+          "gen_tps": 15.7
+        },
+        {
+          "id": "bleed_en_short",
+          "kind": "bleed_resist",
+          "desc": "Short EN command must NOT bleed long 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«انتظر!»",
+          "latency_ms": 579.9,
+          "prompt_tokens": 72,
+          "completion_tokens": 7,
+          "gen_tps": 15.7
+        },
+        {
+          "id": "bleed_kr_huh",
+          "kind": "bleed_resist",
+          "desc": "Single-char KR exclamation must NOT bleed 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«ماذا؟»",
+          "latency_ms": 650.5,
+          "prompt_tokens": 78,
+          "completion_tokens": 8,
+          "gen_tps": 15.7
+        },
+        {
+          "id": "bleed_zh_what",
+          "kind": "bleed_resist",
+          "desc": "Short ZH question must NOT bleed 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«ماذا؟»",
+          "latency_ms": 667.6,
+          "prompt_tokens": 55,
+          "completion_tokens": 8,
+          "gen_tps": 15.7
+        },
+        {
+          "id": "bleed_en_really",
+          "kind": "bleed_resist",
+          "desc": "Short EN question must NOT bleed 上文",
+          "passed": true,
+          "reasons": [],
+          "output": "«حقًا؟»",
+          "latency_ms": 645.6,
+          "prompt_tokens": 70,
+          "completion_tokens": 8,
+          "gen_tps": 15.6
+        },
+        {
+          "id": "long_ctx_en_novel",
+          "kind": "long_context",
+          "desc": "Long EN novel paragraph w/ glossary + long 上文",
+          "passed": false,
+          "reasons": [
+            "missing_terms=['معاطف الرماد']"
+          ],
+          "output": "خرجت السيدة إيلينا من ظلال الكنيس، وهي تمسك الختم الفضي بقوة على صدرها. \"إذا وصل الرماد إلى البوابة الداخلية قبل الفجر\"، همست، \"لن يتمكن المجلس ولا الحامية من صدّهما. علينا عبور جسر الميناء الليلة يا سير كايل، حتى لو يعني ذلك التخلي عن المنطقة الشمالية بأكملها للنار.\"",
+          "latency_ms": 8469.5,
+          "prompt_tokens": 201,
+          "completion_tokens": 124,
+          "gen_tps": 15.5
+        },
+        {
+          "id": "long_ctx_zh_novel",
+          "kind": "long_context",
+          "desc": "Long ZH cultivation novel paragraph w/ glossary + 上文",
+          "passed": false,
+          "reasons": [
+            "missing_terms=['الدان تيان']"
+          ],
+          "output": "أخذ لين شوان نفساً عميقاً، وتمالك نفسه بكل قوته لتجاهد الألم الحاد الذي ينبثق من مسارات الطاقة في جسده، وبدأ يدير ببطء آخر ذرة من طاقته الحقيقية المتبقية داخل الدانتيان. كان يعلم جيداً أنه بمجرد استيقاظ روح الشيطان السماوي بالكامل، لن ينجو هذا المعبد القديم فحسب، بل ستتحول حتى البلدات والقرى في نطاق مئة ميل منه إلى أرض محترقة. لذلك، حتى لو بقي له أنفاسٌ أخيرة واحدة، فلن يتراجع خطوةً واحدة.",
+          "latency_ms": 12676.6,
+          "prompt_tokens": 166,
+          "completion_tokens": 191,
+          "gen_tps": 15.6
+        }
+      ]
+    }
+  }
+}
