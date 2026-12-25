@@ -929,8 +929,12 @@ async def start_series_glossary_job(req: SeriesGlossaryJobRequest):
 
                         def _progress(stage: str, cur: int, tot: int, msg: str) -> None:
                             if stage == "glossary_ner":
+                                with _jobs_lock:
+                                    job["queue_index"] = min(total_eligible, max(1, int(cur)))
                                 update_job_progress(job, "glossary", cur, max(1, tot), msg, t0, 0, 75)
                             else:
+                                with _jobs_lock:
+                                    job["queue_index"] = total_eligible
                                 update_job_progress(job, "glossary", cur, max(1, tot), msg, t0, 75, 25)
 
                         ext_res = extract_glossary_for_chapters(
