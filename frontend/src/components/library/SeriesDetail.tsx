@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type {
   CaptureSummary,
+  GlossaryMode,
   MangaChaptersResponse,
   OpenChapterOptions,
   SeriesFlaggedResponse,
@@ -60,6 +61,7 @@ import {
   type ExtChaptersPhase,
 } from '../../utils/extensionBridge';
 import { toConcretePipelineLang } from '../../utils/lang';
+import { readStoredGlossaryMode, writeStoredGlossaryMode } from '../../services/pipeline';
 import {
   decideAutoAllAction,
   inspectChapterForAutoAll,
@@ -88,7 +90,12 @@ export interface SeriesDetailProps {
   onDeleteChapter: (folder: string) => void | Promise<void>;
   onAddToDataset: (folder: string) => void | Promise<void>;
   onBatchOcr: (folders: string[]) => Promise<void>;
-  onSeriesAutoAll?: (folders: string[], seriesName: string, resume?: boolean) => Promise<void>;
+  onSeriesAutoAll?: (
+    folders: string[],
+    seriesName: string,
+    resume?: boolean,
+    glossaryMode?: GlossaryMode
+  ) => Promise<void>;
   onOpenJobs?: () => void;
   onUnmarkChapterRead?: (folder: string) => void;
   onRefreshCaptures?: () => void | Promise<void>;
@@ -123,6 +130,7 @@ export function SeriesDetail({
   const extVersion = useExtensionVersion();
   const [checkedFolders, setCheckedFolders] = useState<string[]>([]);
   const [chapterSortAsc, setChapterSortAsc] = useState<boolean>(false);
+  const [seriesGlossaryMode, setSeriesGlossaryMode] = useState<GlossaryMode>(() => readStoredGlossaryMode());
   const [batchBusy, setBatchBusy] = useState(false);
   const [coverBusy, setCoverBusy] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -183,13 +191,7 @@ export function SeriesDetail({
         return;
       }
       await onRefreshCaptures?.();
-      let autoGlossaryPref = false;
-      try {
-        const sp = JSON.parse(localStorage.getItem('scanflow_studio_prefs') || '{}') as Record<string, unknown>;
-        autoGlossaryPref = Boolean(sp.autoGlossary);
-      } catch {
-        autoGlossaryPref = false;
-      }
+      const gm = readStoredGlossaryMode();
       const req = {
         folder: target.folder,
         lang,
@@ -201,7 +203,8 @@ export function SeriesDetail({
         stream_pages: true,
         ctx_window: 1,
         repair_from_prev: true,
-        auto_glossary: autoGlossaryPref,
+        auto_glossary: gm !== 'off',
+        glossary_mode: gm,
       };
       const started = await startPipelineJob(req);
       onNotify?.(
@@ -537,13 +540,14 @@ export function SeriesDetail({
                           onSeriesAutoAll(
                             targets.map((c) => c.folder),
                             series.name,
-                            true
+                            true,
+                            seriesGlossaryMode
                           );
                         } else {
                           onOpenChapter(firstTarget, true);
                         }
                       }}
-                      title="Traduire automatiquement en Arabe (Turbo 6-slots, reprend sans refaire les pages déjà prêtes)"
+                      title="Traduire automatiquement en Arabe (reprend sans refaire les pages déjà prêtes)"
                       className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
                         hasPartial
                           ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/25'
@@ -559,6 +563,22 @@ export function SeriesDetail({
                             : `Re-traduire Série (${asc.length} ch)`}
                       </span>
                     </button>
+
+                    <select
+                      aria-label="Mode Glossaire Série"
+                      value={seriesGlossaryMode}
+                      onChange={(e) => {
+                        const nextMode = e.target.value as GlossaryMode;
+                        setSeriesGlossaryMode(nextMode);
+                        writeStoredGlossaryMode(nextMode);
+                      }}
+                      title="Choisissez quand lancer Auto-Glossaire (Qwen3-4B)"
+                      className="px-2.5 py-2 rounded-lg border border-indigo-500/30 bg-indigo-500/5 text-indigo-700 dark:text-indigo-300 text-xs font-medium"
+                    >
+                      <option value="off">Glossaire: Off</option>
+                      <option value="after">Glossaire: Après (Streaming ⚡)</option>
+                      <option value="before">Glossaire: Avant (Batch)</option>
+                    </select>
 
                     <button
                       type="button"
@@ -795,7 +815,7 @@ export function SeriesDetail({
                         .filter((c) => checkedFolders.includes(c.folder))
                         .sort((a, b) => parseChapterNumber(a.chapter, a.title) - parseChapterNumber(b.chapter, b.title))
                         .map((c) => c.folder);
-                      onSeriesAutoAll(ordered, series.name, true);
+                      onSeriesAutoAll(ordered, series.name, true, seriesGlossaryMode);
                       setCheckedFolders([]);
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-[11px] font-semibold whitespace-nowrap"
@@ -1237,6 +1257,7 @@ export function SeriesDetail({
           if (!target) return;
           void (async () => {
             try {
+              const gm = readStoredGlossaryMode();
               await startPipelineJob({
                 folder: target.folder,
                 lang: toConcretePipelineLang(target.lang || series.lang),
@@ -1248,6 +1269,8 @@ export function SeriesDetail({
                 stream_pages: true,
                 resume: true,
                 ctx_window: 1,
+                auto_glossary: gm !== 'off',
+                glossary_mode: gm,
               });
               onOpenChapter(target, false);
             } catch (err) {

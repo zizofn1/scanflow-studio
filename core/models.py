@@ -34,8 +34,28 @@ _LANG_ALIASES: dict[str, LangEnum] = {
 _OCR_LANG_MAP: dict[LangEnum, str] = {
     LangEnum.KR: "korean",
     LangEnum.ZH: "ch",
-    LangEnum.EN: "ch",
+    LangEnum.EN: "en",
 }
+
+VALID_GLOSSARY_MODES = ("off", "before", "after")
+
+
+def normalize_glossary_mode(value: object) -> Optional[str]:
+    if value is None:
+        return None
+    norm = str(value).strip().lower()
+    if not norm:
+        return None
+    if norm not in VALID_GLOSSARY_MODES:
+        raise ValueError(f"Unsupported glossary_mode: {value!r}. Expected one of: off, before, after")
+    return norm
+
+
+def resolve_glossary_mode(auto_glossary: bool = False, glossary_mode: Optional[str] = None) -> str:
+    norm = normalize_glossary_mode(glossary_mode)
+    if norm in VALID_GLOSSARY_MODES:
+        return norm
+    return "before" if auto_glossary else "off"
 
 _TRANSLATOR_LANG_MAP: dict[LangEnum, str] = {
     LangEnum.KR: "kr",
@@ -312,11 +332,17 @@ class PipelineJobRequest(BaseModel):
     bypass_tm_cache: bool = False
     repair_from_prev: bool = False
     auto_glossary: bool = False
+    glossary_mode: Optional[str] = None
 
     @field_validator("lang", mode="before")
     @classmethod
     def _validate_lang(cls, v: object) -> LangEnum:
         return resolve_lang(v, allow_auto=True)
+
+    @field_validator("glossary_mode", mode="before")
+    @classmethod
+    def _validate_glossary_mode(cls, v: object) -> Optional[str]:
+        return normalize_glossary_mode(v)
 
 
 class SeriesPipelineRequest(BaseModel):
@@ -329,11 +355,17 @@ class SeriesPipelineRequest(BaseModel):
     workers: Optional[int] = None
     overwrite_manual_edits: bool = False
     auto_glossary: bool = False
+    glossary_mode: Optional[str] = None
 
     @field_validator("lang", mode="before")
     @classmethod
     def _validate_lang(cls, v: object) -> LangEnum:
         return resolve_lang(v, allow_auto=True)
+
+    @field_validator("glossary_mode", mode="before")
+    @classmethod
+    def _validate_glossary_mode(cls, v: object) -> Optional[str]:
+        return normalize_glossary_mode(v)
 
 
 class SeriesGlossaryJobRequest(BaseModel):

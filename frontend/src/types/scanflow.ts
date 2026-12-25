@@ -281,6 +281,8 @@ export interface PipelineJobEvent {
   error?: string | null;
 }
 
+export type GlossaryMode = 'off' | 'after' | 'before';
+
 export interface PipelineRequest {
   folder: string;
   lang: PipelineLang;
@@ -299,6 +301,7 @@ export interface PipelineRequest {
   bypass_tm_cache?: boolean;
   repair_from_prev?: boolean;
   auto_glossary?: boolean;
+  glossary_mode?: GlossaryMode;
 }
 
 export type GlossaryGender = 'male' | 'female' | 'neutral' | 'M' | 'F' | 'N/A';

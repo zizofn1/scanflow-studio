@@ -29,7 +29,7 @@ from core.pipeline.repair_merge import (
     recover_missed_ocr_bubbles,
 )
 from core.pipeline.translate_stage import _call_translate_one, load_sibling_series_context_card
-from core.pipeline.typeset_stage import sync_chapter_to_drive_sync
+from core.pipeline.typeset_stage import schedule_background_drive_sync
 from core.settings import load_settings
 from core.storage import atomic_write_json, folder_lock, natural_sort_key, read_capture_json
 from routers.glossaries import resolve_series_glossary
@@ -603,12 +603,7 @@ def run_streaming_pipeline_sync(
     invalidate_captures_cache(target_dir.name)
     if not _cancelled() and len(translated_pages) == total_pages and gdrive_sync.is_authorized():
         try:
-            with _jobs_lock:
-                job["message"] = "Vérification OCR (AR) & envoi Google Drive..."
-            d_res = sync_chapter_to_drive_sync(target_dir, expect_translated=True, force=False)
-            if not d_res.get("ok"):
-                with _jobs_lock:
-                    job["message"] = f"Traduction terminée · Drive bloqué ({d_res.get('reason', 'vérif. échouée')})"
+            schedule_background_drive_sync(target_dir, expect_translated=True)
         except Exception:
             pass
     return {

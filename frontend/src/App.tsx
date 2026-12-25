@@ -743,13 +743,14 @@ export default function App() {
               onRefreshCaptures={refreshCaptures}
               recentReads={readingState.recent_reads}
               onDismissRecentSeries={dismissRecentSeries}
-              onSeriesAutoAll={async (folders, seriesName, resume = true) => {
+              onSeriesAutoAll={async (folders, seriesName, resume = true, glossaryMode) => {
                 try {
                   const res = await startSeriesPipelineJob({
                     folders,
                     series: seriesName,
                     lang: 'auto',
                     resume,
+                    glossary_mode: glossaryMode,
                   });
                   setDrawerTab('jobs');
                   setDrawerOpen(true);

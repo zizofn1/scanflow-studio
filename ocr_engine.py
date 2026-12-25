@@ -427,11 +427,16 @@ def _ensure_ov_ir(onnx_filename: str, ov_models_dir: str) -> Optional[str]:
     if os.path.exists(xml_path):
         return xml_path
 
-    # Qelleb 3la .onnx dakhel rapidocr/models
+    # Qelleb 3la .onnx dakhel rapidocr/models, models/ocr_bench, w models/
     import rapidocr
     rapid_models_dir = os.path.join(os.path.dirname(rapidocr.__file__), "models")
-    onnx_path = os.path.join(rapid_models_dir, onnx_filename)
-    if not os.path.exists(onnx_path):
+    onnx_candidates = [
+        os.path.join(rapid_models_dir, onnx_filename),
+        os.path.join("models", "ocr_bench", onnx_filename),
+        os.path.join("models", onnx_filename),
+    ]
+    onnx_path = next((p for p in onnx_candidates if os.path.exists(p)), None)
+    if not onnx_path:
         return None
 
     print(f"  [AUTO-CONVERT] {onnx_filename} -> {xml_path}")
@@ -650,6 +655,7 @@ class WebtoonOCREngine:
         self.num_streams = self.cfg.num_streams if self.cfg.num_streams > 0 else 1
 
         det_onnx = "PP-OCRv6_det_small.onnx"
+        det_xml = _ensure_ov_ir(det_onnx, self.cfg.models_dir)
         if self.cfg.lang == "korean":
             rec_onnx = "korean_PP-OCRv5_rec_mobile.onnx"
             params = {
@@ -660,6 +666,32 @@ class WebtoonOCREngine:
                 "Rec.model_type": ModelType.MOBILE,
                 "Global.use_cls": False,
             }
+            rec_xml = _ensure_ov_ir(rec_onnx, self.cfg.models_dir)
+        elif self.cfg.lang == "en":
+            en_rec_onnx = "en_PP-OCRv5_rec_mobile.onnx"
+            en_rec_xml = _ensure_ov_ir(en_rec_onnx, self.cfg.models_dir)
+            if en_rec_xml:
+                rec_onnx = en_rec_onnx
+                rec_xml = en_rec_xml
+                params = {
+                    "Det.engine_type": EngineType.OPENVINO,
+                    "Rec.engine_type": EngineType.OPENVINO,
+                    "Rec.lang_type": LangRec.EN,
+                    "Rec.ocr_version": OCRVersion.PPOCRV5,
+                    "Rec.model_type": ModelType.MOBILE,
+                    "Global.use_cls": False,
+                }
+            else:
+                logger.warning(
+                    "en_PP-OCRv5_rec_mobile OpenVINO IR not found; falling back to PP-OCRv6_rec_small."
+                )
+                rec_onnx = "PP-OCRv6_rec_small.onnx"
+                rec_xml = _ensure_ov_ir(rec_onnx, self.cfg.models_dir)
+                params = {
+                    "Det.engine_type": EngineType.OPENVINO,
+                    "Rec.engine_type": EngineType.OPENVINO,
+                    "Global.use_cls": False,
+                }
         else:
             rec_onnx = "PP-OCRv6_rec_small.onnx"
             params = {
@@ -667,9 +699,8 @@ class WebtoonOCREngine:
                 "Rec.engine_type": EngineType.OPENVINO,
                 "Global.use_cls": False,
             }
+            rec_xml = _ensure_ov_ir(rec_onnx, self.cfg.models_dir)
 
-        det_xml = _ensure_ov_ir(det_onnx, self.cfg.models_dir)
-        rec_xml = _ensure_ov_ir(rec_onnx, self.cfg.models_dir)
         if det_xml:
             params["Det.model_path"] = det_xml
         if rec_xml:

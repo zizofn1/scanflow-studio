@@ -1,4 +1,28 @@
-import type { PipelineJobEvent, PipelineRequest } from '../types/scanflow';
+import type { GlossaryMode, PipelineJobEvent, PipelineRequest } from '../types/scanflow';
+
+export function readStoredGlossaryMode(): GlossaryMode {
+  try {
+    const sp = JSON.parse(localStorage.getItem('scanflow_studio_prefs') || '{}') as Record<string, unknown>;
+    if (sp.glossaryMode === 'off' || sp.glossaryMode === 'after' || sp.glossaryMode === 'before') {
+      return sp.glossaryMode;
+    }
+    return sp.autoGlossary ? 'before' : 'off';
+  } catch {
+    return 'off';
+  }
+}
+
+export function writeStoredGlossaryMode(mode: GlossaryMode): void {
+  try {
+    const sp = JSON.parse(localStorage.getItem('scanflow_studio_prefs') || '{}') as Record<string, unknown>;
+    localStorage.setItem(
+      'scanflow_studio_prefs',
+      JSON.stringify({ ...sp, glossaryMode: mode, autoGlossary: mode !== 'off' })
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
 import { withCacheBuster } from '../utils/bubbleCanvas';
 import { toPipelineLang } from '../utils/lang';
 import {
@@ -63,16 +87,15 @@ export async function startSeriesPipelineJob(payload: {
   auto_stitch?: boolean;
   resume?: boolean;
   auto_glossary?: boolean;
+  glossary_mode?: GlossaryMode;
 }): Promise<{ ok: boolean; job_id: string; total_chapters: number }> {
-  let autoGlossaryPref = payload.auto_glossary;
-  if (autoGlossaryPref === undefined) {
-    try {
-      const sp = JSON.parse(localStorage.getItem('scanflow_studio_prefs') || '{}') as Record<string, unknown>;
-      autoGlossaryPref = Boolean(sp.autoGlossary);
-    } catch {
-      autoGlossaryPref = false;
-    }
-  }
+  const mode: GlossaryMode =
+    payload.glossary_mode ??
+    (payload.auto_glossary === undefined
+      ? readStoredGlossaryMode()
+      : payload.auto_glossary
+        ? 'before'
+        : 'off');
   const res = await apiRequest(
     '/api/jobs/series-pipeline',
     jsonInit('POST', {
@@ -81,7 +104,8 @@ export async function startSeriesPipelineJob(payload: {
       lang: toPipelineLang(payload.lang, { allowAuto: true, fallback: 'auto' }),
       auto_stitch: payload.auto_stitch ?? true,
       resume: payload.resume ?? true,
-      auto_glossary: Boolean(autoGlossaryPref),
+      auto_glossary: mode !== 'off',
+      glossary_mode: mode,
     })
   );
   if (!res.ok) {

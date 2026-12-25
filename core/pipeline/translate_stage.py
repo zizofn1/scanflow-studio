@@ -81,6 +81,8 @@ def run_translate_sync(
     progress_cb=None,
     cancel_check=None,
     cancel_event: Optional[threading.Event] = None,
+    *,
+    pack_vault: bool = True,
 ) -> dict:
     import translator as tr
 
@@ -361,7 +363,8 @@ def run_translate_sync(
         tr.save_json_dict(tm_cache_path, tm_cache)
     finally:
         pool.close()
-    vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
+    if pack_vault:
+        vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
     invalidate_captures_cache(target_dir.name)
     return {
         "ok": True,

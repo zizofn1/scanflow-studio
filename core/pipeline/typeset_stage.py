@@ -1,13 +1,19 @@
 """Typesetting, Drive verification/sync, storage measurement, archiving, and purge helpers."""
 
+import logging
 import os
 import re
 import shutil
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+_bg_drive_lock = threading.Lock()
+_bg_drive_inflight: set[str] = set()
 
 from fastapi import HTTPException
 
@@ -183,6 +189,8 @@ def sync_chapter_to_drive_sync(
     target_dir: Path,
     expect_translated: bool = False,
     force: bool = False,
+    *,
+    skip_pack: bool = False,
 ) -> Dict[str, Any]:
     """Upload or replace chapter_vault.sflow on Google Drive (with OCR verification for AR)."""
     meta_path = target_dir / "chapter_info.json"
@@ -191,8 +199,9 @@ def sync_chapter_to_drive_sync(
     if not gdrive_sync.is_authorized():
         return {"ok": False, "reason": "Google Drive non connecté", "drive_status": meta.get("drive_status", "")}
 
-    vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
     vault_path = target_dir / vault.VAULT_FILENAME
+    if not skip_pack or not vault_path.exists():
+        vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
     if not vault_path.exists():
         return {"ok": False, "reason": "Aucun fichier d'images local (vault manquant)"}
 
@@ -483,12 +492,47 @@ def purge_expired_local_images_sync(
     }
 
 
+def schedule_background_drive_sync(
+    target_dir: Path,
+    expect_translated: bool = True,
+) -> bool:
+    """Fire-and-forget daemon Google Drive sync (deduplicated per chapter folder)."""
+    key = str(target_dir.resolve())
+    with _bg_drive_lock:
+        if key in _bg_drive_inflight:
+            return False
+        _bg_drive_inflight.add(key)
+
+    def _worker() -> None:
+        try:
+            sync_chapter_to_drive_sync(
+                target_dir,
+                expect_translated=expect_translated,
+                force=False,
+                skip_pack=True,
+            )
+        except Exception as exc:
+            logger.warning("Background Drive sync failed for %s: %s", target_dir.name, exc)
+        finally:
+            with _bg_drive_lock:
+                _bg_drive_inflight.discard(key)
+
+    threading.Thread(
+        target=_worker,
+        name=f"drive-sync-{target_dir.name[:24]}",
+        daemon=True,
+    ).start()
+    return True
+
+
 def run_typeset_sync(
     target_dir: Path,
     page_idx: Optional[int] = None,
     progress_cb=None,
     cancel_event: Optional[threading.Event] = None,
     page_indices: Optional[List[int]] = None,
+    *,
+    async_drive_sync: bool = False,
 ) -> dict:
     from typesetter import find_arabic_font, render_translated_image
 
@@ -508,47 +552,89 @@ def run_typeset_sync(
     else:
         indices = list(range(len(pages)))
 
+    for idx in indices:
+        if idx < 0 or idx >= len(pages):
+            raise HTTPException(status_code=404, detail=f"Page index out of range: {idx}")
+
     out_dir = target_dir / "translated"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    rendered = []
-    for step_i, idx in enumerate(indices):
+    # Restore any missing source images from vault in a single ZIP open
+    resolved_dir = target_dir.resolve()
+    missing_indices = [idx for idx in indices if not os.path.exists(pages[idx]["image"])]
+    if missing_indices:
+        with vault.open_chapter_vault(target_dir) as vr:
+            for idx in missing_indices:
+                img_path = pages[idx]["image"]
+                if os.path.exists(img_path):
+                    continue
+                try:
+                    rel = Path(img_path).resolve().relative_to(resolved_dir).as_posix()
+                except Exception:
+                    rel = (
+                        f"prepared/{Path(img_path).name}"
+                        if (target_dir / "prepared").exists() or "prepared" in str(img_path)
+                        else Path(img_path).name
+                    )
+                raw_bytes = vr.read_file(rel)
+                if raw_bytes is None:
+                    raw_bytes = vr.read_file(Path(img_path).name)
+                if raw_bytes is None:
+                    raise FileNotFoundError(f"Source image not found: {img_path}")
+                restore_p = Path(img_path)
+                restore_p.parent.mkdir(parents=True, exist_ok=True)
+                restore_p.write_bytes(raw_bytes)
+
+    def _render_one(idx: int) -> dict:
         if cancel_event is not None and cancel_event.is_set():
             raise RuntimeError("Job cancelled by user")
-        if idx < 0 or idx >= len(pages):
-            raise HTTPException(status_code=404, detail=f"Page index out of range: {idx}")
         page = pages[idx]
         img_path = page["image"]
-        if not os.path.exists(img_path):
-            try:
-                rel = Path(img_path).resolve().relative_to(target_dir.resolve()).as_posix()
-            except Exception:
-                rel = f"prepared/{Path(img_path).name}" if (target_dir / "prepared").exists() or "prepared" in str(img_path) else Path(img_path).name
-            raw_bytes = vault.read_vault_file(target_dir, rel)
-            if raw_bytes is None:
-                raw_bytes = vault.read_vault_file(target_dir, Path(img_path).name)
-            if raw_bytes is None:
-                raise FileNotFoundError(f"Source image not found: {img_path}")
-            restore_p = Path(img_path)
-            restore_p.parent.mkdir(parents=True, exist_ok=True)
-            restore_p.write_bytes(raw_bytes)
         out_name = f"{Path(img_path).stem}_ar.webp"
         out_file = out_dir / out_name
         dt = render_translated_image(page, str(out_file), font_path)
-        rendered.append({
+        return {
             "page_idx": idx,
             "file": out_name,
             "url": f"/captures/{target_dir.name}/translated/{out_name}",
             "time_sec": dt,
-        })
-        if progress_cb:
-            progress_cb(step_i + 1, len(indices))
+        }
+
+    total_indices = len(indices)
+    rendered_by_idx: Dict[int, dict] = {}
+    if total_indices > 1:
+        max_workers = min(6, max(2, (os.cpu_count() or 4) // 2), total_indices)
+        cb_lock = threading.Lock()
+        done_count = 0
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            fut_map = {pool.submit(_render_one, idx): idx for idx in indices}
+            for fut in as_completed(fut_map):
+                if cancel_event is not None and cancel_event.is_set():
+                    for pending in fut_map:
+                        pending.cancel()
+                    raise RuntimeError("Job cancelled by user")
+                item = fut.result()
+                rendered_by_idx[item["page_idx"]] = item
+                if progress_cb:
+                    with cb_lock:
+                        done_count += 1
+                        progress_cb(done_count, total_indices)
+        rendered = [rendered_by_idx[idx] for idx in indices]
+    else:
+        rendered = []
+        for step_i, idx in enumerate(indices):
+            rendered.append(_render_one(idx))
+            if progress_cb:
+                progress_cb(step_i + 1, total_indices)
 
     vault.pack_chapter_vault(target_dir, VALID_IMG_EXTS)
     invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
     if page_idx is None and rendered and gdrive_sync.is_authorized():
-        try:
-            sync_chapter_to_drive_sync(target_dir, expect_translated=True, force=False)
-        except Exception:
-            pass
+        if async_drive_sync:
+            schedule_background_drive_sync(target_dir, expect_translated=True)
+        else:
+            try:
+                sync_chapter_to_drive_sync(target_dir, expect_translated=True, force=False, skip_pack=True)
+            except Exception:
+                pass
     return {"ok": True, "folder": target_dir.name, "rendered": rendered, "font": font_path}

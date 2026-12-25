@@ -279,6 +279,14 @@ def auto_detect_chapter_lang(target_dir: Path, meta: dict, slot_id: int = 0) -> 
         txt = b.get("text", "")
         if any("\u4e00" <= c <= "\u9fff" for c in txt):
             return LangEnum.ZH
+    ascii_letters = sum(
+        1
+        for b in res_kr.get("bubbles", [])
+        for c in (b.get("text") or "")
+        if c.isascii() and c.isalpha()
+    )
+    if ascii_letters >= 6:
+        return LangEnum.EN
     return LangEnum.ZH
 
 

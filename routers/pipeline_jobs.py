@@ -1,6 +1,7 @@
 """OCR, Translation, Typesetting, Streaming Pipeline Jobs, SSE, Pause/Resume & Overnight Queue Router."""
 
 import asyncio
+import inspect
 import json
 import re
 import threading
@@ -26,6 +27,9 @@ from core.models import (
     SeriesPipelineRequest,
     TranslateRequest,
     TypesetRequest,
+    resolve_glossary_mode,
+    resolve_lang,
+    to_ocr_lang,
 )
 from core.pipeline_runtime import (
     _jobs_lock,
@@ -220,6 +224,185 @@ def list_active_jobs(
     return {"ok": True, "jobs": active, "persistence": persistence}
 
 
+def _spawn_background_glossary_job(
+    series_name: str,
+    folder_names: List[str],
+    lang_hint: str = "en",
+) -> Optional[str]:
+    """Schedule a non-blocking background glossary extraction job (serialized under translate_lock)."""
+    from core.glossary_extractor import (
+        extract_glossary_for_chapters,
+        merge_glossary_entries_preserving_existing,
+    )
+    from core.llama_manager import find_ner_model_path
+    from routers.glossaries import _glossary_file_for, is_private_site
+    import vault
+
+    if not folder_names or find_ner_model_path() is None:
+        return None
+
+    valid_dirs: List[Path] = []
+    for fname in folder_names:
+        try:
+            d = resolve_capture_dir(fname)
+            if d not in valid_dirs:
+                valid_dirs.append(d)
+        except Exception:
+            continue
+    if not valid_dirs:
+        return None
+
+    valid_dirs.sort(key=lambda d: (parse_ch_num_simple("", "", d.name), d.name.lower()))
+    job_id = uuid.uuid4().hex[:12]
+    total_ch = len(valid_dirs)
+    job = {
+        "job_id": job_id,
+        "category": "translation",
+        "kind": "chapter_glossary",
+        "series": series_name or valid_dirs[0].name,
+        "folder": valid_dirs[0].name,
+        "folders": [d.name for d in valid_dirs],
+        "status": "queued",
+        "stage": "glossary",
+        "message": f"Auto-Glossaire arrière-plan ({total_ch} ch.)...",
+        "current": 0,
+        "total": total_ch,
+        "pct": 0,
+        "started_at": None,
+        "finished_at": None,
+        "elapsed_s": 0.0,
+        "elapsed_sec": 0.0,
+        "step_timings": {},
+        "eta_sec": None,
+        "cancelled": False,
+        "paused": False,
+        "_alive": True,
+        "_cancel_event": threading.Event(),
+        "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "error": None,
+    }
+    with _jobs_lock:
+        jobs[job_id] = job
+
+    async def _bg_runner():
+        t0 = time.time()
+        try:
+            async with translate_lock:
+                if is_job_cancelled(job_id):
+                    mark_job_finished(job, "cancelled", "Annulé")
+                    return
+                mark_job_started(job)
+                with _jobs_lock:
+                    job["status"] = "running"
+
+                def _exec_sync() -> int:
+                    chapter_batches = []
+                    is_priv_s = False
+                    primary_lang = (lang_hint or "en").strip().lower()
+                    if primary_lang == "auto":
+                        primary_lang = "en"
+                    for d in valid_dirs:
+                        meta = read_capture_json(d / "chapter_info.json", {}) or {}
+                        if is_private_site(meta.get("url", ""), meta.get("title", "") + " " + d.name):
+                            is_priv_s = True
+                        pages = read_capture_json(d / "translated_bubbles.json") or read_capture_json(
+                            d / "ocr_bubbles.json"
+                        ) or []
+                        bubbles = [
+                            b
+                            for pg in pages
+                            if isinstance(pg, dict)
+                            for b in (pg.get("bubbles") or [])
+                            if isinstance(b, dict)
+                        ]
+                        if bubbles:
+                            if len(chapter_batches) == 0 and meta.get("lang"):
+                                ml = str(meta.get("lang")).strip().lower()
+                                if ml and ml != "auto":
+                                    primary_lang = ml
+                            chapter_batches.append((d.name, bubbles))
+                    if not chapter_batches:
+                        return 0
+                    s_name = series_name or valid_dirs[0].name
+                    g_path, is_priv = _glossary_file_for(s_name, force_private=is_priv_s)
+                    existing_g = vault.read_json_locked(g_path, {}) or {}
+
+                    def _gl_progress(stage: str, cur: int, tot: int, msg: str) -> None:
+                        if stage == "glossary_ner":
+                            update_job_progress(job, "glossary", cur, max(1, tot), msg, t0, 0, 75)
+                        else:
+                            update_job_progress(job, "glossary", cur, max(1, tot), msg, t0, 75, 25)
+
+                    ext_res = extract_glossary_for_chapters(
+                        s_name,
+                        chapter_batches,
+                        existing_g,
+                        lang=primary_lang,
+                        persist_quarantine=True,
+                        cancel_check=lambda: is_job_cancelled(job_id),
+                        progress_cb=_gl_progress,
+                    )
+                    new_entries = ext_res.get("draft_entries") or {}
+                    if not new_entries:
+                        return 0
+                    merged_g, added_count = merge_glossary_entries_preserving_existing(
+                        existing_g, new_entries
+                    )
+                    if added_count > 0:
+                        if is_priv:
+                            vault.write_json_locked(g_path, merged_g)
+                        else:
+                            atomic_write_json(g_path, merged_g)
+                    return added_count
+
+                with track_job_step(job, "glossary"):
+                    added_g = await asyncio.to_thread(_exec_sync)
+                mark_job_finished(
+                    job,
+                    "cancelled" if is_job_cancelled(job_id) else "done",
+                    (
+                        "Annulé"
+                        if is_job_cancelled(job_id)
+                        else (
+                            f"Auto-Glossaire terminé : +{added_g} terme(s) ajouté(s)"
+                            if added_g > 0
+                            else "Auto-Glossaire terminé : aucun nouveau terme"
+                        )
+                    ),
+                )
+        except Exception as exc:
+            mark_job_finished(
+                job,
+                "cancelled" if is_job_cancelled(job_id) else "error",
+                f"Erreur Auto-Glossaire: {exc}",
+                error=str(exc),
+            )
+        finally:
+            with _jobs_lock:
+                job["_alive"] = False
+            await asyncio.to_thread(save_jobs_state, True)
+
+    try:
+        asyncio.get_running_loop().create_task(_bg_runner())
+    except RuntimeError:
+        with _jobs_lock:
+            job["_alive"] = False
+        return None
+    return job_id
+
+
+def _call_with_optional_kwarg(fn, *args, **kwargs):
+    """Pass keyword arguments only when `fn` accepts them (keeps monkeypatched test stubs compatible)."""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return fn(*args)
+    has_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    filtered = {k: v for k, v in kwargs.items() if has_var_kw or k in sig.parameters}
+    return fn(*args, **filtered)
+
+
 @router.post("/api/jobs/series-pipeline")
 async def start_series_pipeline_job(req: SeriesPipelineRequest):
     """Run Auto All sequentially across multiple chapters of a manhwa (ascending order) in background."""
@@ -233,6 +416,8 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
             continue
     if not valid_dirs:
         raise HTTPException(status_code=404, detail="No valid chapter folders found")
+
+    eff_glossary_mode = resolve_glossary_mode(req.auto_glossary, req.glossary_mode)
 
     job_id = uuid.uuid4().hex[:12]
     total_ch = len(valid_dirs)
@@ -274,7 +459,7 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
     async def _run_series_inner():
         t_series = time.time()
         try:
-            if req.auto_glossary:
+            if eff_glossary_mode == "before":
                 from core.glossary_extractor import (
                     extract_glossary_for_chapters,
                     merge_glossary_entries_preserving_existing,
@@ -417,6 +602,7 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                     async with translate_lock:
                         with track_job_step(job, "translate", accumulate=True):
                             await asyncio.to_thread(
+                                _call_with_optional_kwarg,
                                 run_translate_sync,
                                 target_dir,
                                 TranslateRequest(
@@ -430,16 +616,19 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                                 None,
                                 lambda: is_job_cancelled(job_id),
                                 get_job_cancel_event(job),
+                                pack_vault=False,
                             )
                     if not is_job_cancelled(job_id):
                         with track_job_step(job, "typeset", accumulate=True):
                             await asyncio.to_thread(
+                                _call_with_optional_kwarg,
                                 run_typeset_sync,
                                 target_dir,
                                 None,
                                 None,
                                 get_job_cancel_event(job),
                                 None,
+                                async_drive_sync=True,
                             )
                         with _jobs_lock:
                             job["chapters_done"].append(target_dir.name)
@@ -482,7 +671,8 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                     ctx_window=req.ctx_window,
                     workers=req.workers,
                     overwrite_manual_edits=req.overwrite_manual_edits,
-                    auto_glossary=req.auto_glossary,
+                    auto_glossary=False,
+                    glossary_mode="off",
                 )
                 sub_job = {
                     "job_id": f"{job_id}_c{ch_idx}",
@@ -565,6 +755,12 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                 ),
             )
             await asyncio.to_thread(save_jobs_state, True)
+            if eff_glossary_mode == "after" and not job["cancelled"] and job["chapters_done"]:
+                _spawn_background_glossary_job(
+                    req.series or valid_dirs[0].name,
+                    list(job["chapters_done"]),
+                    req.lang.value if req.lang else "en",
+                )
         except Exception as e:
             mark_job_finished(
                 job,
@@ -864,13 +1060,14 @@ async def start_pipeline_job(req: PipelineJobRequest):
     async def _run_inner():
         try:
             done_message = "Terminé !"
+            eff_glossary_mode = resolve_glossary_mode(req.auto_glossary, req.glossary_mode)
             if (
                 req.stream_pages
                 and req.run_ocr
                 and req.run_translate
                 and req.run_typeset
                 and not req.flagged_only
-                and not req.auto_glossary
+                and eff_glossary_mode != "before"
             ):
                 async with ocr_lock:
                     async with translate_lock:
@@ -934,7 +1131,7 @@ async def start_pipeline_job(req: PipelineJobRequest):
                                     prev_pages = read_capture_json(prev_tr_path, []) or []
                                     new_pages = ocr_res.get("pages") or read_capture_json(target_dir / "ocr_bubbles.json", []) or []
                                     alignment = match_and_reuse_translations(prev_pages, new_pages)
-                                    ocr_lang_code = "korean" if str(ocr_res.get("lang") or "kr").lower() in ("kr", "ko", "korean") else "ch"
+                                    ocr_lang_code = to_ocr_lang(resolve_lang(ocr_res.get("lang") or "kr", allow_auto=False))
                                     eng = get_ocr_engine(ocr_lang_code, slot_id=0)
                                     rs = recover_missed_ocr_bubbles(
                                         prev_pages,
@@ -950,7 +1147,7 @@ async def start_pipeline_job(req: PipelineJobRequest):
                                 with _jobs_lock:
                                     job["repair_stats"] = repair_stats_ns
 
-                if req.auto_glossary and req.run_translate and not req.flagged_only and not job["cancelled"]:
+                if eff_glossary_mode == "before" and req.run_translate and not req.flagged_only and not job["cancelled"]:
                     from core.glossary_extractor import (
                         extract_glossary_for_chapters,
                         merge_glossary_entries_preserving_existing,
@@ -1033,6 +1230,7 @@ async def start_pipeline_job(req: PipelineJobRequest):
 
                         async with translate_lock:
                             tr_res = await asyncio.to_thread(
+                                _call_with_optional_kwarg,
                                 run_translate_sync,
                                 target_dir,
                                 TranslateRequest(
@@ -1049,6 +1247,7 @@ async def start_pipeline_job(req: PipelineJobRequest):
                                 tr_cb,
                                 lambda: job["cancelled"],
                                 get_job_cancel_event(job),
+                                pack_vault=not req.run_typeset,
                             )
                         if req.flagged_only:
                             modified_page_indices = list(tr_res.get("modified_page_indices") or [])
@@ -1072,12 +1271,14 @@ async def start_pipeline_job(req: PipelineJobRequest):
                                 update_job_progress(job, "typeset", cur, tot, f"Typeset {cur}/{tot} pages", t0)
 
                             ts_res = await asyncio.to_thread(
+                                _call_with_optional_kwarg,
                                 run_typeset_sync,
                                 target_dir,
                                 None,
                                 ts_cb,
                                 get_job_cancel_event(job),
                                 modified_page_indices,
+                                async_drive_sync=True,
                             )
                             rendered = ts_res.get("rendered") or []
                             if rendered:
@@ -1105,6 +1306,17 @@ async def start_pipeline_job(req: PipelineJobRequest):
                 "Annulé" if job["cancelled"] else done_message,
             )
             await asyncio.to_thread(save_jobs_state, True)
+            if (
+                eff_glossary_mode == "after"
+                and req.run_translate
+                and not req.flagged_only
+                and not job["cancelled"]
+            ):
+                _spawn_background_glossary_job(
+                    req.series or target_dir.name,
+                    [target_dir.name],
+                    req.lang.value if req.lang else "en",
+                )
         except Exception as e:
             mark_job_finished(
                 job,

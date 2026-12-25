@@ -22,6 +22,7 @@ import {
 import type {
   CaptureDetail,
   CaptureSummary,
+  GlossaryMode,
   PendingGlossaryDraft,
   PipelineJobEvent,
   PipelineLang,
@@ -68,8 +69,8 @@ export interface PipelineBarProps {
   glossarySeriesList: string[];
   smartStitch: boolean;
   onChangeSmartStitch: (val: boolean) => void;
-  autoGlossary?: boolean;
-  onChangeAutoGlossary?: (val: boolean) => void;
+  glossaryMode?: GlossaryMode;
+  onChangeGlossaryMode?: (mode: GlossaryMode) => void;
   overwriteManualEdits: boolean;
   onChangeOverwriteManualEdits: (val: boolean) => void;
   totalManualEdits: number;
@@ -105,8 +106,8 @@ export function PipelineBar({
   glossarySeriesList,
   smartStitch,
   onChangeSmartStitch,
-  autoGlossary = false,
-  onChangeAutoGlossary,
+  glossaryMode = 'off',
+  onChangeGlossaryMode,
   overwriteManualEdits,
   onChangeOverwriteManualEdits,
   totalManualEdits,
@@ -427,19 +428,24 @@ export function PipelineBar({
               <span>Smart Stitch</span>
             </label>
 
-            {onChangeAutoGlossary && (
-              <label
-                title="Extraire automatiquement le glossaire avec Qwen3-4B avant la traduction Hy-MT3 (opt-in)"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/5 text-xs font-medium text-indigo-700 dark:text-indigo-300 cursor-pointer select-none whitespace-nowrap"
+            {onChangeGlossaryMode && (
+              <select
+                aria-label="Mode Auto-Glossaire"
+                value={glossaryMode}
+                onChange={(e) => onChangeGlossaryMode(e.target.value as GlossaryMode)}
+                title={
+                  glossaryMode === 'after'
+                    ? 'Lecture instantanée (Streaming) — le glossaire Qwen3-4B tourne en arrière-plan après la traduction pour le chapitre suivant.'
+                    : glossaryMode === 'before'
+                      ? 'Qualité batch — extrait le glossaire Qwen3-4B avant la traduction (plus lent, idéal pour un lot).'
+                      : 'Auto-Glossaire désactivé — utilise uniquement le glossaire existant.'
+                }
+                className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-indigo-500/30 bg-indigo-500/5 text-indigo-700 dark:text-indigo-300"
               >
-                <input
-                  type="checkbox"
-                  checked={autoGlossary}
-                  onChange={(e) => onChangeAutoGlossary(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded text-indigo-600 focus:ring-indigo-500"
-                />
-                <span>Auto-Glossaire (Qwen3)</span>
-              </label>
+                <option value="off">Glossaire: Off</option>
+                <option value="after">Glossaire: Après (Lecture ⚡)</option>
+                <option value="before">Glossaire: Avant (Qualité)</option>
+              </select>
             )}
 
             <label
