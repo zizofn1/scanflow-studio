@@ -20,7 +20,7 @@ import {
 export async function fetchCaptures(signal?: AbortSignal): Promise<CaptureSummary[]> {
   let res: Response;
   try {
-    res = await apiRequest('/api/captures', { signal }, 8000);
+    res = await apiRequest('/api/captures', { signal }, 20000);
   } catch (err) {
     const target = API_BASE || (typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8000');
     const detail = err instanceof Error && err.name === 'AbortError' ? 'délai dépassé' : (err instanceof Error ? err.message : 'erreur réseau');

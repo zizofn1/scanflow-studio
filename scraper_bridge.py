@@ -140,6 +140,17 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"[LibrarySeriesSeed] Startup error: {e}")
 
+    def _warm_captures():
+        try:
+            from core.captures_cache import warm_captures_cache
+
+            cnt = warm_captures_cache(CAPTURES_DIR, captures._build_capture_summary)
+            print(f"[CapturesCache] Pre-warmed {cnt} chapters.")
+        except Exception as exc:
+            print(f"[CapturesCache] Pre-warm warning: {exc}")
+
+    threading.Thread(target=_warm_captures, name="captures-cache-warm", daemon=True).start()
+
     if os.environ.get("SCANFLOW_AUTO_START_LLM", "1").strip() != "0":
         cli_profile = os.environ.get("SCANFLOW_CLI_PROFILE", "").strip() or None
         cli_slots_raw = os.environ.get("SCANFLOW_CLI_SLOTS", "").strip()

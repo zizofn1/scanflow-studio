@@ -28,6 +28,7 @@ class _RootCache:
     cached_at: float = 0.0
     ordered_folders: List[Tuple[float, str]] = field(default_factory=list)
     generation: int = 0
+    refreshing: bool = False
 
 
 _cache_lock = threading.Lock()
@@ -102,12 +103,91 @@ def _merge_dataset_flags(
     return out
 
 
+def _run_full_scan(
+    captures_dir: Path,
+    key: str,
+    dir_mtime_ns: int,
+    start_gen: int,
+    prev_cache: Dict[str, Tuple[tuple, float, dict]],
+    build_entry_fn: Callable[[Path], dict],
+) -> Tuple[List[Tuple[float, str]], Dict[str, Tuple[tuple, float, dict]], bool]:
+    """Scan captures_dir reusing unchanged entries via stat fingerprint.
+
+    Returns (ordered, new_cache, changed).
+    """
+    new_cache: Dict[str, Tuple[tuple, float, dict]] = {}
+    changed = False
+    try:
+        entries = [e for e in os.scandir(captures_dir) if e.is_dir()]
+    except OSError:
+        return [], {}, False
+
+    for entry in entries:
+        try:
+            fp, mtime = _folder_fingerprint(entry.path)
+        except OSError:
+            continue
+        prev = prev_cache.get(entry.name)
+        if prev is not None and prev[0] == fp:
+            new_cache[entry.name] = (fp, mtime, prev[2])
+        else:
+            changed = True
+            try:
+                built = build_entry_fn(Path(entry.path))
+                new_cache[entry.name] = (fp, mtime, built)
+            except OSError:
+                continue
+
+    if len(new_cache) != len(prev_cache) or set(new_cache.keys()) != set(prev_cache.keys()):
+        changed = True
+
+    ordered = sorted(
+        ((v[1], k) for k, v in new_cache.items()),
+        key=lambda item: item[0],
+        reverse=True,
+    )
+
+    with _cache_lock:
+        rc = _get_root_cache_locked(key)
+        if rc.generation == start_gen:
+            rc.folder_cache = new_cache
+            rc.ordered_folders = ordered
+            rc.cached_dir_mtime_ns = dir_mtime_ns
+            rc.cached_at = time.monotonic()
+            rc.full_invalidated = False
+            rc.dirty_folders.clear()
+
+    return ordered, new_cache, changed
+
+
+def warm_captures_cache(
+    captures_dir: Path,
+    build_entry_fn: Callable[[Path], dict],
+) -> int:
+    """Pre-populate the captures listing cache in the background on server startup."""
+    if not captures_dir.exists():
+        return 0
+    try:
+        dir_mtime_ns = captures_dir.stat().st_mtime_ns
+    except OSError:
+        return 0
+    key = _root_key(captures_dir)
+    with _cache_lock:
+        rc = _get_root_cache_locked(key)
+        start_gen = rc.generation
+        prev_cache = {} if rc.full_invalidated else dict(rc.folder_cache)
+    ordered, _new_cache, _changed = _run_full_scan(
+        captures_dir, key, dir_mtime_ns, start_gen, prev_cache, build_entry_fn
+    )
+    return len(ordered)
+
+
 def get_captures_list(
     captures_dir: Path,
     dataset_folders: Set[str],
     build_entry_fn: Callable[[Path], dict],
 ) -> List[dict]:
-    """Return capture summaries ordered newest-first using a two-tier mtime cache."""
+    """Return capture summaries ordered newest-first using a stale-while-revalidate mtime cache."""
     if not captures_dir.exists():
         return []
 
@@ -119,10 +199,12 @@ def get_captures_list(
     key = _root_key(captures_dir)
     now = time.monotonic()
 
-    # Check Fast Path A (clean warm hit) or Fast Path B (dirty subset)
+    # Check Fast Path A (warm hit), Fast Path B (dirty subset), or Fast Path C (stale-while-revalidate)
     to_refresh: Optional[Set[str]] = None
     start_gen = 0
     prev_cache: Dict[str, Tuple[tuple, float, dict]] = {}
+    stale_snapshot: Optional[List[dict]] = None
+    spawn_bg_refresh = False
 
     with _cache_lock:
         rc = _get_root_cache_locked(key)
@@ -136,9 +218,38 @@ def get_captures_list(
         if is_fresh and rc.dirty_folders:
             to_refresh = set(rc.dirty_folders)
             start_gen = rc.generation
+        elif not rc.full_invalidated and not rc.dirty_folders and rc.ordered_folders:
+            # Fast Path C: Stale-while-revalidate — return cached snapshot immediately (~1ms)
+            # and refresh in a single background daemon thread.
+            stale_snapshot = _merge_dataset_flags(rc.ordered_folders, rc.folder_cache, dataset_folders)
+            if not rc.refreshing:
+                rc.refreshing = True
+                start_gen = rc.generation
+                prev_cache = dict(rc.folder_cache)
+                spawn_bg_refresh = True
         else:
             start_gen = rc.generation
             prev_cache = {} if rc.full_invalidated else dict(rc.folder_cache)
+
+    if stale_snapshot is not None:
+        if spawn_bg_refresh:
+            def _bg_refresh() -> None:
+                try:
+                    _ord, _nc, changed = _run_full_scan(
+                        captures_dir, key, dir_mtime_ns, start_gen, prev_cache, build_entry_fn
+                    )
+                    if changed:
+                        try:
+                            from core.events import publish_event
+                            publish_event("captures_changed", {"action": "bulk"})
+                        except Exception:
+                            pass
+                finally:
+                    with _cache_lock:
+                        _get_root_cache_locked(key).refreshing = False
+
+            threading.Thread(target=_bg_refresh, name="captures-cache-swr", daemon=True).start()
+        return stale_snapshot
 
     # Fast Path B: refresh only explicitly invalidated folders
     if to_refresh is not None:
@@ -185,42 +296,8 @@ def get_captures_list(
             )
             return _merge_dataset_flags(ordered, merged, dataset_folders)
 
-    # Full Scan Path: reuse any unchanged folder entries via per-folder stat fingerprint
-    new_cache: Dict[str, Tuple[tuple, float, dict]] = {}
-    try:
-        entries = [e for e in os.scandir(captures_dir) if e.is_dir()]
-    except OSError:
-        return []
-
-    for entry in entries:
-        try:
-            fp, mtime = _folder_fingerprint(entry.path)
-        except OSError:
-            continue
-        prev = prev_cache.get(entry.name)
-        if prev is not None and prev[0] == fp:
-            new_cache[entry.name] = (fp, mtime, prev[2])
-        else:
-            try:
-                built = build_entry_fn(Path(entry.path))
-                new_cache[entry.name] = (fp, mtime, built)
-            except OSError:
-                continue
-
-    ordered = sorted(
-        ((v[1], k) for k, v in new_cache.items()),
-        key=lambda item: item[0],
-        reverse=True,
+    # Cold Start Path: synchronous full scan (pre-warmed on server boot)
+    ordered, new_cache, _changed = _run_full_scan(
+        captures_dir, key, dir_mtime_ns, start_gen, prev_cache, build_entry_fn
     )
-
-    with _cache_lock:
-        rc = _get_root_cache_locked(key)
-        if rc.generation == start_gen:
-            rc.folder_cache = new_cache
-            rc.ordered_folders = ordered
-            rc.cached_dir_mtime_ns = dir_mtime_ns
-            rc.cached_at = time.monotonic()
-            rc.full_invalidated = False
-            rc.dirty_folders.clear()
-
     return _merge_dataset_flags(ordered, new_cache, dataset_folders)

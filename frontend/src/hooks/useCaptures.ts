@@ -23,12 +23,45 @@ export interface UseCapturesOptions {
   onBridgeAlive?: () => void;
 }
 
+const CAPTURES_CACHE_KEY = 'scanflow_captures_cache_v1';
+
+function readCachedCaptures(): CaptureSummary[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(CAPTURES_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((c): c is CaptureSummary => Boolean(c && typeof c === 'object' && typeof c.folder === 'string'))
+      .map((c) => ({ ...c, cover_url: resolveBackendUrl(c.cover_url) }));
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedCaptures(list: CaptureSummary[]): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(CAPTURES_CACHE_KEY, JSON.stringify(list.slice(0, 500)));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export function useCaptures({ addLog, notify, onBridgeAlive }: UseCapturesOptions) {
   const onBridgeAliveRef = useRef(onBridgeAlive);
   onBridgeAliveRef.current = onBridgeAlive;
-  const [captures, setCaptures] = useState<CaptureSummary[]>([]);
+
+  const initialCachedRef = useRef<CaptureSummary[] | null>(null);
+  if (initialCachedRef.current === null) {
+    initialCachedRef.current = readCachedCaptures();
+  }
+  const [captures, setCaptures] = useState<CaptureSummary[]>(initialCachedRef.current);
+  const capturesRef = useRef<CaptureSummary[]>(captures);
+  capturesRef.current = captures;
   const [capturesError, setCapturesError] = useState<string | null>(null);
-  const [loadingCaptures, setLoadingCaptures] = useState(true);
+  const [loadingCaptures, setLoadingCaptures] = useState(initialCachedRef.current.length === 0);
   const [glossarySeriesList, setGlossarySeriesList] = useState<string[]>([]);
 
   const [activeChapter, setActiveChapter] = useState<CaptureSummary | null>(null);
@@ -67,17 +100,31 @@ export function useCaptures({ addLog, notify, onBridgeAlive }: UseCapturesOption
     }
     inFlightRef.current = true;
     try {
-      const list = await fetchCaptures();
+      let list: CaptureSummary[];
+      try {
+        list = await fetchCaptures();
+      } catch {
+        // Retry once after a short backoff before surfacing a failure
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        if (!mountedRef.current) return;
+        list = await fetchCaptures();
+      }
       if (!mountedRef.current) return;
       setCaptures(list);
+      writeCachedCaptures(list);
       setCapturesError(null);
       setActiveChapter((prev) => (prev ? list.find((c) => c.folder === prev.folder) || prev : null));
       onBridgeAliveRef.current?.();
     } catch (err) {
       if (!mountedRef.current) return;
       const msg = err instanceof Error ? err.message : 'Impossible de contacter le backend local (127.0.0.1:8000).';
-      setCapturesError(msg);
-      addLog('Library', msg, 'error');
+      if (capturesRef.current.length === 0) {
+        setCapturesError(msg);
+        addLog('Library', msg, 'error');
+      } else {
+        // Keep displaying valid cached/loaded captures during transient timeouts
+        addLog('Library', `Actualisation différée (${msg})`, 'warn');
+      }
     } finally {
       inFlightRef.current = false;
       if (pendingRefreshRef.current && mountedRef.current) {
@@ -223,12 +270,12 @@ export function useCaptures({ addLog, notify, onBridgeAlive }: UseCapturesOption
     };
     setCaptures((prev) => {
       const idx = prev.findIndex((c) => c.folder === normalized.folder);
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = { ...next[idx], ...normalized };
-        return next;
-      }
-      return [normalized, ...prev];
+      const next =
+        idx >= 0
+          ? prev.map((c, i) => (i === idx ? { ...c, ...normalized } : c))
+          : [normalized, ...prev];
+      writeCachedCaptures(next);
+      return next;
     });
     setCapturesError(null);
     setActiveChapter((prev) =>
@@ -238,7 +285,11 @@ export function useCaptures({ addLog, notify, onBridgeAlive }: UseCapturesOption
 
   const removeCaptureLocal = useCallback((folder: string) => {
     if (!folder) return;
-    setCaptures((prev) => prev.filter((c) => c.folder !== folder));
+    setCaptures((prev) => {
+      const next = prev.filter((c) => c.folder !== folder);
+      writeCachedCaptures(next);
+      return next;
+    });
     setActiveChapter((prev) => {
       if (prev?.folder === folder) {
         setActiveDetail(null);
