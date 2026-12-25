@@ -7,6 +7,10 @@ glossaries/
 benchmarks/ocr_bench_images/
 benchmarks/ocr_bench_multilang/
 benchmarks/reports/glossary_backups/
+benchmarks/reports/glossary_audit_report.json
+benchmarks/reports/gliner_large_v2_eval.json
+benchmarks/reports/gliner_ner_full_eval.json
+benchmarks/reports/ner_10ch_gold_eval.json
 client_secret_*.json
 credentials.json
 token.json
