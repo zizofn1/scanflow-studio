@@ -23,6 +23,9 @@ export function useHealth(options: UseHealthOptions = {}) {
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
+  const wasOnlineRef = useRef(false);
+  const consecutiveFailuresRef = useRef(0);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -30,11 +33,19 @@ export function useHealth(options: UseHealthOptions = {}) {
       mountedRef.current = false;
       abortRef.current?.abort();
       abortRef.current = null;
+      if (retryTimerRef.current !== null) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
     };
   }, []);
 
   const fetchHealthImpl = useCallback(async (isPoll: boolean) => {
     if (isPoll && inFlightRef.current) return null;
+    if (retryTimerRef.current !== null) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
     if (!isPoll) {
       abortRef.current?.abort();
     }
@@ -44,6 +55,25 @@ export function useHealth(options: UseHealthOptions = {}) {
     try {
       const h = await checkHealth(controller.signal);
       if (!mountedRef.current || controller.signal.aborted) return null;
+      if (h.bridgeOnline) {
+        wasOnlineRef.current = true;
+        consecutiveFailuresRef.current = 0;
+        setHealth(h);
+        return h;
+      }
+      if (isPoll && wasOnlineRef.current) {
+        consecutiveFailuresRef.current += 1;
+        if (consecutiveFailuresRef.current < 3) {
+          retryTimerRef.current = setTimeout(() => {
+            retryTimerRef.current = null;
+            if (mountedRef.current && !document.hidden) {
+              void fetchHealthImpl(true);
+            }
+          }, 3000);
+          return null;
+        }
+      }
+      wasOnlineRef.current = false;
       setHealth(h);
       return h;
     } finally {

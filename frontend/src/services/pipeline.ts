@@ -54,7 +54,7 @@ export async function reTypesetSinglePage(
 export async function fetchActiveJobs(folder?: string): Promise<PipelineJobEvent[]> {
   try {
     const qs = folder ? `?folder=${encodeURIComponent(folder)}` : '';
-    const res = await apiRequest(`/api/jobs/active${qs}`, {}, 4000);
+    const res = await apiRequest(`/api/jobs/active${qs}`, {}, 8000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data.jobs) ? data.jobs : [];
@@ -65,7 +65,7 @@ export async function fetchActiveJobs(folder?: string): Promise<PipelineJobEvent
 
 export async function fetchAllJobs(signal?: AbortSignal): Promise<Array<Record<string, unknown>>> {
   try {
-    const res = await apiRequest('/api/jobs/active?include_recent=true', { signal }, 4000);
+    const res = await apiRequest('/api/jobs/active?include_recent=true', { signal }, 8000);
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data.jobs) ? data.jobs : [];

@@ -206,7 +206,7 @@ async def start_ocr_batch_job(req: OCRBatchRequest):
 
 
 @router.get("/api/jobs/active")
-def list_active_jobs(
+async def list_active_jobs(
     folder: Optional[str] = Query(None),
     include_recent: bool = Query(False),
 ):

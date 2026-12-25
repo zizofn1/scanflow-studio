@@ -122,6 +122,12 @@ app.add_middleware(
 )
 
 
+_HEALTH_LLAMA_TTL = 5.0
+_HEALTH_CAPTURES_TTL = 10.0
+_HEALTH_LLAMA_CACHE: dict = {"ts": -1e9, "online": False, "model": "", "slots": 0}
+_HEALTH_CAPTURES_CACHE: dict = {"ts": -1e9, "count": 0}
+
+
 def _count_captures_sync() -> int:
     if not CAPTURES_DIR.exists():
         return 0
@@ -131,36 +137,59 @@ def _count_captures_sync() -> int:
 @app.get("/health")
 @app.get("/api/health")
 async def health_check():
-    llama_online = False
-    llama_model = ""
-    llama_slots = 0
-    try:
-        async with httpx.AsyncClient(timeout=2.0) as client:
-            r = await client.get(f"{LLAMA_SERVER_URL}/health")
-            if r.status_code == 200:
-                llama_online = True
-                try:
-                    pr = await client.get(f"{LLAMA_SERVER_URL}/props")
-                    if pr.status_code == 200:
-                        pdata = pr.json()
-                        llama_model = pdata.get("model_path", "")
-                        llama_slots = pdata.get("total_slots", 0)
-                except Exception:
-                    pass
-    except Exception:
-        pass
+    import time as _time
 
-    captures_count = await asyncio.to_thread(_count_captures_sync)
+    now = _time.monotonic()
+    if now - _HEALTH_LLAMA_CACHE["ts"] >= _HEALTH_LLAMA_TTL:
+        async def _probe_llama():
+            timeout = httpx.Timeout(connect=0.4, read=0.9, write=0.4, pool=0.4)
+            online = False
+            model = ""
+            slots = 0
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                r = await client.get(f"{LLAMA_SERVER_URL}/health")
+                if r.status_code == 200:
+                    online = True
+                    try:
+                        pr = await client.get(f"{LLAMA_SERVER_URL}/props")
+                        if pr.status_code == 200:
+                            pdata = pr.json()
+                            model = str(pdata.get("model_path", "") or "")
+                            slots = int(pdata.get("total_slots", 0) or 0)
+                    except Exception:
+                        pass
+            return online, model, slots
+
+        try:
+            llama_online, llama_model, llama_slots = await asyncio.wait_for(_probe_llama(), timeout=1.5)
+            _HEALTH_LLAMA_CACHE["online"] = llama_online
+            _HEALTH_LLAMA_CACHE["model"] = llama_model
+            _HEALTH_LLAMA_CACHE["slots"] = llama_slots
+        except Exception:
+            _HEALTH_LLAMA_CACHE["online"] = False
+            _HEALTH_LLAMA_CACHE["model"] = ""
+            _HEALTH_LLAMA_CACHE["slots"] = 0
+        finally:
+            _HEALTH_LLAMA_CACHE["ts"] = now
+
+    if now - _HEALTH_CAPTURES_CACHE["ts"] >= _HEALTH_CAPTURES_TTL:
+        try:
+            cnt = await asyncio.wait_for(asyncio.to_thread(_count_captures_sync), timeout=1.0)
+            _HEALTH_CAPTURES_CACHE["count"] = cnt
+        except Exception:
+            pass
+        finally:
+            _HEALTH_CAPTURES_CACHE["ts"] = now
 
     return {
         "status": "ok",
         "version": "3.1-turbo",
         "browser_warm": is_browser_warm(),
-        "llama_online": llama_online,
+        "llama_online": _HEALTH_LLAMA_CACHE["online"],
         "llama_url": LLAMA_SERVER_URL,
-        "llama_model": llama_model,
-        "llama_slots": llama_slots,
-        "captures_count": captures_count,
+        "llama_model": _HEALTH_LLAMA_CACHE["model"],
+        "llama_slots": _HEALTH_LLAMA_CACHE["slots"],
+        "captures_count": _HEALTH_CAPTURES_CACHE["count"],
     }
 
 

@@ -734,3 +734,37 @@ def test_stage3_fallback_when_7b_not_installed(monkeypatch):
     assert meta["model_profile"] == "default"
     assert meta["swapped_to_7b"] is False
     assert calls == ["ensure_llm_running"]
+
+
+def test_health_check_bounded_when_llama_hangs(monkeypatch):
+    import asyncio
+    import time as _time
+    import scraper_bridge
+
+    monkeypatch.setitem(scraper_bridge._HEALTH_LLAMA_CACHE, "ts", -1e9)
+    monkeypatch.setitem(scraper_bridge._HEALTH_CAPTURES_CACHE, "ts", -1e9)
+
+    class _HangingClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url):
+            await asyncio.sleep(10.0)
+
+    monkeypatch.setattr(scraper_bridge.httpx, "AsyncClient", _HangingClient)
+    monkeypatch.setattr(scraper_bridge, "_count_captures_sync", lambda: 42)
+
+    t0 = _time.perf_counter()
+    res = asyncio.run(scraper_bridge.health_check())
+    dt = _time.perf_counter() - t0
+
+    assert res["status"] == "ok"
+    assert res["llama_online"] is False
+    assert res["captures_count"] == 42
+    assert dt < 2.2
