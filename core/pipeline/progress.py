@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.events import publish_event
 from core.storage import atomic_write_json
 
 logger = logging.getLogger(__name__)
@@ -87,6 +88,8 @@ def cancel_job_state(job: dict) -> None:
             ev = threading.Event()
             job["_cancel_event"] = ev
         ev.set()
+        job_id = job.get("job_id")
+    publish_event("jobs_changed", {"job_id": job_id, "status": "cancelled"})
 
 
 def is_job_cancelled(job_id: str) -> bool:
@@ -224,7 +227,11 @@ def mark_job_started(job: dict, *, now: Optional[float] = None) -> float:
         job.setdefault("elapsed_sec", 0.0)
         if not isinstance(job.get("step_timings"), dict):
             job["step_timings"] = {}
-        return float(job["started_at"])
+        started = float(job["started_at"])
+        job_id = job.get("job_id")
+        status = job.get("status")
+    publish_event("jobs_changed", {"job_id": job_id, "status": status})
+    return started
 
 
 def record_step_timing(
@@ -287,7 +294,12 @@ def mark_job_finished(
             elapsed = max(0.0, round(float(prev or 0.0), 1))
         job["elapsed_s"] = elapsed
         job["elapsed_sec"] = elapsed
-        return elapsed
+        job_id = job.get("job_id")
+        folder = job.get("folder")
+    publish_event("jobs_changed", {"job_id": job_id, "status": status})
+    if status == "done" and folder:
+        publish_event("captures_changed", {"action": "updated", "folder": folder})
+    return elapsed
 
 
 def update_job_progress(

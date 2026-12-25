@@ -98,6 +98,7 @@ export interface SeriesDetailProps {
   ) => Promise<void>;
   onOpenJobs?: () => void;
   onUnmarkChapterRead?: (folder: string) => void;
+  onCaptureImported?: (capture: CaptureSummary) => void;
   onRefreshCaptures?: () => void | Promise<void>;
   onRemoveFromLibrary?: (series: SeriesGroup) => Promise<void> | void;
   onNotify?: (
@@ -123,6 +124,7 @@ export function SeriesDetail({
   onSeriesAutoAll,
   onOpenJobs,
   onUnmarkChapterRead,
+  onCaptureImported,
   onRefreshCaptures,
   onRemoveFromLibrary,
   onNotify,
@@ -861,6 +863,7 @@ export function SeriesDetail({
             onRefresh={() => {
               void loadRemoteChapters(true);
             }}
+            onCaptureImported={onCaptureImported}
             onRefreshCaptures={onRefreshCaptures}
             onNotify={onNotify}
           />

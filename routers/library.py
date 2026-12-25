@@ -7,6 +7,7 @@ from fastapi.responses import Response
 
 import core.config as core_config
 from core.captures_cache import invalidate_captures_cache
+from core.events import publish_event
 from core.library_series import (
     delete_library_series,
     list_library_series,
@@ -57,6 +58,8 @@ def update_library_series_category(req: SeriesCategoryUpdateRequest):
                 vault.write_json_locked(meta_path, fresh)
                 updated_chapters += 1
     invalidate_captures_cache(None, core_config.CAPTURES_DIR)
+    publish_event("library_changed", {"action": "updated"})
+    publish_event("captures_changed", {"action": "bulk"})
     return {
         "ok": True,
         "series": entry["name"] if entry else clean_name,
@@ -74,6 +77,7 @@ def remove_library_series(series_name: str):
     deleted = delete_library_series(clean_name)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Library series not found: {clean_name}")
+    publish_event("library_changed", {"action": "deleted", "series": clean_name})
     return {"ok": True, "deleted": clean_name}
 
 

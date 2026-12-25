@@ -12,7 +12,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { MangaChaptersResponse, SeriesGroup } from '../../types/scanflow';
+import type { CaptureSummary, MangaChaptersResponse, SeriesGroup } from '../../types/scanflow';
 import { toConcretePipelineLang } from '../../utils/lang';
 import { parseChapterNumber } from '../../utils/grouping';
 import {
@@ -48,6 +48,7 @@ export interface RemoteChaptersProps {
   extPhase?: ExtChaptersPhase;
   onRetry: () => void;
   onRefresh?: () => void;
+  onCaptureImported?: (capture: CaptureSummary) => void;
   onRefreshCaptures?: () => void | Promise<void>;
   onNotify?: (
     title: string,
@@ -64,6 +65,7 @@ export function RemoteChapters({
   extPhase,
   onRetry,
   onRefresh,
+  onCaptureImported,
   onRefreshCaptures,
   onNotify,
 }: RemoteChaptersProps) {
@@ -461,6 +463,7 @@ export function RemoteChapters({
                         if (res.ok) {
                           importedCount += 1;
                           markImported(ch.url, ch.chapter);
+                          if (res.capture) onCaptureImported?.(res.capture);
                           if (res.via === 'extension' && i < targets.length - 1) {
                             await new Promise((resolve) => setTimeout(resolve, 250));
                           }
@@ -536,6 +539,7 @@ export function RemoteChapters({
                         if (res.ok) {
                           importedCount += 1;
                           markImported(ch.url, ch.chapter);
+                          if (res.capture) onCaptureImported?.(res.capture);
                           if (
                             (res.failedCount ?? 0) > 0 ||
                             (res.imagesIntegrity && !res.imagesIntegrity.complete)
@@ -679,7 +683,8 @@ export function RemoteChapters({
                           });
                           if (res.ok) {
                             markImported(ch.url, ch.chapter);
-                            await onRefreshCaptures?.();
+                            if (res.capture) onCaptureImported?.(res.capture);
+                            void onRefreshCaptures?.();
                             if (
                               (res.failedCount ?? 0) > 0 ||
                               (res.imagesIntegrity && !res.imagesIntegrity.complete)

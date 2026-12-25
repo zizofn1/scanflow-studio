@@ -220,6 +220,9 @@ async def fetch_series_cover(payload: dict):
         )
     )
     invalidate_captures_cache(None, CAPTURES_DIR)
+    from core.events import publish_event
+    publish_event("library_changed", {"action": "updated"})
+    publish_event("captures_changed", {"action": "bulk"})
     return {
         "ok": True,
         "series": series_name,
@@ -375,6 +378,8 @@ def set_catalog_tag(payload: dict):
                 "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             }
         atomic_write_json(CATALOG_TAGS_PATH, tags)
+    from core.events import publish_event
+    publish_event("library_changed", {"action": "updated"})
     return {"ok": True, "key": key, "tag": tag, "tags": tags}
 
 

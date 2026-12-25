@@ -14,14 +14,18 @@ import {
   fetchGlossarySeries,
   runBatchOcr,
 } from '../services/api';
+import { resolveBackendUrl } from '../services/http';
 import { groupCapturesBySeries } from '../utils/grouping';
 
 export interface UseCapturesOptions {
   addLog: (source: string, message: string, level?: ActivityLogEntry['level']) => void;
   notify: (title: string, description: string, variant?: ToastItem['variant']) => void;
+  onBridgeAlive?: () => void;
 }
 
-export function useCaptures({ addLog, notify }: UseCapturesOptions) {
+export function useCaptures({ addLog, notify, onBridgeAlive }: UseCapturesOptions) {
+  const onBridgeAliveRef = useRef(onBridgeAlive);
+  onBridgeAliveRef.current = onBridgeAlive;
   const [captures, setCaptures] = useState<CaptureSummary[]>([]);
   const [capturesError, setCapturesError] = useState<string | null>(null);
   const [loadingCaptures, setLoadingCaptures] = useState(true);
@@ -68,6 +72,7 @@ export function useCaptures({ addLog, notify }: UseCapturesOptions) {
       setCaptures(list);
       setCapturesError(null);
       setActiveChapter((prev) => (prev ? list.find((c) => c.folder === prev.folder) || prev : null));
+      onBridgeAliveRef.current?.();
     } catch (err) {
       if (!mountedRef.current) return;
       const msg = err instanceof Error ? err.message : 'Impossible de contacter le backend local (127.0.0.1:8000).';
@@ -210,15 +215,45 @@ export function useCaptures({ addLog, notify }: UseCapturesOptions) {
     [addLog, notify]
   );
 
+  const upsertCapture = useCallback((capture: CaptureSummary) => {
+    if (!capture || !capture.folder) return;
+    const normalized: CaptureSummary = {
+      ...capture,
+      cover_url: resolveBackendUrl(capture.cover_url),
+    };
+    setCaptures((prev) => {
+      const idx = prev.findIndex((c) => c.folder === normalized.folder);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], ...normalized };
+        return next;
+      }
+      return [normalized, ...prev];
+    });
+    setCapturesError(null);
+    setActiveChapter((prev) =>
+      prev && prev.folder === normalized.folder ? { ...prev, ...normalized } : prev
+    );
+  }, []);
+
+  const removeCaptureLocal = useCallback((folder: string) => {
+    if (!folder) return;
+    setCaptures((prev) => prev.filter((c) => c.folder !== folder));
+    setActiveChapter((prev) => {
+      if (prev?.folder === folder) {
+        setActiveDetail(null);
+        return null;
+      }
+      return prev;
+    });
+  }, []);
+
   const deleteChapter = useCallback(
     async (folder: string) => {
       try {
         await deleteCapture(folder);
-        await refreshCaptures();
-        if (activeChapter?.folder === folder) {
-          setActiveChapter(null);
-          setActiveDetail(null);
-        }
+        removeCaptureLocal(folder);
+        void refreshCaptures();
         addLog('Library', `Chapitre supprimé: ${folder}`, 'warn');
         notify('Chapter removed', 'Deleted capture folder from workspace.', 'info');
       } catch (err) {
@@ -227,7 +262,7 @@ export function useCaptures({ addLog, notify }: UseCapturesOptions) {
         notify('Delete failed', msg, 'error');
       }
     },
-    [activeChapter?.folder, addLog, notify, refreshCaptures]
+    [addLog, notify, refreshCaptures, removeCaptureLocal]
   );
 
   const addChapterToDataset = useCallback(
@@ -284,6 +319,8 @@ export function useCaptures({ addLog, notify }: UseCapturesOptions) {
     refreshGlossaries,
     reloadAll,
     loadChapter,
+    upsertCapture,
+    removeCaptureLocal,
     deleteChapter,
     addChapterToDataset,
     batchOcrChapters,

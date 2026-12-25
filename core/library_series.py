@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 _library_series_lock = threading.Lock()
 _seeded_roots: Set[Tuple[str, str]] = set()
+_registry_cache: Dict[str, Tuple[Tuple[Optional[int], Optional[int]], Dict[str, Dict[str, Any]]]] = {}
 
 _ALLOWED_COVER_EXTS = (".webp", ".jpg", ".jpeg", ".png")
 _ADULT_KEYWORDS_RE = re.compile(
@@ -91,9 +92,23 @@ def _derive_source_url(raw_url: str) -> str:
         return url
 
 
+def _registry_stat_key(path: Path) -> Tuple[Optional[int], Optional[int]]:
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (None, None)
+
+
 def _read_registry_unlocked() -> Dict[str, Dict[str, Any]]:
     path = core_config.LIBRARY_SERIES_PATH
-    if not path.exists():
+    resolved_key = str(path.resolve())
+    stat_key = _registry_stat_key(path)
+    cached = _registry_cache.get(resolved_key)
+    if cached is not None and cached[0] == stat_key:
+        return cached[1]
+    if stat_key == (None, None):
+        _registry_cache[resolved_key] = (stat_key, {})
         return {}
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -106,11 +121,15 @@ def _read_registry_unlocked() -> Dict[str, Dict[str, Any]]:
     for k, v in raw.items():
         if isinstance(k, str) and isinstance(v, dict):
             out[k] = dict(v)
+    _registry_cache[resolved_key] = (stat_key, out)
     return out
 
 
 def _write_registry_unlocked(data: Dict[str, Dict[str, Any]]) -> None:
-    atomic_write_json(core_config.LIBRARY_SERIES_PATH, data)
+    path = core_config.LIBRARY_SERIES_PATH
+    atomic_write_json(path, data)
+    resolved_key = str(path.resolve())
+    _registry_cache[resolved_key] = (_registry_stat_key(path), {k: dict(v) for k, v in data.items()})
 
 
 def cache_series_cover_bytes(
@@ -499,13 +518,6 @@ def get_series_cover_url(series_name: str) -> str:
     clean_name = clean_series_name(series_name)
     if not clean_name or clean_name == "Untitled Series":
         return ""
-    covers_dir = core_config.SERIES_COVERS_DIR
-    stem = safe_segment(clean_name, "series")
-    for ext in _ALLOWED_COVER_EXTS:
-        candidate = covers_dir / f"{stem}{ext}"
-        if candidate.is_file():
-            return f"/api/library/series-cover/{candidate.name}"
-
     key = clean_name.lower().strip()
     with _library_series_lock:
         data = _read_registry_unlocked()
@@ -513,6 +525,13 @@ def get_series_cover_url(series_name: str) -> str:
         local_cover_file = str(entry.get("local_cover_file") or "").strip() if isinstance(entry, dict) else ""
     if local_cover_file and resolve_series_cover_path(local_cover_file) is not None:
         return f"/api/library/series-cover/{local_cover_file}"
+
+    covers_dir = core_config.SERIES_COVERS_DIR
+    stem = safe_segment(clean_name, "series")
+    for ext in _ALLOWED_COVER_EXTS:
+        candidate = covers_dir / f"{stem}{ext}"
+        if candidate.is_file():
+            return f"/api/library/series-cover/{candidate.name}"
     return ""
 
 

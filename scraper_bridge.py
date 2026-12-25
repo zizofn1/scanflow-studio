@@ -1,16 +1,19 @@
 import asyncio
 import os
 import threading
+import time
 from contextlib import asynccontextmanager
 
 import httpx
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 import dataset_manager as dm
+from core import events as live_events
 from core import llama_manager
 from core.config import (
     ARCHIVED_JSON_DIR,
@@ -29,6 +32,92 @@ from core.pipeline_runtime import load_jobs_state, purge_expired_local_images_sy
 from core.reading_state import reconcile_reading_state_with_captures
 from routers import captures, catalog, dataset, gdrive, glossaries, library, pipeline_jobs, reading, settings
 from sites.utils import close_browser, is_browser_warm
+
+
+class _SkipSSEGZipMiddleware:
+    """Apply GZip compression to normal responses while bypassing SSE streams."""
+
+    def __init__(self, app, minimum_size: int = 1000):
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            path = scope.get("path", "")
+            if path == "/api/events" or path.endswith("/stream"):
+                await self.app(scope, receive, send)
+                return
+        await self.gzip(scope, receive, send)
+
+
+_HEALTH_LLAMA_TTL = 5.0
+_HEALTH_CAPTURES_TTL = 10.0
+_HEALTH_STATE: dict = {
+    "llama_online": False,
+    "llama_model": "",
+    "llama_slots": 0,
+    "captures_count": 0,
+    "llama_ts": 0.0,
+    "captures_ts": 0.0,
+}
+
+
+def get_cached_llama_live() -> dict:
+    """Return the latest background-probed llama-server status without blocking."""
+    return {
+        "online": bool(_HEALTH_STATE["llama_online"]),
+        "url": LLAMA_SERVER_URL,
+        "model_path": str(_HEALTH_STATE["llama_model"] or ""),
+        "total_slots": int(_HEALTH_STATE["llama_slots"] or 0),
+        "ts": float(_HEALTH_STATE["llama_ts"] or 0.0),
+    }
+
+
+def _count_captures_sync() -> int:
+    if not CAPTURES_DIR.exists():
+        return 0
+    return sum(1 for d in CAPTURES_DIR.iterdir() if d.is_dir())
+
+
+async def _health_probe_loop() -> None:
+    timeout = httpx.Timeout(connect=0.4, read=0.9, write=0.4, pool=0.4)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        while True:
+            now = time.monotonic()
+            # Probe llama-server every 5s
+            if now - _HEALTH_STATE["llama_ts"] >= _HEALTH_LLAMA_TTL:
+                online = False
+                model = ""
+                slots = 0
+                try:
+                    r = await client.get(f"{LLAMA_SERVER_URL}/health")
+                    if r.status_code == 200:
+                        online = True
+                        try:
+                            pr = await client.get(f"{LLAMA_SERVER_URL}/props")
+                            if pr.status_code == 200:
+                                pdata = pr.json()
+                                model = str(pdata.get("model_path", "") or "")
+                                slots = int(pdata.get("total_slots", 0) or 0)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+                _HEALTH_STATE["llama_online"] = online
+                _HEALTH_STATE["llama_model"] = model
+                _HEALTH_STATE["llama_slots"] = slots
+                _HEALTH_STATE["llama_ts"] = time.monotonic()
+
+            # Refresh captures count every 10s
+            if now - _HEALTH_STATE["captures_ts"] >= _HEALTH_CAPTURES_TTL:
+                try:
+                    cnt = await asyncio.wait_for(asyncio.to_thread(_count_captures_sync), timeout=2.0)
+                    _HEALTH_STATE["captures_count"] = cnt
+                except Exception:
+                    pass
+                _HEALTH_STATE["captures_ts"] = time.monotonic()
+
+            await asyncio.sleep(2.0)
 
 
 @asynccontextmanager
@@ -89,14 +178,18 @@ async def lifespan(app: FastAPI):
                 print(f"[PurgeLoop] Error: {e}")
 
     purge_task = asyncio.create_task(_purge_loop())
+    health_task = asyncio.create_task(_health_probe_loop())
     try:
         yield
     finally:
+        live_events.close_all_subscribers()
+        health_task.cancel()
         purge_task.cancel()
-        try:
-            await purge_task
-        except asyncio.CancelledError:
-            pass
+        for t in (health_task, purge_task):
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
         await close_proxy_client()
         await close_browser()
         try:
@@ -120,77 +213,60 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-_HEALTH_LLAMA_TTL = 5.0
-_HEALTH_CAPTURES_TTL = 10.0
-_HEALTH_LLAMA_CACHE: dict = {"ts": -1e9, "online": False, "model": "", "slots": 0}
-_HEALTH_CAPTURES_CACHE: dict = {"ts": -1e9, "count": 0}
-
-
-def _count_captures_sync() -> int:
-    if not CAPTURES_DIR.exists():
-        return 0
-    return sum(1 for d in CAPTURES_DIR.iterdir() if d.is_dir())
+app.add_middleware(_SkipSSEGZipMiddleware, minimum_size=1000)
 
 
 @app.get("/health")
 @app.get("/api/health")
 async def health_check():
-    import time as _time
-
-    now = _time.monotonic()
-    if now - _HEALTH_LLAMA_CACHE["ts"] >= _HEALTH_LLAMA_TTL:
-        async def _probe_llama():
-            timeout = httpx.Timeout(connect=0.4, read=0.9, write=0.4, pool=0.4)
-            online = False
-            model = ""
-            slots = 0
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                r = await client.get(f"{LLAMA_SERVER_URL}/health")
-                if r.status_code == 200:
-                    online = True
-                    try:
-                        pr = await client.get(f"{LLAMA_SERVER_URL}/props")
-                        if pr.status_code == 200:
-                            pdata = pr.json()
-                            model = str(pdata.get("model_path", "") or "")
-                            slots = int(pdata.get("total_slots", 0) or 0)
-                    except Exception:
-                        pass
-            return online, model, slots
-
-        try:
-            llama_online, llama_model, llama_slots = await asyncio.wait_for(_probe_llama(), timeout=1.5)
-            _HEALTH_LLAMA_CACHE["online"] = llama_online
-            _HEALTH_LLAMA_CACHE["model"] = llama_model
-            _HEALTH_LLAMA_CACHE["slots"] = llama_slots
-        except Exception:
-            _HEALTH_LLAMA_CACHE["online"] = False
-            _HEALTH_LLAMA_CACHE["model"] = ""
-            _HEALTH_LLAMA_CACHE["slots"] = 0
-        finally:
-            _HEALTH_LLAMA_CACHE["ts"] = now
-
-    if now - _HEALTH_CAPTURES_CACHE["ts"] >= _HEALTH_CAPTURES_TTL:
-        try:
-            cnt = await asyncio.wait_for(asyncio.to_thread(_count_captures_sync), timeout=1.0)
-            _HEALTH_CAPTURES_CACHE["count"] = cnt
-        except Exception:
-            pass
-        finally:
-            _HEALTH_CAPTURES_CACHE["ts"] = now
-
     return {
         "status": "ok",
         "version": "3.1-turbo",
         "browser_warm": is_browser_warm(),
-        "llama_online": _HEALTH_LLAMA_CACHE["online"],
+        "llama_online": _HEALTH_STATE["llama_online"],
         "llama_url": LLAMA_SERVER_URL,
-        "llama_model": _HEALTH_LLAMA_CACHE["model"],
-        "llama_slots": _HEALTH_LLAMA_CACHE["slots"],
-        "captures_count": _HEALTH_CAPTURES_CACHE["count"],
+        "llama_model": _HEALTH_STATE["llama_model"],
+        "llama_slots": _HEALTH_STATE["llama_slots"],
+        "captures_count": _HEALTH_STATE["captures_count"],
     }
+
+
+@app.get("/api/events")
+async def stream_live_events(request: Request):
+    """Real-time Server-Sent Events stream for live UI updates across all tabs/devices."""
+    sub = live_events.subscribe(maxsize=64)
+    _loop, q = sub
+
+    async def _gen():
+        try:
+            yield live_events.format_sse_event("connected", {"ok": True})
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    item = await asyncio.wait_for(q.get(), timeout=20.0)
+                except asyncio.TimeoutError:
+                    if await request.is_disconnected():
+                        break
+                    yield ": ping\n\n"
+                    continue
+                if item is None:
+                    break
+                yield live_events.format_sse_event(item["type"], item["data"])
+        except asyncio.CancelledError:
+            pass
+        finally:
+            live_events.unsubscribe(sub)
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
 
 
 app.include_router(captures.router)

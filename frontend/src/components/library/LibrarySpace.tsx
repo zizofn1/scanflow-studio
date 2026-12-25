@@ -3,6 +3,7 @@ import { Cloud, Eye, EyeOff, Lock, Search } from 'lucide-react';
 import type {
   CaptureSummary,
   CatalogTagEntry,
+  GlossaryMode,
   LangCode,
   OpenChapterOptions,
   PersistedLibrarySeries,
@@ -76,13 +77,20 @@ interface LibrarySpaceProps {
   onDeleteChapter: (folder: string) => void | Promise<void>;
   onAddToDataset: (folder: string) => void | Promise<void>;
   onBatchOcr: (folders: string[]) => Promise<void>;
-  onSeriesAutoAll?: (folders: string[], seriesName: string, resume?: boolean) => Promise<void>;
+  onSeriesAutoAll?: (
+    folders: string[],
+    seriesName: string,
+    resume?: boolean,
+    glossaryMode?: GlossaryMode
+  ) => Promise<void>;
   onOpenJobs?: () => void;
   readChapters?: Set<string>;
   onUnmarkChapterRead?: (folder: string) => void;
   onGoToDiscover: () => void;
   onOpenSettings?: () => void;
+  onCaptureImported?: (capture: CaptureSummary) => void;
   onRefreshCaptures?: () => void | Promise<void>;
+  libraryMetaVersion?: number;
   recentReads?: RecentReadItem[];
   onDismissRecentSeries?: (folders: string[]) => void;
   onNotify?: (
@@ -110,7 +118,9 @@ export function LibrarySpace({
   onUnmarkChapterRead,
   onGoToDiscover,
   onOpenSettings,
+  onCaptureImported,
   onRefreshCaptures,
+  libraryMetaVersion = 0,
   recentReads = [],
   onDismissRecentSeries,
   onNotify,
@@ -179,24 +189,7 @@ export function LibrarySpace({
 
   useEffect(() => {
     void refreshLibraryMetadata();
-  }, [captures, refreshLibraryMetadata]);
-
-  useEffect(() => {
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        void refreshLibraryMetadata();
-      }
-    };
-    const onFocus = () => {
-      void refreshLibraryMetadata();
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('focus', onFocus);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('focus', onFocus);
-    };
-  }, [refreshLibraryMetadata]);
+  }, [libraryMetaVersion, refreshLibraryMetadata]);
 
   const handleRemoveFromLibrary = useCallback(
     async (series: SeriesGroup) => {
@@ -269,7 +262,7 @@ export function LibrarySpace({
     return set;
   }, [seriesGroups]);
 
-  // Check online for newer chapters on every hearted (♥) series whenever Library loads or favorites change
+  // Check online for newer chapters on hearted (♥) series (cached 10min & deferred after mount)
   useEffect(() => {
     const favIds = Object.keys(favorites);
     if (favIds.length === 0 || seriesGroups.length === 0) return;
@@ -287,12 +280,38 @@ export function LibrarySpace({
       })
       .filter((x) => x.url);
     if (payload.length === 0) return;
+
+    const CACHE_KEY = 'scanflow_online_updates_cache';
+    const CACHE_TTL_MS = 10 * 60 * 1000;
+    try {
+      const raw = sessionStorage.getItem(CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { ts?: number; data?: Record<string, { online_latest_ch: number; local_max_ch: number; has_new: boolean }> };
+        if (parsed.ts && Date.now() - parsed.ts < CACHE_TTL_MS && parsed.data) {
+          setOnlineUpdates(parsed.data);
+          return;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+
     let alive = true;
-    checkSeriesUpdates(payload).then((upd) => {
-      if (alive && upd) setOnlineUpdates(upd);
-    });
+    const timer = setTimeout(() => {
+      checkSeriesUpdates(payload).then((upd) => {
+        if (alive && upd) {
+          setOnlineUpdates(upd);
+          try {
+            sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data: upd }));
+          } catch {
+            // ignore quota errors
+          }
+        }
+      });
+    }, 2500);
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
   }, [favorites, seriesGroups]);
 
@@ -384,6 +403,7 @@ export function LibrarySpace({
         onSeriesAutoAll={onSeriesAutoAll}
         onOpenJobs={onOpenJobs}
         onUnmarkChapterRead={onUnmarkChapterRead}
+        onCaptureImported={onCaptureImported}
         onRefreshCaptures={async () => {
           await onRefreshCaptures?.();
           await refreshLibraryMetadata();

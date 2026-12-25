@@ -106,7 +106,41 @@ def _compute_restart_required(settings: dict, llama_live: dict) -> bool:
     return profile_mismatch or slots_mismatch
 
 
+_DISK_USAGE_TTL = 60.0
+_disk_usage_cache: Dict[Tuple[str, Any], Tuple[float, Dict[str, Any]]] = {}
+
+
+def _invalidate_disk_usage_cache() -> None:
+    _disk_usage_cache.clear()
+
+
+def _get_cached_disk_usage_sync(purge_after_days: Optional[int] = None) -> Dict[str, Any]:
+    key = (str(CAPTURES_DIR.resolve()), purge_after_days)
+    now = time.monotonic()
+    cached = _disk_usage_cache.get(key)
+    if cached is not None and (now - cached[0]) < _DISK_USAGE_TTL:
+        return dict(cached[1])
+    usage = get_captures_disk_usage_sync(purge_after_days)
+    _disk_usage_cache[key] = (now, usage)
+    return dict(usage)
+
+
 async def _fetch_llama_live() -> dict:
+    try:
+        import scraper_bridge
+
+        cached = scraper_bridge.get_cached_llama_live()
+        if cached.get("ts", 0.0) > 0 and (time.monotonic() - cached["ts"]) < 10.0:
+            model_path = str(cached.get("model_path") or "")
+            return {
+                "online": bool(cached.get("online")),
+                "url": str(cached.get("url") or LLAMA_SERVER_URL),
+                "model_path": model_path,
+                "total_slots": int(cached.get("total_slots") or 0),
+                "detected_profile": detect_profile_from_model_path(model_path),
+            }
+    except Exception:
+        pass
     online = False
     model_path = ""
     total_slots = 0
@@ -142,7 +176,7 @@ async def get_settings_endpoint():
     resolved_ner_cfg = await asyncio.to_thread(resolve_active_ner_config)
     llama_live, disk_usage = await asyncio.gather(
         _fetch_llama_live(),
-        asyncio.to_thread(get_captures_disk_usage_sync, settings["purge_after_days"]),
+        asyncio.to_thread(_get_cached_disk_usage_sync, settings["purge_after_days"]),
     )
     restart_required = _compute_restart_required(settings, llama_live)
     return {
@@ -502,6 +536,9 @@ async def compact_vaults_endpoint(dry_run: bool = Query(default=True)):
 
         if compacted > 0:
             invalidate_captures_cache(None, CAPTURES_DIR)
+            _invalidate_disk_usage_cache()
+            from core.events import publish_event
+            publish_event("captures_changed", {"action": "bulk"})
 
         return {
             "ok": True,
@@ -629,7 +666,10 @@ async def purge_preview_endpoint(days: Optional[int] = Query(default=None, ge=1,
 @router.post("/api/settings/purge-execute")
 async def purge_execute_endpoint(days: Optional[int] = Query(default=None, ge=1, le=365)):
     result = await asyncio.to_thread(purge_expired_local_images_sync, True, days)
+    _invalidate_disk_usage_cache()
     if result.get("count", 0) > 0:
         invalidate_captures_cache(None, CAPTURES_DIR)
-    disk_usage = await asyncio.to_thread(get_captures_disk_usage_sync, days)
+        from core.events import publish_event
+        publish_event("captures_changed", {"action": "bulk"})
+    disk_usage = await asyncio.to_thread(_get_cached_disk_usage_sync, days)
     return {**result, "disk_usage": disk_usage}

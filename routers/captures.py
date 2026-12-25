@@ -29,6 +29,7 @@ import dataset_manager as dm
 import gdrive_sync
 import vault
 from core.captures_cache import get_captures_list, invalidate_captures_cache
+from core.events import publish_event
 from core.categories import normalize_category
 from core.config import CAPTURES_DIR, DEFAULT_UA, THUMBS_CACHE_DIR, VALID_IMG_EXTS
 from core.http_images import fetch_image_bytes_smart, infer_referer
@@ -230,6 +231,7 @@ def receive_capture(payload: CapturePayload):
     except Exception as exc:
         logger.warning("Failed to upsert library series for %s: %s", folder, exc)
     invalidate_captures_cache(folder, CAPTURES_DIR)
+    publish_event("captures_changed", {"action": "updated", "folder": folder})
     return {"ok": True, "folder": folder, "saved": str(out_path), "bytes": len(img_bytes)}
 
 
@@ -440,6 +442,8 @@ async def import_chapter(req: ImportChapterRequest):
         "images_integrity": images_integrity,
         "images_incomplete": not images_integrity["complete"],
     }
+    publish_event("captures_changed", {"action": "added", "folder": folder, "capture": capture_summary})
+    publish_event("library_changed", {"action": "updated"})
     return {
         "ok": True,
         "folder": folder,
@@ -595,6 +599,7 @@ async def reimport_chapter_images(folder: str, req: ReimportChapterImagesRequest
     finally:
         await asyncio.to_thread(shutil.rmtree, staging_dir, True)
 
+    publish_event("captures_changed", {"action": "updated", "folder": target_dir.name})
     return {
         "ok": True,
         "folder": target_dir.name,
@@ -722,6 +727,8 @@ def lock_all_captures():
         except Exception as exc:
             logger.warning("lock_all_captures skipped %s: %s", d.name, exc)
     invalidate_captures_cache(None, CAPTURES_DIR)
+    if count > 0:
+        publish_event("captures_changed", {"action": "bulk"})
     return {"ok": True, "locked_chapters": count}
 
 
@@ -846,7 +853,9 @@ async def reset_capture_pipeline(folder: str):
             status_code=409,
             detail=f"Cannot reset pipeline while job {active_job_id} is active for '{target_dir.name}'",
         )
-    return await asyncio.to_thread(reset_chapter_pipeline_sync, target_dir)
+    res = await asyncio.to_thread(reset_chapter_pipeline_sync, target_dir)
+    publish_event("captures_changed", {"action": "updated", "folder": target_dir.name})
+    return res
 
 
 @router.put("/api/captures/{folder}/category")
@@ -864,6 +873,7 @@ def update_capture_category(folder: str, req: ChapterCategoryUpdateRequest):
         meta["category"] = req.category
         vault.write_json_locked(meta_path, meta)
     invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
+    publish_event("captures_changed", {"action": "updated", "folder": target_dir.name})
     return {"ok": True, "folder": target_dir.name, "category": req.category}
 
 
@@ -878,6 +888,8 @@ def delete_capture(folder: str):
     res = archive_jsons_and_purge_images(target_dir, True)
     remove_reading_state_entry(target_dir.name)
     invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
+    publish_event("captures_changed", {"action": "deleted", "folder": target_dir.name})
+    publish_event("reading_changed", {"folder": target_dir.name})
     return {"ok": True, "deleted": target_dir.name, "archived_jsons": res.get("archived_jsons", [])}
 
 
@@ -905,6 +917,7 @@ def confirm_chapter_read(
                 atomic_write_json(meta_path, meta)
         set_read_override(target_dir.name, is_read=False)
         invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
+        publish_event("captures_changed", {"action": "updated", "folder": target_dir.name})
         return {
             "ok": True,
             "read": False,
@@ -953,6 +966,7 @@ def confirm_chapter_read(
 
     for c_folder in confirmed:
         invalidate_captures_cache(c_folder, CAPTURES_DIR)
+    publish_event("captures_changed", {"action": "updated", "folder": target_dir.name})
     return {
         "ok": True,
         "read": True,
@@ -966,6 +980,7 @@ def purge_expired_captures(force: bool = Query(False)):
     res = purge_expired_local_images_sync(force=force)
     if res.get("count", 0) > 0:
         invalidate_captures_cache(None, CAPTURES_DIR)
+        publish_event("captures_changed", {"action": "bulk"})
     return res
 
 
@@ -1002,6 +1017,7 @@ def update_capture_bubbles(folder: str, req: BubblesUpdateRequest):
                     bubble["edited_by"] = "user"
         atomic_write_json(target_file, req.pages)
     invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
+    publish_event("captures_changed", {"action": "updated", "folder": target_dir.name})
     return {"ok": True, "saved": str(target_file)}
 
 

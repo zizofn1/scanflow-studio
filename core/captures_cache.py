@@ -7,7 +7,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
-_LIST_TTL_SECONDS = 3.0
+_LIST_TTL_SECONDS = 30.0
 _STAT_FILES = (
     "chapter_info.json",
     "ocr_bubbles.json",

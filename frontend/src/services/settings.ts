@@ -21,7 +21,7 @@ import { apiRequest, jsonInit, readTextError } from './http';
 
 export async function checkHealth(signal?: AbortSignal): Promise<HealthStatus> {
   try {
-    const res = await apiRequest('/health', { method: 'GET', signal }, 8000);
+    const res = await apiRequest('/health', { method: 'GET', signal }, 10000);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     return {

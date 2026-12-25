@@ -32,6 +32,7 @@ import { useCaptures } from './hooks/useCaptures';
 import { REQUIRED_EXTENSION_VERSION, useExtensionVersion } from './hooks/useExtensionVersion';
 import { useHealth } from './hooks/useHealth';
 import { useJobs } from './hooks/useJobs';
+import { useLiveEvents } from './hooks/useLiveEvents';
 import { useReadingState } from './hooks/useReadingState';
 import { useToasts } from './hooks/useToasts';
 import { AutoCollectorContext, useAutoCollectorRunner } from './hooks/useAutoCollector';
@@ -197,6 +198,8 @@ export default function App() {
   }, [darkMode]);
 
   const [activeSpace, setActiveSpaceState] = useState<SpaceId>(initialRoute.space);
+  const [visitedSpaces, setVisitedSpaces] = useState<Set<SpaceId>>(() => new Set([initialRoute.space]));
+  const [libraryMetaVersion, setLibraryMetaVersion] = useState(0);
   const [pendingRouteFolder, setPendingRouteFolder] = useState<string | null>(initialRoute.folder);
   const [selectedSeriesId, setSelectedSeriesId] = useState<string | null>(initialRoute.seriesId);
   const [datasetInitialTab, setDatasetInitialTab] = useState<DatasetTab>(
@@ -219,7 +222,7 @@ export default function App() {
   const { toasts, notify, logs, addLog } = useToasts();
   const autoCollector = useAutoCollectorRunner({ onNotify: notify, onLog: addLog });
   const { jobs: bgJobs, runningJobsCount, refreshJobs, cancelJob } = useJobs();
-  const { health, refreshHealth } = useHealth({
+  const { health, refreshHealth, markBridgeOnline } = useHealth({
     onInitialCheck: (h) => {
       if (!h.bridgeOnline) {
         addLog('Bridge', '127.0.0.1:8000 inaccessible — Backend hors ligne.', 'warn');
@@ -246,16 +249,30 @@ export default function App() {
     refreshGlossaries,
     reloadAll,
     loadChapter,
+    upsertCapture,
+    removeCaptureLocal,
     deleteChapter,
     addChapterToDataset,
     batchOcrChapters,
-  } = useCaptures({ addLog, notify });
+  } = useCaptures({ addLog, notify, onBridgeAlive: markBridgeOnline });
   const {
     readingState,
     refreshReadingState,
     saveProgress: saveReadingProgress,
     dismissRecentSeries,
   } = useReadingState({ onBackfilledRead: refreshCaptures });
+
+  // Live SSE updates across all tabs/devices without reloading
+  useLiveEvents({
+    onBridgeAlive: markBridgeOnline,
+    onCaptureUpsert: upsertCapture,
+    onCaptureRemoved: removeCaptureLocal,
+    onRefreshCaptures: refreshCaptures,
+    onLibraryChanged: () => setLibraryMetaVersion((v) => v + 1),
+    onReadingChanged: refreshReadingState,
+    onGlossariesChanged: refreshGlossaries,
+    onJobsChanged: refreshJobs,
+  });
 
   const handleDeleteChapter = useCallback(
     async (folder: string) => {
@@ -265,25 +282,22 @@ export default function App() {
     [deleteChapter, refreshReadingState]
   );
 
-  // Refresh reading state and captures when switching back to this tab/device or focusing window
+  // Throttled catch-up sync when returning to a hidden tab (SSE handles live updates while visible)
   useEffect(() => {
-    const syncBoth = () => {
-      void refreshReadingState();
-      void refreshCaptures();
-    };
+    let lastSync = Date.now();
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        syncBoth();
+        const now = Date.now();
+        if (now - lastSync >= 10000) {
+          lastSync = now;
+          void refreshReadingState();
+          void refreshCaptures();
+        }
       }
     };
-    const onFocus = () => {
-      syncBoth();
-    };
     document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('focus', onFocus);
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('focus', onFocus);
     };
   }, [refreshReadingState, refreshCaptures]);
 
@@ -302,6 +316,13 @@ export default function App() {
 
   const commitSpaceChange = useCallback((space: SpaceId, folder?: string | null, seriesId?: string | null) => {
     setActiveSpaceState(space);
+    setVisitedSpaces((prev) => {
+      const normalized = isCatalogueAlias(space) ? 'browse' : space;
+      if (prev.has(normalized)) return prev;
+      const next = new Set(prev);
+      next.add(normalized);
+      return next;
+    });
     if (typeof window !== 'undefined') {
       const nextPath = spaceToPath(space, folder, seriesId);
       if (window.location.pathname !== nextPath) {
@@ -720,7 +741,7 @@ export default function App() {
               }
             }}
           >
-          {activeSpace === 'library' && (
+          <div className={activeSpace === 'library' ? '' : 'hidden'}>
             <LibrarySpace
               captures={captures}
               localSeriesGroups={seriesGroups}
@@ -740,7 +761,9 @@ export default function App() {
               onBatchOcr={batchOcrChapters}
               readChapters={readChapters}
               onUnmarkChapterRead={unmarkChapterRead}
+              onCaptureImported={upsertCapture}
               onRefreshCaptures={refreshCaptures}
+              libraryMetaVersion={libraryMetaVersion}
               recentReads={readingState.recent_reads}
               onDismissRecentSeries={dismissRecentSeries}
               onSeriesAutoAll={async (folders, seriesName, resume = true, glossaryMode) => {
@@ -770,7 +793,7 @@ export default function App() {
               onOpenSettings={() => setActiveSpace('settings')}
               onNotify={notify}
             />
-          )}
+          </div>
 
           <Suspense
             fallback={
@@ -779,42 +802,47 @@ export default function App() {
               </div>
             }
           >
-          {isCatalogueAlias(activeSpace) && (
-            <BrowseSpace
-              initialTab={
-                activeSpace === 'tagged'
-                  ? 'tagged'
-                  : activeSpace === 'discover'
-                    ? 'discover'
-                    : 'explore'
-              }
-              onTabChange={(tab) =>
-                setActiveSpace(
-                  tab === 'tagged' ? 'tagged' : tab === 'discover' ? 'discover' : 'browse'
-                )
-              }
-              libraryGroups={seriesGroups}
-              onOpenLibrarySeries={(sid) => {
-                setSelectedSeriesId(sid);
-                setActiveSpace('library', null, sid);
-              }}
-              onImportedChapter={async (capture, openNow, autoTranslate) => {
-                await refreshCaptures();
-                if (openNow || autoTranslate) {
-                  handleOpenChapter(capture, Boolean(autoTranslate));
+          {(visitedSpaces.has('browse') || visitedSpaces.has('tagged') || visitedSpaces.has('discover') || isCatalogueAlias(activeSpace)) && (
+            <div className={isCatalogueAlias(activeSpace) ? '' : 'hidden'}>
+              <BrowseSpace
+                initialTab={
+                  activeSpace === 'tagged'
+                    ? 'tagged'
+                    : activeSpace === 'discover'
+                      ? 'discover'
+                      : 'explore'
                 }
-              }}
-              onNotify={notify}
-              onLog={addLog}
-            />
+                onTabChange={(tab) =>
+                  setActiveSpace(
+                    tab === 'tagged' ? 'tagged' : tab === 'discover' ? 'discover' : 'browse'
+                  )
+                }
+                libraryGroups={seriesGroups}
+                onOpenLibrarySeries={(sid) => {
+                  setSelectedSeriesId(sid);
+                  setActiveSpace('library', null, sid);
+                }}
+                onImportedChapter={async (capture, openNow, autoTranslate) => {
+                  upsertCapture(capture);
+                  void refreshCaptures();
+                  if (openNow || autoTranslate) {
+                    handleOpenChapter(capture, Boolean(autoTranslate));
+                  }
+                }}
+                onNotify={notify}
+                onLog={addLog}
+              />
+            </div>
           )}
 
-          {activeSpace === 'jobs' && (
-            <JobsSpace
-              jobs={bgJobs}
-              onRefreshJobs={refreshJobs}
-              onNotify={notify}
-            />
+          {(visitedSpaces.has('jobs') || activeSpace === 'jobs') && (
+            <div className={activeSpace === 'jobs' ? '' : 'hidden'}>
+              <JobsSpace
+                jobs={bgJobs}
+                onRefreshJobs={refreshJobs}
+                onNotify={notify}
+              />
+            </div>
           )}
 
           {activeSpace === 'studio' && (
@@ -849,30 +877,36 @@ export default function App() {
             />
           )}
 
-          {activeSpace === 'glossaries' && (
-            <GlossariesSpace
-              seriesList={glossarySeriesList}
-              captures={captures}
-              pendingDraft={pendingGlossaryDraft}
-              onClearPendingDraft={() => setPendingGlossaryDraft(null)}
-              onRefreshSeriesList={refreshGlossaries}
-              onRefreshJobs={refreshJobs}
-              onNotify={notify}
-              onLog={addLog}
-            />
+          {(visitedSpaces.has('glossaries') || activeSpace === 'glossaries') && (
+            <div className={activeSpace === 'glossaries' ? '' : 'hidden'}>
+              <GlossariesSpace
+                seriesList={glossarySeriesList}
+                captures={captures}
+                pendingDraft={pendingGlossaryDraft}
+                onClearPendingDraft={() => setPendingGlossaryDraft(null)}
+                onRefreshSeriesList={refreshGlossaries}
+                onRefreshJobs={refreshJobs}
+                onNotify={notify}
+                onLog={addLog}
+              />
+            </div>
           )}
 
-          {activeSpace === 'dataset' && (
-            <DatasetSpace initialTab={datasetInitialTab} onNotify={notify} onLog={addLog} />
+          {(visitedSpaces.has('dataset') || activeSpace === 'dataset') && (
+            <div className={activeSpace === 'dataset' ? '' : 'hidden'}>
+              <DatasetSpace initialTab={datasetInitialTab} onNotify={notify} onLog={addLog} />
+            </div>
           )}
 
-          {activeSpace === 'settings' && (
-            <SettingsSpace
-              onNotify={notify}
-              onLog={addLog}
-              onRefreshCaptures={refreshCaptures}
-              onHealthChanged={() => void refreshHealth()}
-            />
+          {(visitedSpaces.has('settings') || activeSpace === 'settings') && (
+            <div className={activeSpace === 'settings' ? '' : 'hidden'}>
+              <SettingsSpace
+                onNotify={notify}
+                onLog={addLog}
+                onRefreshCaptures={refreshCaptures}
+                onHealthChanged={() => void refreshHealth()}
+              />
+            </div>
           )}
           </Suspense>
           </SpaceErrorBoundary>

@@ -106,6 +106,8 @@ def save_glossary(series: str, payload: dict):
         vault.write_json_locked(p, entries)
     else:
         atomic_write_json(p, entries)
+    from core.events import publish_event
+    publish_event("glossaries_changed", {"series": series})
     return {"ok": True, "series": series, "count": len(entries), "private": is_priv}
 
 

@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, HTTPException
 
+from core.events import publish_event
 from core.models import LegacyReadingStateImportRequest, ReadingProgressUpdateRequest
 from core.reading_state import (
     import_legacy_reading_state,
@@ -26,13 +27,15 @@ def put_reading_progress(folder: str, req: ReadingProgressUpdateRequest):
     clean_folder = (folder or "").strip()
     if not clean_folder:
         raise HTTPException(status_code=400, detail="Invalid folder name")
-    return update_reading_progress(
+    res = update_reading_progress(
         folder=clean_folder,
         pct=req.pct,
         series=req.series,
         title=req.title,
         updated_at=req.updated_at,
     )
+    publish_event("reading_changed", {"folder": clean_folder})
+    return res
 
 
 @router.post("/api/reading-state/import")
@@ -57,4 +60,6 @@ def delete_recent_read(folder: str):
     clean_folder = (folder or "").strip()
     if not clean_folder:
         raise HTTPException(status_code=400, detail="Invalid folder name")
-    return remove_recent_read(clean_folder)
+    res = remove_recent_read(clean_folder)
+    publish_event("reading_changed", {"folder": clean_folder})
+    return res

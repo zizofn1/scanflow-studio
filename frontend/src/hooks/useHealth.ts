@@ -26,6 +26,7 @@ export function useHealth(options: UseHealthOptions = {}) {
   const wasOnlineRef = useRef(false);
   const consecutiveFailuresRef = useRef(0);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bridgeOnlineRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -57,12 +58,13 @@ export function useHealth(options: UseHealthOptions = {}) {
       if (!mountedRef.current || controller.signal.aborted) return null;
       if (h.bridgeOnline) {
         wasOnlineRef.current = true;
+        bridgeOnlineRef.current = true;
         consecutiveFailuresRef.current = 0;
         setHealth(h);
         return h;
       }
+      consecutiveFailuresRef.current += 1;
       if (isPoll && wasOnlineRef.current) {
-        consecutiveFailuresRef.current += 1;
         if (consecutiveFailuresRef.current < 3) {
           retryTimerRef.current = setTimeout(() => {
             retryTimerRef.current = null;
@@ -72,8 +74,18 @@ export function useHealth(options: UseHealthOptions = {}) {
           }, 3000);
           return null;
         }
+      } else if (!isPoll && !wasOnlineRef.current && consecutiveFailuresRef.current <= 2) {
+        // Retry quickly on initial boot before showing "Backend hors ligne"
+        retryTimerRef.current = setTimeout(() => {
+          retryTimerRef.current = null;
+          if (mountedRef.current && !document.hidden) {
+            void fetchHealthImpl(false);
+          }
+        }, 1500);
+        return null;
       }
       wasOnlineRef.current = false;
+      bridgeOnlineRef.current = false;
       setHealth(h);
       return h;
     } finally {
@@ -82,6 +94,26 @@ export function useHealth(options: UseHealthOptions = {}) {
         inFlightRef.current = false;
       }
     }
+  }, []);
+
+  const markBridgeOnline = useCallback(() => {
+    wasOnlineRef.current = true;
+    bridgeOnlineRef.current = true;
+    consecutiveFailuresRef.current = 0;
+    if (retryTimerRef.current !== null) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    setHealth((prev) =>
+      prev.bridgeOnline
+        ? prev
+        : {
+            ...prev,
+            online: true,
+            bridgeOnline: true,
+            lastChecked: Date.now(),
+          }
+    );
   }, []);
 
   const refreshHealth = useCallback(async () => {
@@ -107,13 +139,15 @@ export function useHealth(options: UseHealthOptions = {}) {
 
     let interval: ReturnType<typeof setInterval> | null = null;
 
+    const getIntervalMs = () => (bridgeOnlineRef.current ? pollIntervalMs : Math.min(pollIntervalMs, 4000));
+
     const start = () => {
       if (interval !== null || document.hidden) return;
       interval = setInterval(() => {
         if (!document.hidden) {
           void fetchHealthImpl(true);
         }
-      }, pollIntervalMs);
+      }, getIntervalMs());
     };
 
     const stop = () => {
@@ -141,5 +175,5 @@ export function useHealth(options: UseHealthOptions = {}) {
     };
   }, [pollIntervalMs, fetchHealthImpl]);
 
-  return { health, refreshHealth };
+  return { health, refreshHealth, markBridgeOnline };
 }
