@@ -682,9 +682,14 @@ export interface TmCachePurgeResponse {
 
 export interface AvailableNerModel {
   filename: string;
+  label?: string;
+  engine?: 'gliner' | 'gguf';
+  model_key?: string;
   size_mb: number;
   recommended: boolean;
   is_translation_model: boolean;
+  zero_swap?: boolean;
+  langs?: string[];
 }
 
 export interface AppSettings {

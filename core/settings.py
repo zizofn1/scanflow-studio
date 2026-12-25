@@ -19,6 +19,31 @@ SETTINGS_PATH = core_config.SETTINGS_PATH
 MODELS_DIR = Path("models")
 
 VALID_LLM_SLOTS = (2, 4, 6)
+GLINER_NER_PREFIX = "gliner:"
+_GLINER_PRIORITY = ("gliner_large-v2.1", "gliner_medium-v2.1", "gliner_multi-v2.1")
+_GLINER_LABELS: Dict[str, str] = {
+    "gliner_large-v2.1": "GLiNER Large v2.1 (Rapide · 0s swap · EN + Auto-Multi)",
+    "gliner_medium-v2.1": "GLiNER Medium v2.1 (Ultra-rapide · 0s swap)",
+    "gliner_multi-v2.1": "GLiNER Multi v2.1 (Multilingue KR/ZH/EN · 0s swap)",
+}
+
+
+def parse_gliner_ner_value(value: str) -> Optional[str]:
+    """Extract a validated GLiNER model_key from 'gliner:<model_key>', or return None."""
+    raw = str(value or "").strip()
+    if not raw.lower().startswith(GLINER_NER_PREFIX):
+        return None
+    key = raw[len(GLINER_NER_PREFIX):].strip()
+    if not key or "/" in key or "\\" in key or ".." in key or Path(key).name != key:
+        return None
+    try:
+        from gliner_ner.labels import MODEL_REGISTRY
+
+        if key in MODEL_REGISTRY:
+            return key
+    except Exception:
+        return None
+    return None
 
 LLM_PROFILES: Dict[str, Dict[str, Any]] = {
     "turbo": {
@@ -88,7 +113,10 @@ def _sanitize_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
     auto_dataset_drive_offload = bool(auto_offload_raw)
 
     raw_ner = str(raw.get("ner_model") or DEFAULT_SETTINGS["ner_model"]).strip()
-    if (
+    gliner_key = parse_gliner_ner_value(raw_ner)
+    if gliner_key is not None:
+        ner_model = f"{GLINER_NER_PREFIX}{gliner_key}"
+    elif (
         not raw_ner
         or raw_ner.lower() == "auto"
         or "/" in raw_ner
@@ -112,39 +140,134 @@ def _sanitize_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def list_available_ner_models(models_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """Scan models/*.gguf and return metadata for NER glossary model selection."""
+    """List installed GLiNER FP16 ONNX models and models/*.gguf for NER glossary selection."""
     base = Path(models_dir) if models_dir is not None else MODELS_DIR
-    if not base.exists() or not base.is_dir():
-        return []
     out: List[Dict[str, Any]] = []
-    for p in base.glob("*.gguf"):
-        if not p.is_file():
-            continue
-        name = p.name
-        low = name.lower()
-        size_mb = round(p.stat().st_size / (1024 * 1024), 1)
-        recommended = ("qwen3" in low and "4b" in low)
-        is_translation = low.startswith("hy-mt3") or "hy-mt" in low
-        out.append({
-            "filename": name,
-            "size_mb": size_mb,
-            "recommended": recommended,
-            "is_translation_model": is_translation,
-        })
-    out.sort(key=lambda m: (not m["recommended"], m["is_translation_model"], m["filename"].lower()))
+
+    gliner_base = base / "gliner"
+    if gliner_base.exists() and gliner_base.is_dir():
+        try:
+            from gliner_ner.model_manager import list_installed_models
+
+            for m in list_installed_models(base_dir=gliner_base):
+                if not m.get("installed"):
+                    continue
+                key = str(m["model_key"])
+                out.append({
+                    "filename": f"{GLINER_NER_PREFIX}{key}",
+                    "label": _GLINER_LABELS.get(key, f"GLiNER {key} (0s swap)"),
+                    "engine": "gliner",
+                    "model_key": key,
+                    "size_mb": float(m.get("size_mb") or 0.0),
+                    "recommended": key == "gliner_large-v2.1",
+                    "is_translation_model": False,
+                    "zero_swap": True,
+                    "langs": list(m.get("langs") or []),
+                })
+        except Exception:
+            pass
+
+    if base.exists() and base.is_dir():
+        for p in base.glob("*.gguf"):
+            if not p.is_file():
+                continue
+            name = p.name
+            low = name.lower()
+            size_mb = round(p.stat().st_size / (1024 * 1024), 1)
+            recommended = ("qwen3" in low and "4b" in low)
+            is_translation = low.startswith("hy-mt3") or "hy-mt" in low
+            out.append({
+                "filename": name,
+                "engine": "gguf",
+                "size_mb": size_mb,
+                "recommended": recommended,
+                "is_translation_model": is_translation,
+                "zero_swap": False,
+            })
+
+    out.sort(
+        key=lambda m: (
+            0 if m.get("engine") == "gliner" else 1,
+            not m["recommended"],
+            m["is_translation_model"],
+            m["filename"].lower(),
+        )
+    )
     return out
 
 
+def resolve_active_ner_config(models_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """Resolve the active NER backend config ('gliner' or 'gguf') from saved settings."""
+    base = Path(models_dir) if models_dir is not None else MODELS_DIR
+    gliner_base = base / "gliner"
+    selected = str(load_settings().get("ner_model", "auto") or "auto").strip()
+
+    def _gliner_cfg(key: str) -> Optional[Dict[str, Any]]:
+        try:
+            from gliner_ner.model_manager import is_model_installed
+
+            if is_model_installed(key, base_dir=gliner_base):
+                return {
+                    "engine": "gliner",
+                    "model_key": key,
+                    "display_name": f"{GLINER_NER_PREFIX}{key}",
+                    "models_dir": gliner_base,
+                }
+        except Exception:
+            return None
+        return None
+
+    sel_gliner = parse_gliner_ner_value(selected)
+    if sel_gliner is not None:
+        return _gliner_cfg(sel_gliner)
+
+    if selected.lower() == "auto":
+        for cand_key in _GLINER_PRIORITY:
+            cfg = _gliner_cfg(cand_key)
+            if cfg is not None:
+                return cfg
+        from core.llama_manager import find_ner_model_path
+
+        gguf_p = find_ner_model_path(models_dir)
+        if gguf_p is not None:
+            return {
+                "engine": "gguf",
+                "path": Path(gguf_p),
+                "display_name": Path(gguf_p).name,
+            }
+        return None
+
+    from core.llama_manager import find_ner_model_path
+
+    gguf_p = find_ner_model_path(models_dir)
+    if gguf_p is not None:
+        return {
+            "engine": "gguf",
+            "path": Path(gguf_p),
+            "display_name": Path(gguf_p).name,
+        }
+    return None
+
+
 def validate_ner_model_value(value: str, models_dir: Optional[Path] = None) -> str:
-    """Validate ner_model setting value ('auto' or an existing .gguf basename in models/)."""
+    """Validate ner_model setting value ('auto', installed 'gliner:<key>', or existing .gguf basename)."""
     val = str(value or "").strip()
     if not val or val.lower() == "auto":
         return "auto"
+    base = Path(models_dir) if models_dir is not None else MODELS_DIR
+    if val.lower().startswith(GLINER_NER_PREFIX):
+        key = parse_gliner_ner_value(val)
+        if key is None:
+            raise ValueError(f"Modèle GLiNER invalide: {val}")
+        from gliner_ner.model_manager import is_model_installed
+
+        if not is_model_installed(key, base_dir=base / "gliner"):
+            raise ValueError(f"Modèle GLiNER introuvable dans models/gliner/: {key}")
+        return f"{GLINER_NER_PREFIX}{key}"
     if "/" in val or "\\" in val or ".." in val or Path(val).name != val:
         raise ValueError("Nom de modèle NER invalide (chemin interdit).")
     if not val.lower().endswith(".gguf"):
-        raise ValueError("Le modèle NER doit être un fichier .gguf.")
-    base = Path(models_dir) if models_dir is not None else MODELS_DIR
+        raise ValueError("Le modèle NER doit être un fichier .gguf ou un modèle gliner:<nom>.")
     target = base / val
     if not target.exists() or not target.is_file():
         raise ValueError(f"Modèle NER introuvable dans models/: {val}")

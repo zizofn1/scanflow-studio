@@ -135,6 +135,7 @@ _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"```(?:[a-zA-Z0-9_-]+)?\s*(.*?)\s*```", re.DOTALL)
 _BULLET_PREFIX_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 _LEADING_THE_RE = re.compile(r"^the\s+", re.IGNORECASE)
+_CJK_HANGUL_RE = re.compile(r"[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]")
 _BLOCKED_TIER_LINE_RE = re.compile(
     r"\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th))\s+tier\b",
     re.IGNORECASE,
@@ -259,7 +260,12 @@ def clean_bubbles_for_ner(
 
 
 def clean_term(term: str, *, normalize_title_case: bool = True) -> str:
-    t = unicodedata.normalize("NFKD", str(term or "")).encode("ascii", "ignore").decode("ascii")
+    raw = str(term or "")
+    if _CJK_HANGUL_RE.search(raw):
+        t = unicodedata.normalize("NFKC", raw)
+        t = re.sub(r"\s+", " ", t).strip(" .,:;\"'!?()[]{}«»“”‘’【】《》「」。，、；：！？·…")
+        return t
+    t = unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode("ascii")
     t = re.sub(r"\s+", " ", t).strip(" .,:;\"'")
     if normalize_title_case and t:
         small = {"of", "the", "and", "in", "on", "at", "for", "to"}
@@ -318,7 +324,8 @@ def enforce_type_rules(term: str, typ: str, gender: str) -> Tuple[str, str]:
 def is_junk_term(term: str) -> bool:
     tl = term.lower().strip()
     key = normalize_dedupe_key(tl)
-    if not key or len(key) < 3:
+    min_len = 2 if _CJK_HANGUL_RE.search(term) else 3
+    if not key or len(key) < min_len:
         return True
     if len(term.split()) > 6:
         return True
@@ -391,7 +398,8 @@ def sanitize_aliases(
     seen = {tl_key}
     for raw in raw_aliases:
         ac = clean_term(raw, normalize_title_case=False)
-        if not ac or len(ac) < 3:
+        min_ac_len = 2 if _CJK_HANGUL_RE.search(ac) else 3
+        if not ac or len(ac) < min_ac_len:
             continue
         acl = ac.lower()
         ac_key = normalize_dedupe_key(ac)
@@ -445,11 +453,13 @@ def find_entry_key(
         if are_conflicting_of_terms(term, existing):
             continue
 
-        if len(w_new) == len(w_ex) and len(t_key) >= 5 and len(ex_key) >= 5:
+        if len(w_new) == len(w_ex) and len(t_key) >= 6 and len(ex_key) >= 6:
             ex_type = entry.get("type", "title")
             if typ is None or typ == ex_type or {typ, ex_type} <= {"org", "place"}:
                 dist = levenshtein(t_key, ex_key)
-                if dist <= 2 or (dist <= 3 and len(w_new) >= 2 and w_new[0] == w_ex[0] and len(t_key) >= 12):
+                if dist <= 1 or (dist <= 2 and min(len(t_key), len(ex_key)) >= 10) or (
+                    dist <= 3 and len(w_new) >= 2 and w_new[0] == w_ex[0] and min(len(t_key), len(ex_key)) >= 12
+                ):
                     return key
 
         if typ == "character" and entry.get("type") == "character":
@@ -475,10 +485,14 @@ def count_occurrences(variants: List[str], ep_lines: List[str]) -> Tuple[int, st
     clean_vars = sorted({v.strip() for v in variants if v and v.strip()}, key=len, reverse=True)
     if not clean_vars or not ep_lines:
         return 0, ""
-    pattern = re.compile(
-        r"(?<!\w)(?:" + "|".join(_variant_pattern(v) for v in clean_vars) + r")(?!\w)",
-        re.IGNORECASE,
-    )
+    cjk_vars = [v for v in clean_vars if _CJK_HANGUL_RE.search(v)]
+    latin_vars = [v for v in clean_vars if not _CJK_HANGUL_RE.search(v)]
+    parts: List[str] = []
+    if latin_vars:
+        parts.append(r"(?<!\w)(?:" + "|".join(_variant_pattern(v) for v in latin_vars) + r")(?!\w)")
+    if cjk_vars:
+        parts.append(r"(?:" + "|".join(re.escape(v) for v in cjk_vars) + r")")
+    pattern = re.compile("|".join(parts), re.IGNORECASE)
     hits = 0
     first_ctx = ""
     for line in ep_lines:
@@ -937,6 +951,9 @@ def save_series_quarantine(
     return path
 
 
+_AR_STUTTER_RE = re.compile(r"\b([\u0600-\u06FF]{3,})\s+(?:ال)?\1(?:ات)?\b")
+
+
 def _is_valid_arabic_term(ar: str, src_term: str) -> bool:
     if not ar or not ar.strip():
         return False
@@ -946,7 +963,236 @@ def _is_valid_arabic_term(ar: str, src_term: str) -> bool:
         return False
     if tr.has_foreign_leak(ar, src_term):
         return False
+    # Reject transliteration hyphens inside Arabic words (e.g. "أو-جين") and word stutters
+    if re.search(r"[\u0600-\u06FF]-[\u0600-\u06FF]", ar):
+        return False
+    if _AR_STUTTER_RE.search(ar):
+        return False
     return True
+
+
+_LITERARY_FANTASY_AR: Dict[str, str] = {
+    "godfather": "العراب",
+    "triumvirate": "الحكم الثلاثي",
+    "origin": "الأصل",
+    "master knight": "الفارس الأعظم",
+    "tower master": "سيد البرج",
+    "pirate king": "ملك القراصنة",
+    "sea king": "ملك البحر",
+    "divine king": "الملك الإلهي",
+    "bloodborn": "سليل الدم",
+    "seaborn": "أبناء البحر",
+    "dragonborn": "سليل التنين",
+    "primordial grail": "الكأس البدائية",
+    "dark ones": "الكائنات المظلمة",
+}
+
+_NOBLE_PREFIX_AR: List[Tuple[str, str]] = [
+    ("countess", "الكونتيسة"),
+    ("count", "الكونت"),
+    ("viscountess", "الفيكونتيسة"),
+    ("viscount", "الفيكونت"),
+    ("duchess", "الدوقة"),
+    ("duke", "الدوق"),
+    ("baroness", "البارونة"),
+    ("baron", "البارون"),
+    ("marchioness", "الماركيزة"),
+    ("marquess", "الماركيز"),
+    ("marquis", "الماركيز"),
+    ("princess", "الأميرة"),
+    ("prince", "الأمير"),
+    ("empress", "الإمبراطورة"),
+    ("emperor", "الإمبراطور"),
+    ("queen", "الملكة"),
+    ("king", "الملك"),
+    ("archbishop", "رئيس الأساقفة"),
+    ("cardinal", "الكاردينال"),
+    ("saintess", "القديسة"),
+    ("saint", "القديس"),
+    ("lady", "السيدة"),
+    ("lord", "اللورد"),
+    ("sir", "السير"),
+]
+
+_COLOR_AR: Dict[str, str] = {
+    "blue": "الأزرق",
+    "crimson": "القرمزي",
+    "red": "الأحمر",
+    "black": "الأسود",
+    "white": "الأبيض",
+    "silver": "الفضي",
+    "golden": "الذهبي",
+    "gold": "الذهبي",
+    "dark": "المظلم",
+    "great": "العظيم",
+    "violet": "البنفسجي",
+    "azure": "اللازوردي",
+    "emerald": "الزمردي",
+}
+_FANTASY_NOUN_AR: Dict[str, str] = {
+    "tower": "البرج",
+    "moon": "القمر",
+    "sun": "الشمس",
+    "flame": "اللهب",
+    "sea": "البحر",
+    "star": "النجم",
+    "dragon": "التنين",
+}
+
+_OF_PREFIX_AR: List[Tuple[str, str]] = [
+    ("holy kingdom of", "مملكة {x} المقدسة"),
+    ("royal palace of", "قصر {x} الملكي"),
+    ("kingdom of", "مملكة {x}"),
+    ("empire of", "إمبراطورية {x}"),
+    ("capital of", "عاصمة {x}"),
+    ("labyrinth of", "متاهة {x}"),
+    ("archive of", "أرشيف {x}"),
+    ("king of", "ملك {x}"),
+    ("queen of", "ملكة {x}"),
+    ("lord of", "سيد {x}"),
+    ("head of", "زعيم {x}"),
+    ("marquess of", "ماركيز {x}"),
+    ("sin of", "خطيئة {x}"),
+    ("order of", "منظمة {x}"),
+    ("union of", "اتحاد {x}"),
+]
+
+_SUFFIX_TEMPLATE_AR: List[Tuple[str, str]] = [
+    ("family", "آل {x}"),
+    ("kingdom", "مملكة {x}"),
+    ("empire", "إمبراطورية {x}"),
+    ("estate", "إقطاعية {x}"),
+    ("manor", "قصر {x}"),
+    ("palace", "قصر {x}"),
+    ("village", "قرية {x}"),
+    ("labyrinth", "متاهة {x}"),
+    ("guildmaster", "رئيس نقابة {x}"),
+]
+
+
+def _lookup_wave_root_ar(root: str, wave_map: Dict[str, str]) -> Tuple[str, bool]:
+    """Find an already-translated base term (or demonym base like Lartanian -> Lartania) in `wave_map`."""
+    rl = root.strip().lower()
+    if not rl:
+        return "", False
+    for k, v in wave_map.items():
+        if not v:
+            continue
+        kl = k.strip().lower()
+        if kl == rl:
+            return v.strip(), True
+    if rl.endswith("ian") and len(rl) >= 5:
+        base_a = rl[:-3] + "a"
+        base_plain = rl[:-3]
+        for k, v in wave_map.items():
+            if not v:
+                continue
+            kl = k.strip().lower()
+            if kl == base_a or kl == base_plain:
+                return v.strip(), True
+    if rl.endswith("an") and len(rl) >= 5:
+        base_a = rl[:-2] + "a"
+        for k, v in wave_map.items():
+            if not v:
+                continue
+            if k.strip().lower() == base_a:
+                return v.strip(), True
+    return "", False
+
+
+def _resolve_root_ar(
+    root: str,
+    wave_map: Dict[str, str],
+    hy_mt_url: str,
+    client: Optional[httpx.Client],
+) -> Tuple[str, bool]:
+    """Return (arabic_root, had_chain). Translates ONLY the base root via Hy-MT3 if absent."""
+    cached, hit = _lookup_wave_root_ar(root, wave_map)
+    if cached:
+        return cached, hit
+    prompt = tr.build_hy_mt_prompt(root, [], max_ctx_chars=120, glossary=None)
+    ar = _post_hymt_chat(hy_mt_url, prompt, temp=0.0, max_tokens=48, client=client)
+    if _is_valid_arabic_term(ar, root):
+        return ar.strip(), False
+    return "", False
+
+
+def _try_template_arabic_translation(
+    term: str,
+    gender: str,
+    wave_map: Dict[str, str],
+    hy_mt_url: str,
+    client: Optional[httpx.Client],
+) -> Tuple[Optional[str], bool]:
+    """Deterministic Arabic fantasy templates (0 errors, consistent House/Noble/Place/Color naming)."""
+    t_clean = re.sub(r"\s+", " ", str(term or "")).strip()
+    if not t_clean or not ASCII_LETTER_RE.search(t_clean):
+        return None, False
+    tl = normalize_dedupe_key(t_clean)
+
+    # 1. Fixed literary-fantasy terms often mangled by 1.8B models
+    if tl in _LITERARY_FANTASY_AR:
+        return _LITERARY_FANTASY_AR[tl], False
+
+    words = t_clean.split()
+    if len(words) < 2:
+        return None, False
+
+    # 2. Color + Fantasy noun ("Azure Tower" -> "البرج اللازوردي", "Blue Moon" -> "القمر الأزرق")
+    if len(words) == 2:
+        c_ar = _COLOR_AR.get(words[0].lower())
+        n_ar = _FANTASY_NOUN_AR.get(words[1].lower())
+        if c_ar and n_ar:
+            return f"{n_ar} {c_ar}", False
+
+    # 3. "House <X>" -> "آل <X>"
+    if words[0].lower() == "house" and len(words) <= 3:
+        root = " ".join(words[1:])
+        ar_r, chained = _resolve_root_ar(root, wave_map, hy_mt_url, client)
+        if ar_r:
+            return f"آل {ar_r}", chained
+
+    # 4. Noble titles ("Count Palateo" -> "الكونت بالاتيو", respects feminine titles)
+    low0 = words[0].lower()
+    for eng_t, ar_t in _NOBLE_PREFIX_AR:
+        if low0 == eng_t and len(words) <= 3:
+            root = " ".join(words[1:])
+            if root.lower().startswith("of "):
+                break
+            eff_ar_t = ar_t
+            if gender == "F" and eng_t == "count":
+                eff_ar_t = "الكونتيسة"
+            elif gender == "F" and eng_t == "duke":
+                eff_ar_t = "الدوقة"
+            elif gender == "F" and eng_t == "baron":
+                eff_ar_t = "البارونة"
+            elif gender == "F" and eng_t == "viscount":
+                eff_ar_t = "الفيكونتيسة"
+            ar_r, chained = _resolve_root_ar(root, wave_map, hy_mt_url, client)
+            if ar_r:
+                return f"{eff_ar_t} {ar_r}", chained
+
+    # 5. "<Prefix> of <X>" templates
+    for pref, fmt in _OF_PREFIX_AR:
+        if tl.startswith(pref + " "):
+            root = t_clean[len(t_clean) - len(tl) + len(pref) + 1:].strip()
+            root = _LEADING_THE_RE.sub("", root).strip()
+            if root and len(root.split()) <= 3:
+                ar_r, chained = _resolve_root_ar(root, wave_map, hy_mt_url, client)
+                if ar_r:
+                    return fmt.format(x=ar_r), chained
+
+    # 6. "<X> <Suffix>" templates ("Lartanian Labyrinth" -> "متاهة لارتانيا")
+    last_l = words[-1].lower()
+    for suf, fmt in _SUFFIX_TEMPLATE_AR:
+        if last_l == suf and len(words) <= 3:
+            root = _LEADING_THE_RE.sub("", " ".join(words[:-1])).strip()
+            if root:
+                ar_r, chained = _resolve_root_ar(root, wave_map, hy_mt_url, client)
+                if ar_r:
+                    return fmt.format(x=ar_r), chained
+
+    return None, False
 
 
 def _post_hymt_chat(
@@ -1056,17 +1302,25 @@ def translate_promoted_terms(
         client: httpx.Client,
     ) -> Tuple[Dict[str, Any], str, bool]:
         term = entry["term"]
+        gender = str(entry.get("gender") or "N/A")
         ctx = entry.get("context_sentence") or ""
         prev_ctx = [ctx] if ctx else []
         chain_gloss = build_chained_glossary_for_term(term, wave_map)
         had_chain = bool(chain_gloss)
-        prompt = tr.build_hy_mt_prompt(
-            term,
-            prev_ctx,
-            max_ctx_chars=180,
-            glossary=chain_gloss or None,
-        )
         try:
+            # Deterministic fantasy templates first (consistent House/Noble/Place/Color Arabic)
+            tpl_ar, tpl_chained = _try_template_arabic_translation(
+                term, gender, wave_map, hy_mt_url, client
+            )
+            if tpl_ar and _is_valid_arabic_term(tpl_ar, term):
+                return entry, tpl_ar.strip(), (had_chain or tpl_chained)
+
+            prompt = tr.build_hy_mt_prompt(
+                term,
+                prev_ctx,
+                max_ctx_chars=180,
+                glossary=chain_gloss or None,
+            )
             ar = _post_hymt_chat(hy_mt_url, prompt, temp=0.2, max_tokens=64, client=client)
             if not _is_valid_arabic_term(ar, term):
                 prompt_no_ctx = tr.build_hy_mt_prompt(
@@ -1076,6 +1330,18 @@ def translate_promoted_terms(
                     glossary=chain_gloss or None,
                 )
                 ar = _post_hymt_chat(hy_mt_url, prompt_no_ctx, temp=0.0, max_tokens=64, client=client)
+            # Full-name surname consistency guard ("Tonio Palateo" must preserve wave_map["Palateo"])
+            ws = term.split()
+            if (
+                str(entry.get("type") or "").lower() == "character"
+                and len(ws) == 2
+                and _is_valid_arabic_term(ar, term)
+            ):
+                last_ar, last_hit = _lookup_wave_root_ar(ws[1], wave_map)
+                if last_hit and last_ar and last_ar not in ar:
+                    first_ar, _ = _resolve_root_ar(ws[0], wave_map, hy_mt_url, client)
+                    if first_ar and _is_valid_arabic_term(f"{first_ar} {last_ar}", term):
+                        return entry, f"{first_ar} {last_ar}", True
             if _is_valid_arabic_term(ar, term):
                 return entry, ar.strip(), had_chain
             return entry, "", had_chain
@@ -1164,10 +1430,13 @@ def extract_glossary_for_chapters(
     quarantine_dir: Optional[Path] = None,
     hy_mt_url: str = LLAMA_SERVER_URL,
     ensure_hymt: bool = True,
+    ner_config: Optional[Dict[str, Any]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
     progress_cb: Optional[Callable[[str, int, int, str], None]] = None,
 ) -> Dict[str, Any]:
-    """Run full Stage 0 -> Stage 1 (Qwen3-4B) -> Stage 2 (Guards/Quarantine) -> Stage 3 (Hy-MT3)."""
+    """Run Stage 0 -> Stage 1 (GLiNER CPU 0s-swap OR Qwen3-4B) -> Stage 2 -> Stage 3 (Hy-MT3)."""
+    from core.settings import load_settings, resolve_active_ner_config
+
     official_entries, existing_translated = _seed_official_entries(existing_glossary or {})
     candidates = load_series_quarantine(series_slug, quarantine_dir=quarantine_dir)
     initial_keys = set(official_entries.keys())
@@ -1175,51 +1444,143 @@ def extract_glossary_for_chapters(
     total_ch = len(chapter_batches)
     cancelled = False
 
-    def _run_ner_pass(ner_base_url: str) -> None:
-        nonlocal cancelled
-        for idx, (ep_label, raw_bubbles) in enumerate(chapter_batches, start=1):
-            if cancel_check and cancel_check():
-                cancelled = True
-                break
-            if progress_cb is not None:
-                progress_cb("glossary_ner", idx - 1, total_ch, f"NER {idx}/{total_ch}: {ep_label}")
-            ep_lines, pre_stats = clean_bubbles_for_ner(raw_bubbles, lang=lang)
-            if not ep_lines:
-                per_chapter_stats.append({"chapter": ep_label, **pre_stats, "added": 0, "quarantined": 0})
-                continue
-            ep_text = "\n".join(ep_lines)
-            known_terms = [e["term"] for e in official_entries.values()]
-            ner_res = call_qwen3_ner(
-                ner_base_url,
-                ep_label,
-                ep_text,
-                known_terms,
-                series_name=series_slug,
-            )
-            q_stats = apply_quarantine(ep_label, ep_lines, ner_res["result"], official_entries, candidates)
-            per_chapter_stats.append({
-                "chapter": ep_label,
-                **pre_stats,
-                "added": q_stats["added"],
-                "promoted_from_quarantine": q_stats["promoted_from_quarantine"],
-                "quarantined": q_stats["quarantined"],
-                "merged": q_stats["merged"],
-                "dropped": q_stats["dropped"],
-                "elapsed_s": round(ner_res["elapsed_s"], 2),
-                "has_think": ner_res["has_think"],
-                "aborted_loop": bool(ner_res.get("aborted_loop", False)),
-                "predicted_n": int(ner_res.get("predicted_n", 0)),
-            })
-            if progress_cb is not None:
-                progress_cb("glossary_ner", idx, total_ch, f"NER {idx}/{total_ch}: {ep_label}")
+    active_ner = ner_config if ner_config is not None else resolve_active_ner_config()
+    use_gliner = bool(active_ner and active_ner.get("engine") == "gliner")
+    used_engine = "gliner_hymt3" if use_gliner else "qwen3_hymt3"
 
-    run_with_ner_model(_run_ner_pass)
+    # Auto-detect dominant script from actual OCR bubbles (overrides stale chapter_info["lang"])
+    sample_bubbles = [b for _lbl, bs in chapter_batches for b in bs[:30]]
+    if sample_bubbles:
+        try:
+            from gliner_ner.engine import detect_bubbles_lang
+
+            eff_lang = detect_bubbles_lang(sample_bubbles, fallback=lang)
+        except Exception:
+            eff_lang = lang
+    else:
+        eff_lang = lang
+
+    if use_gliner and active_ner is not None:
+        from core.llama_manager import stop_llm, trim_process_memory
+        from gliner_ner import (
+            GlinerConfig,
+            GlinerGlossaryExtractor,
+            consolidate_official_entries,
+            infer_character_genders_cumulative,
+            resolve_model_for_lang,
+        )
+
+        # RAM safety for 7B profile on 15.4 GB laptops; keep Hy-MT3 alive on 1.8B profiles (0s swap!)
+        try:
+            cur_settings = load_settings()
+            if cur_settings.get("llm_profile") == "quality":
+                import psutil
+
+                avail_gb = float(psutil.virtual_memory().available) / float(1024 ** 3)
+                if avail_gb < 2.5:
+                    stop_llm()
+        except Exception:
+            pass
+
+        models_dir_gl = Path(active_ner["models_dir"])
+        eff_model_key = resolve_model_for_lang(str(active_ner["model_key"]), eff_lang, base_dir=models_dir_gl)
+        extractor = GlinerGlossaryExtractor(
+            GlinerConfig(
+                model_key=eff_model_key,
+                model_dir=models_dir_gl / eff_model_key,
+            )
+        )
+        score_acc: Dict[str, float] = {}
+        bw_acc: Dict[str, int] = {}
+        all_lines: List[str] = []
+        try:
+            for idx, (ep_label, raw_bubbles) in enumerate(chapter_batches, start=1):
+                if cancel_check and cancel_check():
+                    cancelled = True
+                    break
+                if progress_cb is not None:
+                    progress_cb("glossary_ner", idx - 1, total_ch, f"GLiNER NER {idx}/{total_ch}: {ep_label}")
+                st = extractor.extract_chapter(
+                    ep_label,
+                    raw_bubbles,
+                    official_entries,
+                    candidates,
+                    lang=eff_lang,
+                    score_accumulator=score_acc,
+                    bw_accumulator=bw_acc,
+                    line_accumulator=all_lines,
+                )
+                st["elapsed_s"] = round(float(st.get("elapsed_ms", 0.0)) / 1000.0, 2)
+                st["engine"] = eff_model_key
+                per_chapter_stats.append(st)
+                if progress_cb is not None:
+                    progress_cb("glossary_ner", idx, total_ch, f"GLiNER NER {idx}/{total_ch}: {ep_label}")
+            if not cancelled:
+                consolidate_official_entries(
+                    official_entries,
+                    lang=eff_lang,
+                    protected_keys=initial_keys,
+                    bubble_width_map=bw_acc,
+                )
+                infer_character_genders_cumulative(
+                    official_entries,
+                    all_lines,
+                    lang=eff_lang,
+                    protected_keys=initial_keys,
+                )
+        finally:
+            extractor.unload()
+            try:
+                trim_process_memory()
+            except Exception:
+                pass
+    else:
+        def _run_ner_pass(ner_base_url: str) -> None:
+            nonlocal cancelled
+            for idx, (ep_label, raw_bubbles) in enumerate(chapter_batches, start=1):
+                if cancel_check and cancel_check():
+                    cancelled = True
+                    break
+                if progress_cb is not None:
+                    progress_cb("glossary_ner", idx - 1, total_ch, f"NER {idx}/{total_ch}: {ep_label}")
+                ep_lines, pre_stats = clean_bubbles_for_ner(raw_bubbles, lang=lang)
+                if not ep_lines:
+                    per_chapter_stats.append({"chapter": ep_label, **pre_stats, "added": 0, "quarantined": 0})
+                    continue
+                ep_text = "\n".join(ep_lines)
+                known_terms = [e["term"] for e in official_entries.values()]
+                ner_res = call_qwen3_ner(
+                    ner_base_url,
+                    ep_label,
+                    ep_text,
+                    known_terms,
+                    series_name=series_slug,
+                )
+                q_stats = apply_quarantine(ep_label, ep_lines, ner_res["result"], official_entries, candidates)
+                per_chapter_stats.append({
+                    "chapter": ep_label,
+                    **pre_stats,
+                    "added": q_stats["added"],
+                    "promoted_from_quarantine": q_stats["promoted_from_quarantine"],
+                    "quarantined": q_stats["quarantined"],
+                    "merged": q_stats["merged"],
+                    "dropped": q_stats["dropped"],
+                    "elapsed_s": round(ner_res["elapsed_s"], 2),
+                    "has_think": ner_res["has_think"],
+                    "aborted_loop": bool(ner_res.get("aborted_loop", False)),
+                    "predicted_n": int(ner_res.get("predicted_n", 0)),
+                })
+                if progress_cb is not None:
+                    progress_cb("glossary_ner", idx, total_ch, f"NER {idx}/{total_ch}: {ep_label}")
+
+        run_with_ner_model(_run_ner_pass)
 
     if persist_quarantine and not cancelled:
         save_series_quarantine(series_slug, candidates, quarantine_dir=quarantine_dir)
 
     if cancelled:
         return {
+            "engine": used_engine,
             "draft_entries": {},
             "quarantined_count": len(candidates),
             "stage3": {"status": "cancelled", "translated": 0, "rejected": 0, "chained_hits": 0},
@@ -1257,6 +1618,7 @@ def extract_glossary_for_chapters(
         }
 
     return {
+        "engine": used_engine,
         "draft_entries": draft_entries,
         "quarantined_count": len(candidates),
         "stage3": stage3_meta,

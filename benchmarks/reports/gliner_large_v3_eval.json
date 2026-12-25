@@ -1,0 +1,579 @@
+{
+  "large_ort_t6": {
+    "model_key": "gliner_large-v2.1",
+    "backend": "ort",
+    "num_threads": 6,
+    "max_chunk_words": 160,
+    "prefilter_lines": false,
+    "load_ms": 3976.7,
+    "rss_delta_mb": 1022.5,
+    "total_elapsed_s": 92.23,
+    "avg_s_per_ep": 9.22,
+    "score": {
+      "core_found": 57,
+      "core_total": 64,
+      "recall_pct": 89.1,
+      "extracted_total": 66,
+      "bonus_matched": 4,
+      "false_positives_count": 2,
+      "precision_pct": 92.4,
+      "gender_correct": 19,
+      "gender_total": 21,
+      "gender_pct": 90.5,
+      "by_category": {
+        "character": {
+          "found": 22,
+          "total": 25
+        },
+        "title": {
+          "found": 10,
+          "total": 11
+        },
+        "org": {
+          "found": 9,
+          "total": 9
+        },
+        "place": {
+          "found": 11,
+          "total": 13
+        },
+        "skill": {
+          "found": 4,
+          "total": 5
+        },
+        "item": {
+          "found": 1,
+          "total": 1
+        }
+      },
+      "missed_by_category": {
+        "character": [
+          "Yuna",
+          "Shelley",
+          "Niacula"
+        ],
+        "title": [
+          "Shadow Goat"
+        ],
+        "place": [
+          "Keirtham",
+          "Kolloni"
+        ],
+        "skill": [
+          "Diffraction Pierce"
+        ]
+      },
+      "false_positives": [
+        "Palateo Estate",
+        "Leigort"
+      ]
+    }
+  },
+  "large_ort_t8": {
+    "model_key": "gliner_large-v2.1",
+    "backend": "ort",
+    "num_threads": 8,
+    "max_chunk_words": 160,
+    "prefilter_lines": false,
+    "load_ms": 3647.5,
+    "rss_delta_mb": 1010.9,
+    "total_elapsed_s": 84.66,
+    "avg_s_per_ep": 8.47,
+    "score": {
+      "core_found": 57,
+      "core_total": 64,
+      "recall_pct": 89.1,
+      "extracted_total": 66,
+      "bonus_matched": 4,
+      "false_positives_count": 2,
+      "precision_pct": 92.4,
+      "gender_correct": 19,
+      "gender_total": 21,
+      "gender_pct": 90.5,
+      "by_category": {
+        "character": {
+          "found": 22,
+          "total": 25
+        },
+        "title": {
+          "found": 10,
+          "total": 11
+        },
+        "org": {
+          "found": 9,
+          "total": 9
+        },
+        "place": {
+          "found": 11,
+          "total": 13
+        },
+        "skill": {
+          "found": 4,
+          "total": 5
+        },
+        "item": {
+          "found": 1,
+          "total": 1
+        }
+      },
+      "missed_by_category": {
+        "character": [
+          "Yuna",
+          "Shelley",
+          "Niacula"
+        ],
+        "title": [
+          "Shadow Goat"
+        ],
+        "place": [
+          "Keirtham",
+          "Kolloni"
+        ],
+        "skill": [
+          "Diffraction Pierce"
+        ]
+      },
+      "false_positives": [
+        "Palateo Estate",
+        "Leigort"
+      ]
+    }
+  },
+  "medium_ort_t6": {
+    "model_key": "gliner_medium-v2.1",
+    "backend": "ort",
+    "num_threads": 6,
+    "max_chunk_words": 160,
+    "prefilter_lines": false,
+    "load_ms": 1643.5,
+    "rss_delta_mb": 505.2,
+    "total_elapsed_s": 31.89,
+    "avg_s_per_ep": 3.19,
+    "score": {
+      "core_found": 52,
+      "core_total": 64,
+      "recall_pct": 81.2,
+      "extracted_total": 61,
+      "bonus_matched": 3,
+      "false_positives_count": 3,
+      "precision_pct": 90.2,
+      "gender_correct": 19,
+      "gender_total": 21,
+      "gender_pct": 90.5,
+      "by_category": {
+        "character": {
+          "found": 22,
+          "total": 25
+        },
+        "title": {
+          "found": 9,
+          "total": 11
+        },
+        "org": {
+          "found": 7,
+          "total": 9
+        },
+        "place": {
+          "found": 10,
+          "total": 13
+        },
+        "skill": {
+          "found": 3,
+          "total": 5
+        },
+        "item": {
+          "found": 1,
+          "total": 1
+        }
+      },
+      "missed_by_category": {
+        "character": [
+          "Yuna",
+          "Shelley",
+          "Niacula"
+        ],
+        "title": [
+          "Bloodborn",
+          "Shadow Goat"
+        ],
+        "org": [
+          "Union of Eastern Kingdoms",
+          "Al Akhlaka"
+        ],
+        "place": [
+          "Psychedelia",
+          "Keirtham",
+          "Kolloni"
+        ],
+        "skill": [
+          "Cobalt Luster",
+          "Diffraction Pierce"
+        ]
+      },
+      "false_positives": [
+        "Palateo Estate",
+        "Leigort Tom",
+        "Scritch"
+      ]
+    }
+  },
+  "blind_lazy_lord_5ch": {
+    "chapters": 5,
+    "total_elapsed_s": 41.86,
+    "avg_s_per_ep": 8.37,
+    "extracted_count": 17,
+    "entries": [
+      {
+        "term": "Farreira Estate",
+        "type": "place",
+        "gender": "N/A",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 01",
+        "hits": 3,
+        "context_sentence": "Farreira estate"
+      },
+      {
+        "term": "Rema",
+        "type": "character",
+        "gender": "F",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 01",
+        "hits": 3,
+        "context_sentence": "The daughter's name was rema. She's very fair."
+      },
+      {
+        "term": "Kiril Farreira",
+        "type": "character",
+        "gender": "F",
+        "aliases": [
+          "Kiril",
+          "Lady Kiril Farreira",
+          "Lady Kiril"
+        ],
+        "first_ep": "LazyLord Ep 01",
+        "hits": 10,
+        "context_sentence": "Especially lady kiril, who's only eleven years old..."
+      },
+      {
+        "term": "Laura",
+        "type": "character",
+        "gender": "F",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 01",
+        "hits": 2,
+        "context_sentence": "Rema gave birth to our beloved daughter, laura."
+      },
+      {
+        "term": "Hayle Kingdom",
+        "type": "place",
+        "gender": "N/A",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 01",
+        "hits": 1,
+        "context_sentence": "Farreira estate, which is located in the southern part of hayle kingdom,"
+      },
+      {
+        "term": "Baron Farreira",
+        "type": "character",
+        "gender": "M",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 01",
+        "hits": 2,
+        "context_sentence": "...the children of baron farreira!"
+      },
+      {
+        "term": "Lord Gyron",
+        "type": "character",
+        "gender": "M",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 02",
+        "hits": 2,
+        "context_sentence": "I bet it's because of young lord gyron."
+      },
+      {
+        "term": "Farreira Family",
+        "type": "org",
+        "gender": "N/A",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 02",
+        "hits": 1,
+        "context_sentence": "Training hall of the farreira family"
+      },
+      {
+        "term": "Airen Farreira",
+        "type": "character",
+        "gender": "M",
+        "aliases": [
+          "Airen",
+          "Lord Airen",
+          "Lord Airen Farreira"
+        ],
+        "first_ep": "LazyLord Ep 03",
+        "hits": 8,
+        "context_sentence": "And airen, don't overwork yourself."
+      },
+      {
+        "term": "Krono Swordsmanship Academy",
+        "type": "org",
+        "gender": "N/A",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 04",
+        "hits": 2,
+        "context_sentence": "Krono swordsmanship academy"
+      },
+      {
+        "term": "Illia Lindsay",
+        "type": "character",
+        "gender": "F",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 04",
+        "hits": 2,
+        "context_sentence": "Of course, the one stands out the most is illia lindsay, the second genius from the lindsay family."
+      },
+      {
+        "term": "Sir Cole Swadey",
+        "type": "character",
+        "gender": "M",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 04",
+        "hits": 1,
+        "context_sentence": "He was recommended by the renowned knight, sir cole swadey."
+      },
+      {
+        "term": "Sir Bran Sommerville",
+        "type": "character",
+        "gender": "M",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 04",
+        "hits": 3,
+        "context_sentence": "I'm here with the recommendation of the wandering knight, sir bran sommerville."
+      },
+      {
+        "term": "Gaveirra Kingdom",
+        "type": "place",
+        "gender": "N/A",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 04",
+        "hits": 1,
+        "context_sentence": "Ahem, this is lord brett lloyd, son of count lloyd, a distinguished family of the gaveirra kingdom."
+      },
+      {
+        "term": "Sir Orlin Jukran",
+        "type": "character",
+        "gender": "M",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 04",
+        "hits": 1,
+        "context_sentence": "Yes... I guess I can tell you that. It's sir orlin jukran--"
+      },
+      {
+        "term": "Karaka",
+        "type": "character",
+        "gender": "N/A",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 05",
+        "hits": 1,
+        "context_sentence": "I'm karaka, one of the instructors who'll be training you from today."
+      },
+      {
+        "term": "Rune Tarhall",
+        "type": "character",
+        "gender": "N/A",
+        "aliases": [],
+        "first_ep": "LazyLord Ep 05",
+        "hits": 1,
+        "context_sentence": "I'm instructor rune tarhall. I'm also in charge of the recovery room."
+      }
+    ]
+  },
+  "blind_veteran_en": {
+    "total_elapsed_s": 2.53,
+    "extracted_count": 0,
+    "entries": []
+  },
+  "multi_kr": {
+    "routed_model": "gliner_multi-v2.1",
+    "load_ms": 2123.6,
+    "samples": [
+      {
+        "series": "생존지상주의",
+        "elapsed_s": 0.51,
+        "extracted_count": 0,
+        "empty_count": 0,
+        "entries": []
+      },
+      {
+        "series": "천재 타자가 강속구를 숨김",
+        "elapsed_s": 0.73,
+        "extracted_count": 4,
+        "empty_count": 0,
+        "entries": [
+          {
+            "term": "강건우",
+            "type": "character",
+            "gender": "N/A",
+            "aliases": [],
+            "first_ep": "천재 타자가 강속구를 숨김",
+            "hits": 3,
+            "context_sentence": "내 이름은 강건우."
+          },
+          {
+            "term": "메이저리그",
+            "type": "org",
+            "gender": "N/A",
+            "aliases": [],
+            "first_ep": "천재 타자가 강속구를 숨김",
+            "hits": 1,
+            "context_sentence": "메이저리그 최고의 투수에게 수여되는 자이 영상 수상."
+          },
+          {
+            "term": "월드시리즈 MVP",
+            "type": "title",
+            "gender": "N/A",
+            "aliases": [],
+            "first_ep": "천재 타자가 강속구를 숨김",
+            "hits": 1,
+            "context_sentence": "리그 MVP, 월드시리즈 MVP"
+          },
+          {
+            "term": "헤드샷",
+            "type": "skill",
+            "gender": "N/A",
+            "aliases": [],
+            "first_ep": "천재 타자가 강속구를 숨김",
+            "hits": 1,
+            "context_sentence": "야!정유리! 헤드샷! 퇴장!!"
+          }
+        ]
+      },
+      {
+        "series": "계속 써도 돈이 쌓임",
+        "elapsed_s": 0.7,
+        "extracted_count": 2,
+        "empty_count": 0,
+        "entries": [
+          {
+            "term": "진호",
+            "type": "character",
+            "gender": "N/A",
+            "aliases": [],
+            "first_ep": "계속 써도 돈이 쌓임",
+            "hits": 3,
+            "context_sentence": "진호는 뭐든 사이좋게 나눠먹에"
+          },
+          {
+            "term": "이정진호",
+            "type": "character",
+            "gender": "N/A",
+            "aliases": [],
+            "first_ep": "계속 써도 돈이 쌓임",
+            "hits": 1,
+            "context_sentence": "흐ㅎ. 제가밀하지 않았습니까 이정진호, 한다면하는 놈입니다."
+          }
+        ]
+      }
+    ]
+  },
+  "multi_zh": {
+    "routed_model": "gliner_multi-v2.1",
+    "load_ms": 2082.8,
+    "samples": [
+      {
+        "series": "A Wimps Tower Strategy Guide",
+        "elapsed_s": 1.01,
+        "extracted_count": 4,
+        "empty_count": 0,
+        "entries": [
+          {
+            "term": "周赫",
+            "type": "character",
+            "gender": "N/A",
+            "aliases": [],
+            "first_ep": "A Wimps Tower Strategy Guide",
+            "hits": 2,
+            "context_sentence": "周赫回來了嗎？快進來~"
+          },
+          {
+            "term": "辛奇",
+            "type": "character",
+            "gender": "N/A",
+            "aliases": [],
+            "first_ep": "A Wimps Tower Strategy Guide",
+            "hits": 2,
+            "context_sentence": "哎呀！連珍貴的辛奇都被打翻了。"
+          },
+          {
+            "term": "民赫",
+            "type": "character",
+            "gender": "N/A",
+            "aliases": [],
+            "first_ep": "A Wimps Tower Strategy Guide",
+            "hits": 1,
+            "context_sentence": "民赫去買豆腐，很快就會回來。"
+          },
+          {
+            "term": "唯唧郎",
+            "type": "character",
+            "gender": "N/A",
+            "aliases": [],
+            "first_ep": "A Wimps Tower Strategy Guide",
+            "hits": 1,
+            "context_sentence": "唯唧郎"
+          }
+        ]
+      },
+      {
+        "series": "野蠻人的奇幻生存記",
+        "elapsed_s": 1.44,
+        "extracted_count": 3,
+        "empty_count": 0,
+        "entries": [
+          {
+            "term": "傭兵集會所",
+            "type": "org",
+            "gender": "N/A",
+            "aliases": [],
+            "first_ep": "野蠻人的奇幻生存記",
+            "hits": 2,
+            "context_sentence": "哦、喔，是有個傭兵集會所…"
+          },
+          {
+            "term": "傭兵社會",
+            "type": "org",
+            "gender": "N/A",
+            "aliases": [],
+            "first_ep": "野蠻人的奇幻生存記",
+            "hits": 1,
+            "context_sentence": "因此，傭兵社會的最底層，既低劣、骯髒，又吵鬧。"
+          },
+          {
+            "term": "羅莎",
+            "type": "character",
+            "gender": "N/A",
+            "aliases": [],
+            "first_ep": "野蠻人的奇幻生存記",
+            "hits": 1,
+            "context_sentence": "羅莎,這次的新人如何?"
+          }
+        ]
+      },
+      {
+        "series": "非官方校園戀人",
+        "elapsed_s": 1.04,
+        "extracted_count": 1,
+        "empty_count": 0,
+        "entries": [
+          {
+            "term": "延恩浩",
+            "type": "character",
+            "gender": "N/A",
+            "aliases": [],
+            "first_ep": "非官方校園戀人",
+            "hits": 1,
+            "context_sentence": "還跟延恩浩…！"
+          }
+        ]
+      }
+    ]
+  }
+}

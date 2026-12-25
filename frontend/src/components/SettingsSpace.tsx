@@ -971,13 +971,20 @@ export function SettingsSpace({
                 resolvedNerModel ? 'bg-emerald-500' : 'bg-amber-500'
               }`}
             />
-            {resolvedNerModel ? `Installé · ${resolvedNerModel}` : 'Aucun modèle NER détecté'}
+            {(() => {
+              if (!resolvedNerModel) return 'Aucun modèle NER détecté';
+              const match = availableNerModels.find((m) => m.filename === resolvedNerModel);
+              if (match?.engine === 'gliner') {
+                return `Actif · ${match.model_key || resolvedNerModel.replace('gliner:', '')} · 0s swap`;
+              }
+              return `Installé · ${resolvedNerModel}`;
+            })()}
           </span>
         </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Chargé à la demande lors de l&apos;extraction Auto-Glossaire — changer de modèle est immédiat et ne nécessite pas de redémarrage serveur.
+            GLiNER tourne sur CPU sans décharger Hy-MT3 (0s de swap) avec routage automatique multilingue (KR/ZH → GLiNER Multi). Changer de modèle est immédiat.
           </p>
           <select
             aria-label="Modèle Glossaire (NER)"
@@ -1011,7 +1018,7 @@ export function SettingsSpace({
             <option value="auto">Auto (recommandé)</option>
             {availableNerModels.map((m) => (
               <option key={m.filename} value={m.filename}>
-                {m.filename} ({formatMb(m.size_mb)})
+                {m.label ? `${m.label} (${formatMb(m.size_mb)})` : `${m.filename} (${formatMb(m.size_mb)})`}
                 {m.recommended ? ' ★' : m.is_translation_model ? ' (Traduction)' : ''}
               </option>
             ))}

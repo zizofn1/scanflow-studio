@@ -471,11 +471,13 @@ def ensure_llm_running(timeout: float = 60.0) -> Dict[str, Any]:
 
 
 def find_ner_model_path(models_dir: Optional[Path] = None) -> Optional[Path]:
-    """Resolve the configured NER model from settings, or auto-discover Qwen3-4B in models/."""
+    """Resolve the configured GGUF NER model from settings, or auto-discover Qwen3-4B in models/."""
     base = Path(models_dir) if models_dir is not None else MODELS_DIR
     if not base.exists() or not base.is_dir():
         return None
     selected = str(load_settings().get("ner_model", "auto") or "auto").strip()
+    if selected.lower().startswith("gliner:"):
+        return None
     if selected.lower() != "auto":
         if "/" in selected or "\\" in selected or ".." in selected:
             logger.warning("Invalid ner_model setting '%s'", selected)
@@ -493,6 +495,13 @@ def find_ner_model_path(models_dir: Optional[Path] = None) -> Optional[Path]:
         if "qwen3" in name_l and "4b" in name_l and cand.is_file():
             return cand
     return None
+
+
+def is_ner_model_available(models_dir: Optional[Path] = None) -> bool:
+    """Return True if any configured/installed NER engine (GLiNER ONNX or GGUF) is available."""
+    from core.settings import resolve_active_ner_config
+
+    return resolve_active_ner_config(models_dir) is not None
 
 
 def _probe_url_health(base_url: str, timeout: float = 1.5) -> bool:

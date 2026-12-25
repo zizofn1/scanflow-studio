@@ -127,7 +127,7 @@ def _read_existing_glossary_sync(series: str, is_priv_site: bool) -> tuple[Path,
 async def auto_generate_glossary(series: str, payload: dict):
     """Extract character names, terms, and gender hints using Qwen3-4B -> Hy-MT3 (or fallback LLM)."""
     from core.glossary_extractor import extract_glossary_for_chapters
-    from core.llama_manager import find_ner_model_path
+    from core.llama_manager import is_ner_model_available
     from core.pipeline.progress import is_any_pipeline_job_active
 
     if is_any_pipeline_job_active():
@@ -172,8 +172,8 @@ async def auto_generate_glossary(series: str, payload: dict):
     p, is_priv, existing, general_keys = await asyncio.to_thread(_read_existing_glossary_sync, series, is_priv_site)
     out_series = f"private:{p.stem}" if is_priv else p.stem
 
-    # Preferred path: two-stage Qwen3-4B NER -> Hy-MT3 chained Arabic translation
-    if find_ner_model_path() is not None:
+    # Preferred path: two-stage GLiNER CPU (0s swap) or Qwen3-4B NER -> Hy-MT3 chained Arabic translation
+    if is_ner_model_available():
         merged_existing: Dict[str, Any] = {}
         if isinstance(existing, dict):
             merged_existing.update(tr.normalize_glossary_dict(existing))
@@ -198,7 +198,7 @@ async def auto_generate_glossary(series: str, payload: dict):
         return {
             "ok": True,
             "draft": True,
-            "engine": "qwen3_hymt3",
+            "engine": ext_res.get("engine") or "qwen3_hymt3",
             "series": out_series,
             "folder": primary_folder,
             "added": len(draft_entries),

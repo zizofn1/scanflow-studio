@@ -6,6 +6,7 @@ The_Patron_Of_Villains_*.json
 glossaries/
 benchmarks/ocr_bench_images/
 benchmarks/ocr_bench_multilang/
+benchmarks/reports/glossary_backups/
 client_secret_*.json
 credentials.json
 token.json

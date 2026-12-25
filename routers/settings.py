@@ -55,6 +55,7 @@ from core.settings import (
     get_profiles_info,
     list_available_ner_models,
     load_settings,
+    resolve_active_ner_config,
     save_settings,
     validate_ner_model_value,
 )
@@ -138,7 +139,7 @@ async def get_settings_endpoint():
     settings = await asyncio.to_thread(load_settings)
     profiles = await asyncio.to_thread(get_profiles_info)
     available_ner_models = await asyncio.to_thread(list_available_ner_models)
-    resolved_ner = await asyncio.to_thread(find_ner_model_path)
+    resolved_ner_cfg = await asyncio.to_thread(resolve_active_ner_config)
     llama_live, disk_usage = await asyncio.gather(
         _fetch_llama_live(),
         asyncio.to_thread(get_captures_disk_usage_sync, settings["purge_after_days"]),
@@ -149,7 +150,7 @@ async def get_settings_endpoint():
         "settings": settings,
         "ner_model": settings["ner_model"],
         "available_ner_models": available_ner_models,
-        "resolved_ner_model": resolved_ner.name if resolved_ner is not None else None,
+        "resolved_ner_model": resolved_ner_cfg["display_name"] if resolved_ner_cfg is not None else None,
         "profiles": profiles,
         "llama_live": llama_live,
         "disk_usage": disk_usage,
@@ -170,7 +171,7 @@ async def update_settings_endpoint(req: SettingsUpdateRequest):
     saved = await asyncio.to_thread(save_settings, updates)
     profiles = await asyncio.to_thread(get_profiles_info)
     available_ner_models = await asyncio.to_thread(list_available_ner_models)
-    resolved_ner = await asyncio.to_thread(find_ner_model_path)
+    resolved_ner_cfg = await asyncio.to_thread(resolve_active_ner_config)
     llama_live, disk_usage = await asyncio.gather(
         _fetch_llama_live(),
         asyncio.to_thread(get_captures_disk_usage_sync, saved["purge_after_days"]),
@@ -181,7 +182,7 @@ async def update_settings_endpoint(req: SettingsUpdateRequest):
         "settings": saved,
         "ner_model": saved["ner_model"],
         "available_ner_models": available_ner_models,
-        "resolved_ner_model": resolved_ner.name if resolved_ner is not None else None,
+        "resolved_ner_model": resolved_ner_cfg["display_name"] if resolved_ner_cfg is not None else None,
         "profiles": profiles,
         "llama_live": llama_live,
         "disk_usage": disk_usage,

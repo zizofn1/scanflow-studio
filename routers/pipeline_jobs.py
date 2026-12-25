@@ -234,11 +234,11 @@ def _spawn_background_glossary_job(
         extract_glossary_for_chapters,
         merge_glossary_entries_preserving_existing,
     )
-    from core.llama_manager import find_ner_model_path
+    from core.llama_manager import is_ner_model_available
     from routers.glossaries import _glossary_file_for, is_private_site
     import vault
 
-    if not folder_names or find_ner_model_path() is None:
+    if not folder_names or not is_ner_model_available():
         return None
 
     valid_dirs: List[Path] = []
@@ -464,7 +464,7 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                     extract_glossary_for_chapters,
                     merge_glossary_entries_preserving_existing,
                 )
-                from core.llama_manager import find_ner_model_path
+                from core.llama_manager import is_ner_model_available
                 from routers.glossaries import _glossary_file_for, is_private_site
                 import vault
 
@@ -505,7 +505,7 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                             )
 
                 # Phase 2: ONE single-swap multi-chapter glossary extraction (ascending order)
-                if not is_job_cancelled(job_id) and find_ner_model_path() is not None:
+                if not is_job_cancelled(job_id) and is_ner_model_available():
                     sorted_dirs = sorted(
                         valid_dirs,
                         key=lambda d: (parse_ch_num_simple("", "", d.name), d.name.lower()),
@@ -525,11 +525,19 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                         if bubbles:
                             chapter_batches.append((d.name, bubbles))
                     if chapter_batches:
+                        from core.settings import resolve_active_ner_config
+
+                        _ner_cfg = resolve_active_ner_config()
+                        _ner_lbl = (
+                            "GLiNER + Hy-MT3"
+                            if (_ner_cfg and _ner_cfg.get("engine") == "gliner")
+                            else "Qwen3-4B + Hy-MT3"
+                        )
                         with _jobs_lock:
                             job["stage"] = "glossary"
                             job["pct"] = 35
                             job["message"] = (
-                                f"Auto-Glossaire batch ({len(chapter_batches)} ch.) — Qwen3-4B + Hy-MT3..."
+                                f"Auto-Glossaire batch ({len(chapter_batches)} ch.) — {_ner_lbl}..."
                             )
 
                         def _run_batch_glossary() -> int:
@@ -798,7 +806,7 @@ async def start_series_glossary_job(req: SeriesGlossaryJobRequest):
         extract_glossary_for_chapters,
         merge_glossary_entries_preserving_existing,
     )
-    from core.llama_manager import find_ner_model_path
+    from core.llama_manager import is_ner_model_available
     from routers.glossaries import _glossary_file_for, is_private_site
     import vault
 
@@ -811,10 +819,10 @@ async def start_series_glossary_job(req: SeriesGlossaryJobRequest):
     if not req.folders:
         raise HTTPException(status_code=400, detail="Aucun chapitre fourni.")
 
-    if find_ner_model_path() is None:
+    if not is_ner_model_available():
         raise HTTPException(
             status_code=400,
-            detail="Modèle NER Qwen3-4B introuvable dans models/. Sélectionnez un modèle dans Paramètres.",
+            detail="Aucun modèle NER installé (GLiNER ou Qwen3-4B). Sélectionnez un modèle dans Paramètres.",
         )
 
     seen_dirs = set()
@@ -1152,14 +1160,22 @@ async def start_pipeline_job(req: PipelineJobRequest):
                         extract_glossary_for_chapters,
                         merge_glossary_entries_preserving_existing,
                     )
-                    from core.llama_manager import find_ner_model_path
+                    from core.llama_manager import is_ner_model_available
                     from routers.glossaries import _glossary_file_for, is_private_site
                     import vault
 
-                    if find_ner_model_path() is not None:
+                    if is_ner_model_available():
+                        from core.settings import resolve_active_ner_config
+
+                        _ner_cfg = resolve_active_ner_config()
+                        _ner_lbl = (
+                            "GLiNER + Hy-MT3"
+                            if (_ner_cfg and _ner_cfg.get("engine") == "gliner")
+                            else "Qwen3-4B + Hy-MT3"
+                        )
                         with _jobs_lock:
                             job["stage"] = "glossary"
-                            job["message"] = "Auto-Glossaire (Qwen3-4B + Hy-MT3)..."
+                            job["message"] = f"Auto-Glossaire ({_ner_lbl})..."
 
                         def _run_auto_glossary_step() -> int:
                             meta = read_capture_json(target_dir / "chapter_info.json", {}) or {}
@@ -1213,7 +1229,7 @@ async def start_pipeline_job(req: PipelineJobRequest):
                     else:
                         with _jobs_lock:
                             job["stage"] = "glossary"
-                            job["message"] = "Auto-Glossaire ignoré (Qwen3-4B absent de models/)"
+                            job["message"] = "Auto-Glossaire ignoré (aucun modèle NER installé)"
 
                 if req.run_translate and not job["cancelled"]:
                     with track_job_step(job, "translate"):
