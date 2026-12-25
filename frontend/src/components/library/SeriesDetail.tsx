@@ -572,7 +572,7 @@ export function SeriesDetail({
                         setSeriesGlossaryMode(nextMode);
                         writeStoredGlossaryMode(nextMode);
                       }}
-                      title="Choisissez quand lancer Auto-Glossaire (GLiNER · 0s swap)"
+                      title="Auto-Glossaire (GLiNER NER + traduction Hy-MT3-7B auto puis retour 1.8B). Laissez sur Off si le glossaire de la série est déjà prêt."
                       className="px-2.5 py-2 rounded-lg border border-indigo-500/30 bg-indigo-500/5 text-indigo-700 dark:text-indigo-300 text-xs font-medium"
                     >
                       <option value="off">Glossaire: Off</option>
@@ -584,7 +584,7 @@ export function SeriesDetail({
                       type="button"
                       disabled={eligibleGlossaryChapters.length === 0 || seriesGlossaryBusy}
                       onClick={() => setConfirmSeriesGlossary(true)}
-                      title="Générer/mettre à jour le glossaire sur toute la série (un seul swap modèle, sans relancer OCR/traduction)"
+                      title="Générer/mettre à jour le glossaire sur toute la série (GLiNER NER + traduction Hy-MT3-7B, sans relancer OCR/traduction)"
                       className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-semibold transition-colors whitespace-nowrap disabled:opacity-50"
                     >
                       <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />

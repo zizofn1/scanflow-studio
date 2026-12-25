@@ -60,10 +60,12 @@ TITLE_NEXT_RE = re.compile(
 
 # Universal webtoon credit / colophon / scanlation watermark detector (zero series-specific strings)
 _CREDIT_ROLE_RE = re.compile(
-    r"\b(?:coloring|color\s*grading|lettering|typesetting|typeset|proofread(?:ing)?|"
-    r"cleaning|redraw(?:ing)?|background|assistant|original\s*story|original\s*work|"
-    r"original\s*novel|adaptation|line\s*art|script|editor|producer|translation|"
-    r"translated\s*by|quality\s*check|qc|pr|tl|ts|rd|cl|sfx\s*redraw|pd|studio|media|copyright)\b",
+    r"\b(?:coloring|color\s*grading|lettering|letterer|typesetting|typesetter|typeset|"
+    r"proofread(?:ing|er)?|cleaning|cleaner|redraw(?:ing|er)?|background|assistant|"
+    r"original\s*story|original\s*work|original\s*novel|adaptation|line\s*art|script|"
+    r"editor|producer|translation|translator|translated\s*by|quality\s*check|raw\s*provider|"
+    r"staff|recruitment|recruiting|check\s*out|read\s*more|also\s*read|new\s*series|"
+    r"recommended|next\s*chapter|qc|pr|tl|ts|rd|cl|sfx\s*redraw|sfx|pd|studio|media|copyright)\b",
     re.IGNORECASE,
 )
 _WATERMARK_URL_RE = re.compile(
@@ -189,7 +191,7 @@ def strip_trailing_credits_block(lines: Sequence[str], *, lang: str = "en") -> L
     n = len(out)
     if n == 0:
         return out
-    tail_start = max(0, n - 8)
+    tail_start = max(0, n - 12)
     cut_at = n
     for i in range(tail_start, n):
         if is_credit_or_meta_line(out[i]):

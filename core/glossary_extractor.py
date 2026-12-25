@@ -1260,14 +1260,13 @@ def translate_promoted_terms(
     existing_translated: Optional[Dict[str, str]] = None,
     hy_mt_url: str = LLAMA_SERVER_URL,
     ensure_running: bool = True,
+    prefer_quality_7b: bool = True,
     max_workers: Optional[int] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
     progress_cb: Optional[Callable[[str, int, int, str], None]] = None,
 ) -> Dict[str, Any]:
     """Stage 3: Dependency-safe parallel wave Hy-MT3 Arabic translation with glossary chaining."""
     t0 = time.perf_counter()
-    if ensure_running:
-        ensure_llm_running()
 
     if max_workers is None:
         try:
@@ -1278,6 +1277,47 @@ def translate_promoted_terms(
     else:
         eff_workers = int(max_workers)
     eff_workers = max(1, min(6, eff_workers))
+
+    swapped_to_7b = False
+    prev_was_online = False
+    prev_profile: Optional[str] = None
+    prev_slots = 0
+    used_profile = "default"
+
+    if ensure_running:
+        if prefer_quality_7b:
+            from core.llama_manager import probe_llama_sync, start_llm, stop_llm
+            from core.settings import load_settings, resolve_model_path
+
+            quality_model = resolve_model_path("quality")
+            if quality_model is not None:
+                used_profile = "quality"
+                prev = probe_llama_sync()
+                prev_was_online = bool(prev.get("online"))
+                prev_profile = prev.get("detected_profile") or None
+                prev_slots = int(prev.get("total_slots") or 0)
+                if not (prev_was_online and prev_profile == "quality"):
+                    if progress_cb is not None:
+                        progress_cb(
+                            "glossary_translate",
+                            0,
+                            len(new_entries),
+                            "Chargement Hy-MT3-7B pour traduction du glossaire...",
+                        )
+                    stop_llm()
+                    start_llm(
+                        profile="quality",
+                        slots=2,
+                        wait_ready=True,
+                        timeout=120.0,
+                        skip_initial_probe=True,
+                    )
+                    swapped_to_7b = True
+                eff_workers = min(eff_workers, 2)
+            else:
+                ensure_llm_running()
+        else:
+            ensure_llm_running()
 
     translated_map: Dict[str, str] = dict(existing_translated or {})
     wave_buckets: Dict[int, List[Dict[str, Any]]] = {1: [], 2: [], 3: [], 4: []}
@@ -1353,36 +1393,97 @@ def translate_promoted_terms(
         max_connections=eff_workers + 2,
         max_keepalive_connections=eff_workers + 2,
     )
-    with httpx.Client(timeout=60.0, limits=limits) as client:
-        for wave in waves:
-            if cancel_check and cancel_check():
-                break
-            wave_translated_map = dict(translated_map)
-            workers = min(eff_workers, len(wave))
-            if workers <= 1:
-                results = [_translate_one(entry, wave_translated_map, client) for entry in wave]
-            else:
-                with ThreadPoolExecutor(max_workers=workers) as pool:
-                    results = list(
-                        pool.map(lambda e: _translate_one(e, wave_translated_map, client), wave)
-                    )
-            for entry, ar_clean, had_chain in results:
-                if had_chain:
-                    chained_hits += 1
-                if ar_clean:
-                    entry["ar"] = ar_clean
-                    translated_map[entry["term"]] = ar_clean
-                    translated += 1
+    try:
+        with httpx.Client(timeout=60.0, limits=limits) as client:
+            # Wave 0: Pre-translate recurring proper-noun roots shared across >= 2 multi-word entries
+            # (Guarantees 100% consistent Arabic surnames like Farreira across Kiril/Airen/Baron/Estate/Family!)
+            standalone_lows = {k.strip().lower() for k in translated_map} | {
+                e["term"].strip().lower() for e in wave_buckets.get(1, [])
+            }
+            root_counts: Dict[str, int] = {}
+            root_canon: Dict[str, str] = {}
+            _nob_set = {t for t, _ in _NOBLE_PREFIX_AR} | {"house"}
+            _suf_set = {"family", "estate", "manor", "palace", "kingdom", "empire", "territory", "village", "labyrinth"}
+            for entry in new_entries.values():
+                ws = entry["term"].split()
+                if len(ws) != 2 or not ASCII_LETTER_RE.search(entry["term"]):
+                    continue
+                w0l, w1l = ws[0].lower(), ws[1].lower()
+                cand_root = ""
+                if w0l in _nob_set:
+                    cand_root = ws[1]
+                elif w1l in _suf_set:
+                    cand_root = ws[0]
+                elif str(entry.get("type") or "").lower() == "character":
+                    cand_root = ws[1]
+                cl = cand_root.strip().lower()
+                if cl and len(cl) >= 4 and cl not in standalone_lows:
+                    root_counts[cl] = root_counts.get(cl, 0) + 1
+                    root_canon.setdefault(cl, cand_root.strip())
+            shared_roots = [root_canon[cl] for cl, cnt in root_counts.items() if cnt >= 2]
+            if shared_roots and not (cancel_check and cancel_check()):
+                def _tr_root(r: str) -> Tuple[str, str]:
+                    try:
+                        ar_r, _ = _resolve_root_ar(r, translated_map, hy_mt_url, client)
+                        return r, ar_r
+                    except Exception:
+                        return r, ""
+
+                if min(eff_workers, len(shared_roots)) <= 1:
+                    root_results = [_tr_root(r) for r in shared_roots]
                 else:
-                    entry["ar"] = ""
-                    rejected += 1
-                done_terms += 1
-            if progress_cb is not None:
-                progress_cb(
-                    "glossary_translate",
-                    done_terms,
-                    total_terms,
-                    f"Traduction glossaire {done_terms}/{total_terms}",
+                    with ThreadPoolExecutor(max_workers=min(eff_workers, len(shared_roots))) as pool:
+                        root_results = list(pool.map(_tr_root, shared_roots))
+                for r_name, r_ar in root_results:
+                    if r_ar:
+                        translated_map[r_name] = r_ar
+
+            for wave in waves:
+                if cancel_check and cancel_check():
+                    break
+                wave_translated_map = dict(translated_map)
+                workers = min(eff_workers, len(wave))
+                if workers <= 1:
+                    results = [_translate_one(entry, wave_translated_map, client) for entry in wave]
+                else:
+                    with ThreadPoolExecutor(max_workers=workers) as pool:
+                        results = list(
+                            pool.map(lambda e: _translate_one(e, wave_translated_map, client), wave)
+                        )
+                for entry, ar_clean, had_chain in results:
+                    if had_chain:
+                        chained_hits += 1
+                    if ar_clean:
+                        entry["ar"] = ar_clean
+                        translated_map[entry["term"]] = ar_clean
+                        translated += 1
+                    else:
+                        entry["ar"] = ""
+                        rejected += 1
+                    done_terms += 1
+                if progress_cb is not None:
+                    progress_cb(
+                        "glossary_translate",
+                        done_terms,
+                        total_terms,
+                        f"Traduction glossaire {done_terms}/{total_terms}",
+                    )
+    finally:
+        if swapped_to_7b:
+            from core.llama_manager import start_llm, stop_llm
+            from core.settings import load_settings
+
+            stop_llm()
+            if prev_was_online:
+                cfg = load_settings()
+                restore_profile = prev_profile or str(cfg.get("llm_profile") or "turbo")
+                restore_slots = prev_slots if prev_slots > 0 else int(cfg.get("llm_slots", 4) or 4)
+                start_llm(
+                    profile=restore_profile,
+                    slots=restore_slots,
+                    wait_ready=True,
+                    timeout=90.0,
+                    skip_initial_probe=True,
                 )
 
     dt = round(time.perf_counter() - t0, 2)
@@ -1392,6 +1493,8 @@ def translate_promoted_terms(
         "rejected": rejected,
         "chained_hits": chained_hits,
         "elapsed_s": dt,
+        "model_profile": used_profile,
+        "swapped_to_7b": swapped_to_7b,
     }
 
 

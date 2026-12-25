@@ -32,7 +32,10 @@ from gliner_ner.engine import normalize_lang_code, word_zipf
 _CJK_HANGUL_RE = re.compile(r"[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]")
 _HANGUL_RE = re.compile(r"[\uAC00-\uD7AF]")
 _KR_PARTICLE_RE = re.compile(
-    r"(?:에서|에게|한테|으로|께서|이랑|이다|입니다|였다|은|는|이|가|을|를|의|에|로|와|과|도|만|께|랑|야|아)$"
+    r"(?:에서부터|이니까|에게서|한테서|에대해|입니다|에서는|에서도|으로는|으로도|이에요|"
+    r"께서|에서|에게|한테|으로|이랑|이다|였다|니까|이나|라도|까지|부터|처럼|만큼|"
+    r"밖에|보다|마저|조차|하고|이며|이고|이야|에요|예요|은|는|이|가|을|를|의|에|"
+    r"로|와|과|도|만|께|랑|야|아|요|들)$"
 )
 _KR_STOPWORDS = frozenset({
     "나", "너", "우리", "그녀", "그것", "이것", "저것", "여기", "저기", "거기",
@@ -99,7 +102,7 @@ _DANGLING_EDGE_RE = re.compile(
     r"^(?:of|in|at|on|for|to|by|and|or)\s+|\s+(?:of|in|at|on|for|to|by|and|or)$",
     re.IGNORECASE,
 )
-_REPEAT_CHAR_4_RE = re.compile(r"(.)\1{3,}", re.IGNORECASE)
+_REPEAT_CHAR_4_RE = re.compile(r"(.)\1{2,}", re.IGNORECASE)
 _VOWEL_RE = re.compile(r"[aeiouyAEIOUY]")
 _CAMEL_TYPO_RE = re.compile(r"^[a-z][A-Z]")
 
@@ -175,6 +178,30 @@ _GENERIC_ROLES_AND_NOUNS = frozenset({
     "doctor", "nurse", "driver", "waiter", "chef", "worker", "employee", "neighbor",
     "roommate", "partner", "lover", "traitor", "savior", "notification", "dick",
     "cock", "pussy", "grab", "lass", "media outlets",
+    # Romanized Asian honorifics & greetings
+    "oppa", "unnie", "unni", "noona", "nuna", "hyung", "hyungnim", "sunbae", "sunbaes",
+    "sunbaenim", "hoobae", "hoobaes", "ajumma", "ahjumma", "ajusshi", "ahjussi",
+    "senpai", "kouhai", "sensei", "oniichan", "oneechan", "daijoubu", "hajimemashite",
+    "arigatou", "gomen", "sumimasen", "kawaii", "sugoi", "nani", "aigoo", "daebak", "jinjja",
+    # Universal English roles, occupations, credits & everyday nouns
+    "hubby", "wifey", "rookie", "rookies", "beggar", "beggars", "comrade", "comrades",
+    "rabbit", "rabbits", "moneymaker", "alpha male", "beta male",
+    "sfx letterer", "korean translator", "english translator", "japanese translator",
+    "chinese translator", "proofreader", "typesetter", "redrawer", "cleaner",
+    "auntie", "cousin", "classmate", "classmates", "colleague", "colleagues",
+    "coworker", "coworkers", "stranger", "strangers", "customer", "customers",
+    "client", "clients", "guest", "guests", "victim", "victims", "suspect", "witness",
+    "detective", "officer", "police", "thief", "bandit", "pirate", "gladiator",
+    "slave", "servant", "maid", "butler", "waitress", "bartender", "cashier", "clerk",
+    "receptionist", "janitor", "mechanic", "engineer", "lawyer", "judge", "mayor",
+    "governor", "senator", "minister", "ambassador", "general", "colonel", "sergeant",
+    "lieutenant", "admiral", "chancellor", "regent", "vassal", "steward", "squire",
+    "paladin", "ranger", "rogue", "cleric", "priest", "priestess", "monk", "nun",
+    "shaman", "druid", "necromancer", "alchemist", "blacksmith", "merchant", "bard",
+    "hunter", "scout", "spy", "gangster", "thug", "bully", "idol", "celebrity",
+    "actor", "actress", "singer", "model", "streamer", "gamer", "hacker", "heroine",
+    "protagonist", "antagonist", "sorcery", "leggings", "souvenirs", "gymnasium",
+    "doily", "investiture", "intermediaries",
     "tier", "first tier", "second tier", "third tier", "fourth tier", "fifth tier",
     "order of knighthood", "holy kingdom", "labyrinthian city", "city of entertainment",
     "criminal empire", "baron of the underworld", "lord of the underworld",
@@ -333,14 +360,77 @@ def is_ocr_gibberish(term: str) -> bool:
     return False
 
 
+_GLUED_FUNC_EXACT = frozenset({
+    "inmy", "onmy", "tomy", "ofmy", "ismy", "atmy", "iamthe", "isthe",
+    "inthe", "onthe", "tothe", "ofthe", "nothe",
+})
+_OCR_CONFUSION_PAIRS: Tuple[Tuple[str, str], ...] = (
+    ("o", "c"), ("c", "o"), ("l", "u"), ("u", "l"), ("l", "i"), ("i", "l"),
+    ("rn", "m"), ("m", "rn"), ("li", "u"), ("g", "q"), ("l", "t"),
+)
+_ZH_PROPER_SUFFIXES = frozenset("塔殿宮宫城國国盟會会宗派門门族家山谷海島岛區区學学系院部司社團团幫帮樓楼閣阁莊庄村鎮镇縣县市省")
+_ZH_MODIFIER_PREFIXES = frozenset("大小熱热冰冷紅红黑白藍蓝綠绿金銀银女男新舊旧好老")
+
+
+def _is_ocr_glued_function_word(wl: str) -> bool:
+    if wl in _GLUED_FUNC_EXACT:
+        return True
+    if len(wl) < 6 or word_zipf(wl, "en") != 0.0:
+        return False
+    m_then = re.match(r"^then([a-z]{4,})$", wl)
+    if m_then:
+        rest = m_then.group(1)
+        if word_zipf(rest, "en") >= 4.0 or (len(rest) >= 5 and word_zipf(rest[1:], "en") >= 4.0):
+            return True
+    m_fn = re.match(r"^(?:is|in|on|to|of|no|my|am|by|at|as|we|he|be)([a-z]{4,})$", wl)
+    if m_fn:
+        rest = m_fn.group(1)
+        if word_zipf(rest, "en") >= 4.3:
+            return True
+        if len(rest) >= 6 and any(
+            word_zipf(rest[:i], "en") >= 4.0 and word_zipf(rest[i:], "en") >= 3.5
+            for i in range(3, len(rest) - 1)
+        ):
+            return True
+    return False
+
+
+def _is_ocr_typo_of_common_word(wl: str) -> bool:
+    if len(wl) < 6 or word_zipf(wl, "en") != 0.0:
+        return False
+    for src, dst in _OCR_CONFUSION_PAIRS:
+        start = 0
+        while True:
+            idx = wl.find(src, start)
+            if idx == -1:
+                break
+            cand = wl[:idx] + dst + wl[idx + len(src):]
+            if cand in _GENERIC_ROLES_AND_NOUNS or word_zipf(cand, "en") >= 4.0:
+                return True
+            start = idx + 1
+    return False
+
+
 def _strip_kr_particle(term: str) -> str:
     t = str(term or "").strip()
-    if not t or " " in t or not _HANGUL_RE.search(t):
+    if not t or not _HANGUL_RE.search(t):
         return t
-    stripped = _KR_PARTICLE_RE.sub("", t)
-    if len(_HANGUL_RE.findall(stripped)) >= 2:
-        return stripped
-    return t
+    parts = t.split()
+    last = parts[-1]
+    # Handle glued Latin+Hangul particle tails like "KBO리그에서충분히" -> "KBO리그"
+    if re.search(r"[A-Za-z]", last) and len(last) >= 8 and "에서" in last:
+        head = last.split("에서", 1)[0]
+        if len(head) >= 3:
+            parts[-1] = head
+            return " ".join(parts)
+    for _ in range(2):
+        stripped = _KR_PARTICLE_RE.sub("", last)
+        if stripped != last and len(_HANGUL_RE.findall(stripped)) >= 2:
+            last = stripped
+        else:
+            break
+    parts[-1] = last
+    return " ".join(parts)
 
 
 def normalize_candidate_term(raw_term: str, *, lang: str = "en") -> str:
@@ -424,11 +514,19 @@ def is_clean_candidate(
         return False
     if is_ocr_gibberish(term):
         return False
-    # Reject OCR-glued "The<common>" / "A<common>" / "An<common>" words ("Thesea", "Thetrue", "Aninvitation", "Asecretmove")
+    # Reject OCR-glued "The<common>" / "A<common>" / "An<common>" / func-word glues, 14+ OOV run-ons & OCR typos of common words
     for w in words:
         wl = re.sub(r"[^a-z]", "", w.lower())
+        if wl in _GLUED_FUNC_EXACT:
+            return False
         if word_zipf(wl, "en") != 0.0:
             continue
+        if len(wl) >= 14:
+            return False
+        if _is_ocr_glued_function_word(wl):
+            return False
+        if len(words) == 1 and _is_ocr_typo_of_common_word(wl):
+            return False
         m_the = re.match(r"^the([a-z]{3,})$", wl)
         if m_the and word_zipf(m_the.group(1), "en") >= 3.5:
             return False
@@ -505,6 +603,24 @@ def passes_confidence_gate(
         zf = word_zipf(term, cjk_lang)
         if zf >= 3.6 and not (typ == "character" and len(term) == 2 and cjk_lang == "kr" and score >= 0.72):
             return False
+        # Chinese compositional subword filter (rejects 公車站, 領地附近, 任務未完成, 大包子, 冰美式)
+        if cjk_lang == "zh" and zf < 3.0 and 3 <= len(term) <= 5:
+            try:
+                from gliner_ner.engine import _T2S
+
+                s = _T2S.convert(term) if _T2S is not None else term
+            except Exception:
+                s = term
+            if s[-1] not in _ZH_PROPER_SUFFIXES:
+                if s[0] in _ZH_MODIFIER_PREFIXES and word_zipf(s[1:], "zh") >= 3.4:
+                    return False
+                if len(s) >= 4 and word_zipf(s[:2], "zh") >= 4.0 and s[2] in "未已不":
+                    return False
+                if any(
+                    word_zipf(s[:i], "zh") >= 3.8 and word_zipf(s[i:], "zh") >= 3.6
+                    for i in range(2, len(s) - 1)
+                ):
+                    return False
         if typ in ("item", "skill", "place"):
             if zf >= 2.8:
                 return False
@@ -524,6 +640,8 @@ def passes_confidence_gate(
 
     # Single word gating
     if len(words) == 1:
+        if typ != "character" and min_z >= 2.0 and re.search(r"(?:ing|ed)$", term.lower()):
+            return False
         if typ == "title" and min_z >= 3.4:
             return min_z < 3.7 and score >= 0.80
         if typ != "character" and min_z >= 3.4:
@@ -1191,20 +1309,25 @@ def consolidate_official_entries(
             target["hits"] = int(target.get("hits", 0)) + int(e.get("hits", 0))
             removed.add(k)
 
-    # 7l. Standalone surname -> unique "<First> <Last>" character ("Greystone" -> "Lavard Greystone")
+    # 7l. Standalone surname or given name -> unique "<First> <Last>" character ("Greystone" -> "Lavard Greystone", "Yura" -> "Han Yura")
     for k in list(official_entries.keys()):
         if k in removed or k in protected:
             continue
         e = official_entries[k]
         term = e["term"].strip()
-        if _CJK_HANGUL_RE.search(term) or " " in term or len(term) < 5:
+        if _CJK_HANGUL_RE.search(term) or " " in term:
+            continue
+        is_char = e.get("type") == "character"
+        if len(term) < (4 if is_char else 5):
             continue
         if e.get("type") == "place":
             continue
         tk = normalize_dedupe_key(term)
         if f"house {tk}" in active_term_map:
             continue
-        cands = [ck for ck in by_last.get(tk, []) if ck != k and ck not in removed]
+        last_cands = [ck for ck in by_last.get(tk, []) if ck != k and ck not in removed]
+        first_cands = [ck for ck in by_first.get(tk, []) if ck != k and ck not in removed] if is_char else []
+        cands = last_cands if len(last_cands) == 1 else (first_cands if len(first_cands) == 1 else [])
         if len(cands) == 1:
             target = official_entries[cands[0]]
             if term not in target.setdefault("aliases", []):
@@ -1362,20 +1485,30 @@ def infer_character_genders_cumulative(
         pat = char_pats[term]
         f_score = 0.0
         m_score = 0.0
+        direct_f = 0.0
+        direct_m = 0.0
         for i, line in enumerate(all_lines):
             if not pat.search(line):
                 continue
             f_hits_local = _FEMALE_STRONG_RE.findall(line)
             m_hits_local = _MALE_STRONG_RE.findall(line)
             if f_hits_local:
-                f_score += 2.5 if len(m_hits_local) == 0 else 0.8
+                inc = 2.5 if len(m_hits_local) == 0 else 0.8
+                f_score += inc
+                direct_f += inc
             if m_hits_local:
-                m_score += 2.5 if len(f_hits_local) == 0 else 0.8
+                inc = 2.5 if len(f_hits_local) == 0 else 0.8
+                m_score += inc
+                direct_m += inc
 
             others_in_line = sum(1 for ot, op in char_pats.items() if ot != term and op.search(line))
             w_self = 1.5 if others_in_line == 0 else 0.4
-            f_score += len(_FEMALE_PRON_RE.findall(line)) * w_self
-            m_score += len(_MALE_PRON_RE.findall(line)) * w_self
+            pf = len(_FEMALE_PRON_RE.findall(line)) * w_self
+            pm = len(_MALE_PRON_RE.findall(line)) * w_self
+            f_score += pf
+            m_score += pm
+            direct_f += pf
+            direct_m += pm
             for j in range(max(0, i - 1), min(n_lines, i + 2)):
                 if j == i:
                     continue
@@ -1383,9 +1516,11 @@ def infer_character_genders_cumulative(
                     f_score += len(_FEMALE_PRON_RE.findall(all_lines[j])) * 0.65
                     m_score += len(_MALE_PRON_RE.findall(all_lines[j])) * 0.65
 
-        if f_score >= 1.5 and f_score >= m_score * 1.4:
+        f_thr = 1.5 if direct_f > 0 else 2.2
+        m_thr = 1.5 if direct_m > 0 else 2.2
+        if f_score >= f_thr and f_score >= m_score * 1.4:
             e["gender"] = "F"
-        elif m_score >= 1.5 and m_score >= f_score * 1.4:
+        elif m_score >= m_thr and m_score >= f_score * 1.4:
             e["gender"] = "M"
         else:
             e["gender"] = "N/A"

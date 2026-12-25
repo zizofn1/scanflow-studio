@@ -435,9 +435,9 @@ export function PipelineBar({
                 onChange={(e) => onChangeGlossaryMode(e.target.value as GlossaryMode)}
                 title={
                   glossaryMode === 'after'
-                    ? 'Lecture instantanée (Streaming) — le glossaire GLiNER tourne en arrière-plan après la traduction pour le chapitre suivant.'
+                    ? 'Lecture instantanée (Streaming) — le glossaire GLiNER tourne en arrière-plan après la traduction, avec traduction auto via Hy-MT3-7B puis retour 1.8B.'
                     : glossaryMode === 'before'
-                      ? 'Qualité batch — extrait le glossaire GLiNER avant la traduction (0s de swap, idéal pour un lot).'
+                      ? 'Qualité batch — extrait le glossaire GLiNER avant la traduction et traduit les nouveaux termes avec Hy-MT3-7B (retour auto 1.8B).'
                       : 'Auto-Glossaire désactivé — utilise uniquement le glossaire existant.'
                 }
                 className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-indigo-500/30 bg-indigo-500/5 text-indigo-700 dark:text-indigo-300"

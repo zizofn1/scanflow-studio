@@ -510,3 +510,227 @@ def test_stage3_deterministic_arabic_templates_and_guards():
     assert ge._is_valid_arabic_term("أو-جين", "Origin") is False
     assert ge._is_valid_arabic_term("تشكيل التشكيلات", "Config") is False
     assert ge._is_valid_arabic_term("الأصل", "Origin") is True
+
+
+def test_six_root_cause_fixes_glues_typos_kr_zh_and_wave0():
+    # 1. 3-repeat-letter SFX & Romanized honorifics & -ing/-ed guard
+    assert is_clean_candidate("Liwaaa", "character", lang="en") is False
+    assert is_clean_candidate("Gonggiii", "character", lang="en") is False
+    assert is_clean_candidate("Oppa", "character", lang="en") is False
+    assert is_clean_candidate("Unnie", "character", lang="en") is False
+    assert is_clean_candidate("Sunbae", "character", lang="en") is False
+    assert is_clean_candidate("Daijoubu", "title", lang="en") is False
+    assert is_clean_candidate("Sfx Letterer", "character", lang="en") is False
+    assert passes_confidence_gate("Throbbing", "skill", 0.90, lang="en") is False
+    assert passes_confidence_gate("Levitated", "skill", 0.90, lang="en") is False
+    assert passes_confidence_gate("Derivation", "skill", 0.90, lang="en") is True
+
+    # 2. OCR function-word glues & 14+ OOV run-ons (sparing Allon!)
+    assert is_clean_candidate("Isthere", "title", lang="en") is False
+    assert is_clean_candidate("Isthereno", "title", lang="en") is False
+    assert is_clean_candidate("Inmy College", "title", lang="en") is False
+    assert is_clean_candidate("IAmthe Strongest", "title", lang="en") is False
+    assert is_clean_candidate("Thenideleted", "org", lang="en") is False
+    assert is_clean_candidate("Rabbitpantythief", "character", lang="en") is False
+    assert is_clean_candidate("Allon", "character", lang="en") is True
+
+    # 3. Single-char OCR typo of common word (sparing Palateo & Farreira!)
+    assert is_clean_candidate("Oommander", "character", lang="en") is False
+    assert is_clean_candidate("Alntie", "character", lang="en") is False
+    assert is_clean_candidate("Slnbae", "character", lang="en") is False
+    assert is_clean_candidate("Stadilim", "place", lang="en") is False
+    assert is_clean_candidate("Palateo", "character", lang="en") is True
+    assert is_clean_candidate("Farreira", "character", lang="en") is True
+
+    # 4. Multi-word & multi-syllable Korean particle stripping + Latin+Hangul tail
+    assert normalize_candidate_term("카르만 대륙이니까", lang="kr") == "카르만 대륙"
+    assert normalize_candidate_term("촌촌에게서", lang="kr") == "촌촌"
+    assert normalize_candidate_term("군대요", lang="kr") == "군대"
+    assert normalize_candidate_term("KBO리그에서충분히", lang="kr") == "KBO리그"
+
+    # 5. Chinese compositional subword filter (reject everyday compounds, keep proper names)
+    assert passes_confidence_gate("大包子", "item", 0.85, lang="zh") is False
+    assert passes_confidence_gate("冰美式", "item", 0.85, lang="zh") is False
+    assert passes_confidence_gate("領地附近", "place", 0.85, lang="zh") is False
+    assert passes_confidence_gate("任務未完成", "skill", 0.85, lang="zh") is False
+    assert passes_confidence_gate("殘酷刺客公會", "org", 0.85, lang="zh") is True
+    assert passes_confidence_gate("阿卡夏家族", "org", 0.85, lang="zh") is True
+    assert passes_confidence_gate("黑之塔", "place", 0.85, lang="zh") is True
+    assert passes_confidence_gate("碎星錘", "item", 0.85, lang="zh") is True
+
+    # 6. 4-char given-name folding (Yura -> Han Yura, Yuko -> Ogura Yuko)
+    off = {
+        "yura": {"term": "Yura", "type": "character", "gender": "F", "aliases": [], "hits": 2},
+        "han yura": {"term": "Han Yura", "type": "character", "gender": "F", "aliases": [], "hits": 3},
+        "yuko": {"term": "Yuko", "type": "character", "gender": "F", "aliases": [], "hits": 2},
+        "ogura yuko": {"term": "Ogura Yuko", "type": "character", "gender": "F", "aliases": [], "hits": 3},
+    }
+    consolidate_official_entries(off, lang="en")
+    assert "yura" not in off and "han yura" in off
+    assert "yuko" not in off and "ogura yuko" in off
+
+    # 7. Stage 3 Wave-0 shared-root pre-translation (Kiril & Airen share identical surname)
+    class _FakeResp:
+        def __init__(self, txt):
+            self._txt = txt
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": self._txt}}]}
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, url, json=None):
+            p = json["messages"][0]["content"]
+            if "Farreira" in p and "Kiril" not in p and "Airen" not in p:
+                return _FakeResp("فاريرا")
+            if "Kiril Farreira" in p:
+                return _FakeResp("كيريل فارييرا")  # intentional drift -> Wave-0 guard fixes it!
+            if "Airen Farreira" in p:
+                return _FakeResp("آيرين فاريرا")
+            if "Kiril" in p:
+                return _FakeResp("كيريل")
+            return _FakeResp("فاريرا")
+
+    orig_client = ge.httpx.Client
+    ge.httpx.Client = _FakeClient  # type: ignore[assignment]
+    try:
+        entries = {
+            "kiril farreira": {"term": "Kiril Farreira", "type": "character", "gender": "F"},
+            "airen farreira": {"term": "Airen Farreira", "type": "character", "gender": "M"},
+        }
+        ge.translate_promoted_terms(entries, ensure_running=False, max_workers=1)
+        assert entries["kiril farreira"]["ar"] == "كيريل فاريرا"
+        assert entries["airen farreira"]["ar"] == "آيرين فاريرا"
+    finally:
+        ge.httpx.Client = orig_client  # type: ignore[assignment]
+
+
+# ---------------------------------------------------------------------------
+# 7. Stage 3 mandatory Hy-MT3-7B auto-swap & restore tests
+# ---------------------------------------------------------------------------
+
+
+def test_stage3_auto_swaps_to_7b_and_restores_turbo(tmp_path, monkeypatch):
+    calls: list[tuple] = []
+    dummy_7b = tmp_path / "Hy-MT3-7B.gguf"
+
+    monkeypatch.setattr(core_settings, "resolve_model_path", lambda prof: dummy_7b if prof == "quality" else None)
+    monkeypatch.setattr(
+        llama_manager,
+        "probe_llama_sync",
+        lambda: {"online": True, "detected_profile": "turbo", "total_slots": 4},
+    )
+    monkeypatch.setattr(llama_manager, "stop_llm", lambda: calls.append(("stop",)))
+    monkeypatch.setattr(
+        llama_manager,
+        "start_llm",
+        lambda **kw: calls.append(("start", kw.get("profile"), kw.get("slots"))),
+    )
+    monkeypatch.setattr(ge, "_post_hymt_chat", lambda *a, **kw: "أكاديمية كرونو")
+
+    entries = {"krono academy": {"term": "Krono Academy", "type": "org", "gender": "N/A"}}
+    meta = ge.translate_promoted_terms(entries, ensure_running=True, max_workers=4)
+
+    assert meta["model_profile"] == "quality"
+    assert meta["swapped_to_7b"] is True
+    assert entries["krono academy"]["ar"] == "أكاديمية كرونو"
+    assert calls == [
+        ("stop",),
+        ("start", "quality", 2),
+        ("stop",),
+        ("start", "turbo", 4),
+    ]
+
+
+def test_stage3_restores_turbo_even_on_error(tmp_path, monkeypatch):
+    calls: list[tuple] = []
+    dummy_7b = tmp_path / "Hy-MT3-7B.gguf"
+
+    monkeypatch.setattr(core_settings, "resolve_model_path", lambda prof: dummy_7b if prof == "quality" else None)
+    monkeypatch.setattr(
+        llama_manager,
+        "probe_llama_sync",
+        lambda: {"online": True, "detected_profile": "turbo", "total_slots": 4},
+    )
+    monkeypatch.setattr(llama_manager, "stop_llm", lambda: calls.append(("stop",)))
+    monkeypatch.setattr(
+        llama_manager,
+        "start_llm",
+        lambda **kw: calls.append(("start", kw.get("profile"), kw.get("slots"))),
+    )
+
+    class _ExplodingClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            raise RuntimeError("boom inside client")
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(ge.httpx, "Client", _ExplodingClient)
+
+    entries = {"krono": {"term": "Krono", "type": "character", "gender": "M"}}
+    try:
+        ge.translate_promoted_terms(entries, ensure_running=True, max_workers=4)
+        raise AssertionError("Expected RuntimeError")
+    except RuntimeError as exc:
+        assert "boom inside client" in str(exc)
+
+    assert calls == [
+        ("stop",),
+        ("start", "quality", 2),
+        ("stop",),
+        ("start", "turbo", 4),
+    ]
+
+
+def test_stage3_no_swap_when_7b_already_running(tmp_path, monkeypatch):
+    calls: list[tuple] = []
+    dummy_7b = tmp_path / "Hy-MT3-7B.gguf"
+
+    monkeypatch.setattr(core_settings, "resolve_model_path", lambda prof: dummy_7b if prof == "quality" else None)
+    monkeypatch.setattr(
+        llama_manager,
+        "probe_llama_sync",
+        lambda: {"online": True, "detected_profile": "quality", "total_slots": 2},
+    )
+    monkeypatch.setattr(llama_manager, "stop_llm", lambda: calls.append(("stop",)))
+    monkeypatch.setattr(llama_manager, "start_llm", lambda **kw: calls.append(("start", kw)))
+    monkeypatch.setattr(ge, "_post_hymt_chat", lambda *a, **kw: "كرونو")
+
+    entries = {"krono": {"term": "Krono", "type": "character", "gender": "M"}}
+    meta = ge.translate_promoted_terms(entries, ensure_running=True, max_workers=4)
+
+    assert meta["model_profile"] == "quality"
+    assert meta["swapped_to_7b"] is False
+    assert calls == []
+
+
+def test_stage3_fallback_when_7b_not_installed(monkeypatch):
+    calls: list[str] = []
+
+    monkeypatch.setattr(core_settings, "resolve_model_path", lambda prof: None)
+    monkeypatch.setattr(ge, "ensure_llm_running", lambda: calls.append("ensure_llm_running"))
+    monkeypatch.setattr(llama_manager, "stop_llm", lambda: calls.append("stop"))
+    monkeypatch.setattr(llama_manager, "start_llm", lambda **kw: calls.append("start"))
+    monkeypatch.setattr(ge, "_post_hymt_chat", lambda *a, **kw: "كرونو")
+
+    entries = {"krono": {"term": "Krono", "type": "character", "gender": "M"}}
+    meta = ge.translate_promoted_terms(entries, ensure_running=True, max_workers=4)
+
+    assert meta["model_profile"] == "default"
+    assert meta["swapped_to_7b"] is False
+    assert calls == ["ensure_llm_running"]
