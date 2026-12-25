@@ -435,9 +435,9 @@ export function PipelineBar({
                 onChange={(e) => onChangeGlossaryMode(e.target.value as GlossaryMode)}
                 title={
                   glossaryMode === 'after'
-                    ? 'Lecture instantanée (Streaming) — le glossaire Qwen3-4B tourne en arrière-plan après la traduction pour le chapitre suivant.'
+                    ? 'Lecture instantanée (Streaming) — le glossaire GLiNER tourne en arrière-plan après la traduction pour le chapitre suivant.'
                     : glossaryMode === 'before'
-                      ? 'Qualité batch — extrait le glossaire Qwen3-4B avant la traduction (plus lent, idéal pour un lot).'
+                      ? 'Qualité batch — extrait le glossaire GLiNER avant la traduction (0s de swap, idéal pour un lot).'
                       : 'Auto-Glossaire désactivé — utilise uniquement le glossaire existant.'
                 }
                 className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-indigo-500/30 bg-indigo-500/5 text-indigo-700 dark:text-indigo-300"

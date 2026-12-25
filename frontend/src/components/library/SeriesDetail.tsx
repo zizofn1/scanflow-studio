@@ -572,7 +572,7 @@ export function SeriesDetail({
                         setSeriesGlossaryMode(nextMode);
                         writeStoredGlossaryMode(nextMode);
                       }}
-                      title="Choisissez quand lancer Auto-Glossaire (Qwen3-4B)"
+                      title="Choisissez quand lancer Auto-Glossaire (GLiNER · 0s swap)"
                       className="px-2.5 py-2 rounded-lg border border-indigo-500/30 bg-indigo-500/5 text-indigo-700 dark:text-indigo-300 text-xs font-medium"
                     >
                       <option value="off">Glossaire: Off</option>
@@ -1349,7 +1349,7 @@ export function SeriesDetail({
           <ConfirmDialog
             open={confirmSeriesGlossary}
             title="Auto-Glossaire (Toute la série)"
-            description={`Analyser ${eligibleForDialog.length} chapitre(s) déjà OCR'd/traduits en un seul swap modèle (Qwen3-4B → Hy-MT3). L'OCR et la traduction ne seront PAS relancés, et les entrées existantes de votre glossaire seront strictement préservées.`}
+            description={`Analyser ${eligibleForDialog.length} chapitre(s) déjà OCR'd/traduits (GLiNER CPU · 0s swap → Hy-MT3). L'OCR et la traduction ne seront PAS relancés, et les entrées existantes de votre glossaire seront strictement préservées.`}
             confirmLabel={`Lancer (${eligibleForDialog.length} ch.)`}
             variant="default"
             busy={seriesGlossaryBusy}
