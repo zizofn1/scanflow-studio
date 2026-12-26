@@ -7,9 +7,11 @@ if (!window.__WEBTOON_SNAP_V2__) {
   let pickerCleanup = null;
   let scrollAbortRequested = false;
 
-  const JUNK_URL_RE = /(logo|avatar|icon|favicon|banner|discord|patreon|ko-fi|kofi|paypal|facebook|twitter|ads|doubleclick|googlesyndication|gravatar|emoji|spinner|loading|loader|placeholder|bg_transparency|blank\.gif|pixel\.gif|1x1|comment|\/covers?\/|cover\.mihumh\.top)/i;
+  const JUNK_URL_RE = /(logo|avatar|icon|favicon|banner|discord|patreon|ko-fi|kofi|paypal|facebook|twitter|(?:^|[/?._-])ads(?:[/?._-]|$)|doubleclick|googlesyndication|gravatar|emoji|spinner|loading|loader|placeholder|bg_transparency|blank\.gif|pixel\.gif|1x1|comment|\/covers?\/|cover\.mihumh\.top)/i;
 
   const READER_SELECTORS = [
+    '.rpage-page__img',                  // comix.li React reader
+    '.rpage-main__inner img',            // comix.li long-strip reader
     '.reading-content img',              // Madara WP
     '#readerarea img',                   // MangaThemesia
     '.container-chapter-reader img',     // MangaBox / MangaKakalot
@@ -469,6 +471,7 @@ if (!window.__WEBTOON_SNAP_V2__) {
     'PING',
     'STOP_CAPTURE',
     'SCAN_PAGE',
+    'SCROLL_STEP_AND_SCAN',
     'SCROLL_AND_LOAD_IMAGES',
     'START_PICKER',
     'FETCH_IMAGE_IN_TAB',
@@ -496,6 +499,61 @@ if (!window.__WEBTOON_SNAP_V2__) {
 
       if (msg.type === 'SCAN_PAGE') {
         sendResponse(scanChapterMedia());
+        return;
+      }
+
+      if (msg.type === 'SCROLL_STEP_AND_SCAN') {
+        const phase = msg.phase || 'step';
+        if (phase === 'init') {
+          scrollAbortRequested = false;
+          forceEagerLoadImages();
+          const scriptUrls = extractFromScripts().filter((u) => !JUNK_URL_RE.test(u));
+          if (scriptUrls.length >= 3) {
+            const canvases = Array.from(document.querySelectorAll('canvas')).filter((cv) => {
+              const r = cv.getBoundingClientRect();
+              return Math.max(cv.width, r.width) >= 280 && Math.max(cv.height, r.height) >= 180;
+            });
+            sendResponse({
+              ok: true,
+              fastPath: true,
+              scan: buildScanResult(scriptUrls, canvases.length, 'script-json')
+            });
+            return;
+          }
+          activeScrollContainer = findScrollContainer();
+          sendResponse({
+            ok: true,
+            fastPath: false,
+            ...getScrollMetrics(),
+            scan: scanChapterMedia()
+          });
+          return;
+        }
+        if (phase === 'step') {
+          const m = getScrollMetrics();
+          const inc = Math.max(Math.floor(m.vh * 1.5), 1400);
+          const nextY = Math.min(m.scrollY + inc, Math.max(0, m.scrollHeight - m.vh));
+          scrollToY(nextY);
+          forceEagerLoadImages();
+          try {
+            (activeScrollContainer || window).dispatchEvent(new Event('scroll', { bubbles: true }));
+          } catch {}
+          sendResponse({
+            ok: true,
+            ...getScrollMetrics(),
+            scan: scanChapterMedia()
+          });
+          return;
+        }
+        if (phase === 'finish') {
+          forceEagerLoadImages();
+          const finalScan = scanChapterMedia();
+          scrollToY(0);
+          activeScrollContainer = null;
+          sendResponse({ ok: true, scan: finalScan });
+          return;
+        }
+        sendResponse({ ok: false, error: `Unknown phase: ${phase}` });
         return;
       }
 

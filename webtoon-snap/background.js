@@ -820,6 +820,550 @@ async function captureBackgroundScreenshot(tabId, folder, config) {
   }
 }
 
+// --- MAIN-world React Reader Extractor & SW-Driven Scroll ---
+function extractMainWorldReaderImagesFunc() {
+  const IMG_EXT_RE = /\.(webp|jpg|jpeg|png|avif|gif)(\?|#|$)/i;
+  // Chapter page URLs from .rpage-page fibers / curChId-matched QueryCache are guaranteed chapter pages
+  // (opaque base64/alphanumeric tokens can accidentally contain substrings like "1x1", "icon", "logo").
+  const resolveUrl = (raw) => {
+    if (!raw || typeof raw !== 'string') return null;
+    const t = raw.trim();
+    if (!t || !/^https?:\/\//i.test(t)) return null;
+    return t;
+  };
+  const pickUrlFromPageObj = (obj) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    let fallback = null;
+    const vals = Object.values(obj);
+    for (let i = 0; i < vals.length; i++) {
+      const u = resolveUrl(vals[i]);
+      if (!u) continue;
+      if (IMG_EXT_RE.test(u)) return u;
+      if (!fallback) fallback = u;
+    }
+    return fallback;
+  };
+  const isDomOrGlobal = (v) => {
+    if (!v || typeof v !== 'object') return false;
+    if (typeof window !== 'undefined' && v === window) return true;
+    if (typeof document !== 'undefined' && v === document) return true;
+    if (typeof Node !== 'undefined' && v instanceof Node) return true;
+    if (typeof v.nodeType === 'number' && typeof v.nodeName === 'string') return true;
+    return false;
+  };
+  const getFiber = (el) => {
+    if (!el || typeof el !== 'object') return null;
+    const key = Object.keys(el).find(
+      (k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')
+    );
+    return key ? el[key] : null;
+  };
+  const findPageInFiber = (el) => {
+    let fiber = getFiber(el);
+    for (let depth = 0; fiber && depth < 6; depth++) {
+      const pageProp = fiber.memoizedProps && fiber.memoizedProps.page;
+      if (pageProp && typeof pageProp === 'object') {
+        const u = pickUrlFromPageObj(pageProp);
+        if (u) return u;
+      }
+      fiber = fiber.return;
+    }
+    return null;
+  };
+  const dedupe = (arr) => {
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < arr.length; i++) {
+      const u = arr[i];
+      if (u && !seen.has(u)) {
+        seen.add(u);
+        out.push(u);
+      }
+    }
+    return out;
+  };
+
+  // Require .rpage-page to be mounted before scanning QueryCache or fibers
+  // (avoids short-circuiting on manga metadata / cover URLs while /api/v1/chapters/{id} is still loading)
+  const containers = Array.from(document.querySelectorAll('.rpage-page:not(.rpage-page--empty)'));
+  if (containers.length === 0) {
+    return {
+      ok: false,
+      totalContainers: 0,
+      images: [],
+      source: 'waiting-rpage',
+      title: document.title || 'chapter',
+      url: location.href
+    };
+  }
+
+  // Strict chapter-page shape check matching comix.li ZD(H): { Bz, uu, D8, ... }
+  // Always requires a valid non-junk https?:// URL AND at least 2 positive finite numbers >= 100 (width & height)
+  const pickChapterPageUrl = (obj) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    let url = null;
+    let fallback = null;
+    let dimCount = 0;
+    const vals = Object.values(obj);
+    for (let i = 0; i < vals.length; i++) {
+      const v = vals[i];
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 100) {
+        dimCount += 1;
+      } else if (typeof v === 'string') {
+        const u = resolveUrl(v);
+        if (u) {
+          if (IMG_EXT_RE.test(u)) url = url || u;
+          else if (!fallback) fallback = u;
+        }
+      }
+    }
+    const chosen = url || fallback;
+    return (chosen && dimCount >= 2) ? chosen : null;
+  };
+
+  // Extract flat page URL array from either s/ya ([pageObj, ...]) or ua ([{ Hh:'pages', P6:[pageObj,...] }, ...])
+  const tryExtractFromArray = (arr) => {
+    if (!Array.isArray(arr) || arr.length < 2) return null;
+    const direct = [];
+    for (let i = 0; i < arr.length; i++) {
+      const item = arr[i];
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const u = pickChapterPageUrl(item);
+        if (u) direct.push(u);
+      }
+    }
+    if (direct.length >= 2) {
+      const uDirect = dedupe(direct);
+      if (uDirect.length >= 2) return uDirect;
+    }
+    // Check nested slide/view objects (e.g. ua = [{ Hh: 'pages', P6: [pageObj, ...] }, ...])
+    const flattened = [];
+    for (let i = 0; i < arr.length; i++) {
+      const item = arr[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const vals = Object.values(item);
+      for (let j = 0; j < vals.length; j++) {
+        const sub = vals[j];
+        if (!Array.isArray(sub) || sub.length === 0) continue;
+        for (let k = 0; k < sub.length; k++) {
+          const u = pickChapterPageUrl(sub[k]);
+          if (u) flattened.push(u);
+        }
+      }
+    }
+    if (flattened.length >= 2) {
+      const uFlat = dedupe(flattened);
+      if (uFlat.length >= 2) return uFlat;
+    }
+    return null;
+  };
+
+  const chIdMatch = (typeof location !== 'undefined' && location.pathname || '').match(/\/(\d+)-chapter/i);
+  const curChId = chIdMatch ? chIdMatch[1] : null;
+
+  let bestFiberUrls = [];
+  let bestMatchedQueryUrls = [];
+  let foundQueryClient = false;
+  const seenClients = new WeakSet();
+
+  const considerUrls = (urls, target) => {
+    if (!urls || urls.length < 2) return;
+    if (target === 'matchedQuery') {
+      if (urls.length > bestMatchedQueryUrls.length) bestMatchedQueryUrls = urls;
+    } else if (target === 'fiber') {
+      if (urls.length > bestFiberUrls.length) bestFiberUrls = urls;
+    }
+  };
+
+  const scanValue = (val, depth, visited, target = 'fiber') => {
+    if (depth > 6 || !val || typeof val !== 'object') return;
+    if (typeof val === 'function' || isDomOrGlobal(val)) return;
+    if (typeof val.getQueryCache === 'function') {
+      extractFromQueryClient(val);
+      return;
+    }
+    if (visited.has(val)) return;
+    visited.add(val);
+
+    if (Array.isArray(val)) {
+      considerUrls(tryExtractFromArray(val), target);
+      // Unwrap React useMemo tuples [memoValue, deps] and short wrapper arrays
+      if (val.length <= 25) {
+        for (let i = 0; i < val.length; i++) {
+          scanValue(val[i], depth + 1, visited, target);
+        }
+      }
+      return;
+    }
+
+    const keys = Object.keys(val);
+    const limit = Math.min(keys.length, 80);
+    for (let i = 0; i < limit; i++) {
+      const k = keys[i];
+      // Skip fiber links to avoid walking the entire React tree
+      if (k === 'return' || k === 'child' || k === 'sibling' || k === 'alternate' || k === 'stateNode' || k === '_owner' || k === 'children') {
+        continue;
+      }
+      scanValue(val[k], depth + 1, visited, target);
+    }
+  };
+
+  const extractFromQueryClient = (client) => {
+    if (!client || typeof client !== 'object' || typeof client.getQueryCache !== 'function') return;
+    if (seenClients.has(client)) return;
+    seenClients.add(client);
+    foundQueryClient = true;
+    try {
+      const cache = client.getQueryCache();
+      if (!cache || typeof cache.getAll !== 'function') return;
+      const queries = cache.getAll();
+      if (!Array.isArray(queries)) return;
+      for (let i = 0; i < queries.length; i++) {
+        const q = queries[i];
+        const data = q && q.state && q.state.data;
+        if (!data || typeof data !== 'object') continue;
+        let keyStr = '';
+        try { keyStr = JSON.stringify(q.queryKey || ''); } catch {}
+        if (!curChId || !keyStr.includes(curChId)) continue;
+        const qVisited = new WeakSet();
+        scanValue(data, 0, qVisited, 'matchedQuery');
+      }
+    } catch {}
+  };
+
+  // 1. Detect expectedTotal from mounted .rpage-page / .rpage-slide fiber props
+  const slides = Array.from(document.querySelectorAll('.rpage-slide'));
+  let expectedTotal = containers.length;
+
+  const totalProbeEls = [...containers.slice(0, 3), ...slides.slice(0, 3)];
+  for (let i = 0; i < totalProbeEls.length; i++) {
+    let fiber = getFiber(totalProbeEls[i]);
+    for (let depth = 0; fiber && depth < 6; depth++) {
+      const p = fiber.memoizedProps;
+      if (p && typeof p === 'object') {
+        const t = Number(p.total || p.totalPages || 0);
+        if (Number.isFinite(t) && t > expectedTotal) expectedTotal = t;
+      }
+      fiber = fiber.return;
+    }
+  }
+
+  // 2. Scan reader root fibers (.rpage-main, .rpage-swiper, .rpage-main__inner, first .rpage-page, #root/#app/main)
+  const rootCandidates = [
+    document.querySelector('.rpage-main'),
+    document.querySelector('.rpage-swiper'),
+    document.querySelector('.rpage-main__inner'),
+    containers[0] || null,
+    document.querySelector('#root, #app, main')
+  ].filter(Boolean);
+
+  const visited = new WeakSet();
+  const seenFibers = new WeakSet();
+  for (let r = 0; r < rootCandidates.length; r++) {
+    let fiber = getFiber(rootCandidates[r]);
+    for (let depth = 0; fiber && depth < 80; depth++) {
+      if (seenFibers.has(fiber)) break;
+      seenFibers.add(fiber);
+
+      const mp = fiber.memoizedProps;
+      if (mp && typeof mp === 'object') {
+        if (mp.client && typeof mp.client.getQueryCache === 'function') {
+          extractFromQueryClient(mp.client);
+        }
+        if (mp.value && typeof mp.value.getQueryCache === 'function') {
+          extractFromQueryClient(mp.value);
+        }
+        scanValue(mp, 0, visited, 'fiber');
+      }
+
+      let st = fiber.memoizedState;
+      for (let sDepth = 0; st && sDepth < 400; sDepth++) {
+        if (st.memoizedState !== undefined) {
+          scanValue(st.memoizedState, 0, visited, 'fiber');
+        }
+        st = st.next;
+      }
+
+      fiber = fiber.return;
+    }
+  }
+
+  // 3. Also collect URLs from mounted .rpage-page elements sorted by data-page
+  let rpageUrls = [];
+  let resolvedContainerCount = 0;
+  if (containers.length >= 1) {
+    const indexed = containers.map((el, idx) => ({
+      el,
+      order: Number(el.getAttribute('data-page')) || (idx + 1)
+    }));
+    indexed.sort((a, b) => a.order - b.order);
+
+    const raw = [];
+    for (let i = 0; i < indexed.length; i++) {
+      const el = indexed[i].el;
+      let url = null;
+      const img = el.querySelector('img.rpage-page__img, img');
+      if (img) {
+        url = resolveUrl(img.currentSrc || img.getAttribute('src'));
+      }
+      if (!url) {
+        url = findPageInFiber(el);
+      }
+      if (url) {
+        resolvedContainerCount += 1;
+        raw.push(url);
+      }
+    }
+    rpageUrls = dedupe(raw);
+  }
+
+  // 4. Priority: matchedQuery (exact chapter from QueryCache) -> longest of fiber / rpage
+  let bestImages = [];
+  let source = 'none';
+  if (bestMatchedQueryUrls.length >= 2) {
+    bestImages = bestMatchedQueryUrls;
+    source = 'main-world-query-cache-matched';
+  } else {
+    const candidates = [
+      { urls: bestFiberUrls, name: 'main-world-reader-fiber' },
+      { urls: rpageUrls, name: 'main-world-rpage' }
+    ];
+    for (let i = 0; i < candidates.length; i++) {
+      if (candidates[i].urls.length > bestImages.length) {
+        bestImages = candidates[i].urls;
+        source = candidates[i].name;
+      }
+    }
+  }
+
+  const complete = Boolean(
+    (source === 'main-world-query-cache-matched' && bestImages.length >= 2) ||
+    (containers.length >= 2 && resolvedContainerCount >= containers.length && containers.length >= expectedTotal) ||
+    (expectedTotal > 0 && bestImages.length >= expectedTotal)
+  );
+
+  try {
+    console.log('[WebtoonSnap] MAIN-world extract:', {
+      source,
+      complete,
+      count: bestImages.length,
+      resolvedContainerCount,
+      expectedTotal,
+      rpageCount: rpageUrls.length,
+      foundQueryClient
+    });
+  } catch {}
+
+  return {
+    ok: bestImages.length > 0,
+    complete,
+    resolvedContainerCount,
+    totalContainers: Math.max(expectedTotal, bestImages.length),
+    images: bestImages,
+    source,
+    title: document.title || 'chapter',
+    url: location.href
+  };
+}
+
+async function extractMainWorldReaderImages(tabId) {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      world: 'MAIN',
+      func: extractMainWorldReaderImagesFunc
+    });
+    const res = results && results[0] && results[0].result;
+    if (res && typeof res === 'object') return res;
+  } catch (err) {
+    console.warn('[WebtoonSnap] MAIN-world extractor failed:', err?.message || err);
+  }
+  return { ok: false, totalContainers: 0, images: [], source: 'error' };
+}
+
+async function scrollAndLoadImagesFromSW(tabId) {
+  const initRes = await chrome.tabs.sendMessage(tabId, {
+    type: 'SCROLL_STEP_AND_SCAN',
+    phase: 'init'
+  });
+  if (!initRes || !initRes.ok) {
+    return await chrome.tabs.sendMessage(tabId, { type: 'SCAN_PAGE' });
+  }
+  if (initRes.fastPath && initRes.scan) {
+    return initRes.scan;
+  }
+
+  const collectedUrls = new Set();
+  const collect = (scan) => {
+    if (Array.isArray(scan?.images)) {
+      for (const u of scan.images) {
+        if (u && typeof u === 'string') collectedUrls.add(u);
+      }
+    }
+  };
+  collect(initRes.scan);
+
+  const maxSteps = 250;
+  const maxTotalMs = 35000;
+  const started = Date.now();
+  let lastScrollHeight = initRes.scrollHeight || 0;
+  let stableBottomCount = 0;
+
+  for (let step = 0; step < maxSteps; step++) {
+    if (state.stopRequested || Date.now() - started > maxTotalMs) break;
+    let stepRes;
+    try {
+      stepRes = await chrome.tabs.sendMessage(tabId, {
+        type: 'SCROLL_STEP_AND_SCAN',
+        phase: 'step'
+      });
+    } catch {
+      break;
+    }
+    if (!stepRes || !stepRes.ok) break;
+    collect(stepRes.scan);
+
+    const vh = stepRes.vh || 900;
+    const scrollY = stepRes.scrollY || 0;
+    const scrollHeight = stepRes.scrollHeight || 0;
+    const atBottom = scrollY + vh >= scrollHeight - 50;
+
+    if (atBottom) {
+      await sleep(280);
+      if (Math.abs(scrollHeight - lastScrollHeight) <= 10) {
+        stableBottomCount += 1;
+      } else {
+        stableBottomCount = 0;
+      }
+      if (stableBottomCount >= 3) break;
+    } else {
+      stableBottomCount = 0;
+      await sleep(140);
+    }
+    lastScrollHeight = scrollHeight;
+  }
+
+  let finishScan = null;
+  try {
+    const finishRes = await chrome.tabs.sendMessage(tabId, {
+      type: 'SCROLL_STEP_AND_SCAN',
+      phase: 'finish'
+    });
+    finishScan = finishRes?.scan || null;
+  } catch {
+    try {
+      finishScan = await chrome.tabs.sendMessage(tabId, { type: 'SCAN_PAGE' });
+    } catch {}
+  }
+  collect(finishScan);
+
+  const merged = Array.from(collectedUrls);
+  const canvasCount = finishScan?.canvasCount ?? initRes.scan?.canvasCount ?? 0;
+  return {
+    ...(finishScan || initRes.scan || { ok: true }),
+    ok: true,
+    images: merged,
+    imgCount: merged.length,
+    canvasCount,
+    recommended:
+      canvasCount >= 2 && merged.length < canvasCount
+        ? 'screenshot'
+        : merged.length >= 2
+          ? 'direct'
+          : 'screenshot'
+  };
+}
+
+async function extractChapterImagesFromTab(tabId, { scrollBeforeScan = true, senderTabId = null } = {}) {
+  let tabUrl = '';
+  try {
+    const t = await chrome.tabs.get(tabId);
+    tabUrl = t?.url || '';
+  } catch {}
+  const isComix = /comix\.li/i.test(tabUrl);
+
+  // 1. Fast silent MAIN-world extraction (handles comix.li React fiber lazy-mounted pages in background tabs)
+  const mainWorldRes = await extractMainWorldReaderImages(tabId);
+  if (
+    mainWorldRes.ok &&
+    mainWorldRes.complete &&
+    (mainWorldRes.images.length >= 6 ||
+      (mainWorldRes.totalContainers > 0 && mainWorldRes.totalContainers <= 5 && mainWorldRes.images.length >= 2))
+  ) {
+    return {
+      ok: true,
+      images: mainWorldRes.images,
+      imgCount: mainWorldRes.images.length,
+      canvasCount: 0,
+      recommended: 'direct',
+      source: mainWorldRes.source,
+      title: mainWorldRes.title || 'chapter',
+      url: mainWorldRes.url || tabUrl
+    };
+  }
+
+  // 2. Service-Worker-driven scroll (not throttled by background tabs) or single scan
+  let scan = null;
+  if (scrollBeforeScan) {
+    try {
+      scan = await scrollAndLoadImagesFromSW(tabId);
+    } catch {}
+  }
+  if (!scan || !scan.ok) {
+    scan = await chrome.tabs.sendMessage(tabId, { type: 'SCAN_PAGE' });
+  }
+
+  const mergedSet = new Set();
+  for (const u of mainWorldRes.images || []) {
+    if (u && typeof u === 'string') mergedSet.add(u);
+  }
+  for (const u of scan?.images || []) {
+    if (u && typeof u === 'string') mergedSet.add(u);
+  }
+  let mergedImages = Array.from(mergedSet);
+
+  // 3. Automatic focus-and-scroll fallback: only if MAIN-world extraction was NOT complete
+  if (
+    !mainWorldRes.complete &&
+    (mainWorldRes.totalContainers > mergedImages.length || (isComix && mergedImages.length < 6)) &&
+    !state.stopRequested
+  ) {
+    try {
+      await chrome.tabs.update(tabId, { active: true });
+      await sleep(600);
+      const retryScan = await scrollAndLoadImagesFromSW(tabId);
+      const retryMain = await extractMainWorldReaderImages(tabId);
+      for (const u of retryMain.images || []) {
+        if (u && typeof u === 'string') mergedSet.add(u);
+      }
+      for (const u of retryScan?.images || []) {
+        if (u && typeof u === 'string') mergedSet.add(u);
+      }
+      mergedImages = Array.from(mergedSet);
+      if (retryScan && retryScan.ok) scan = retryScan;
+    } catch {} finally {
+      if (senderTabId) {
+        try { await chrome.tabs.update(senderTabId, { active: true }); } catch {}
+      }
+    }
+  }
+
+  const canvasCount = scan?.canvasCount ?? 0;
+  return {
+    ...(scan || {}),
+    ok: true,
+    images: mergedImages,
+    imgCount: mergedImages.length,
+    canvasCount,
+    recommended:
+      canvasCount >= 2 && mergedImages.length < canvasCount
+        ? 'screenshot'
+        : mergedImages.length >= 2
+          ? 'direct'
+          : 'screenshot'
+  };
+}
+
 // --- Process One Tab (Smart Auto / Direct / BG Screenshot) ---
 async function waitPastCloudflare(tabId, timeoutMs = 45000) {
   const start = Date.now();
@@ -871,7 +1415,23 @@ async function waitPastCloudflare(tabId, timeoutMs = 45000) {
 
     if (tab.status === 'complete' && !isCf) {
       if (!completeSince) completeSince = Date.now();
+      const isComix = /comix\.li/i.test(tab.url || '');
       try {
+        if (isComix) {
+          const mw = await extractMainWorldReaderImages(tabId);
+          if (
+            mw.ok &&
+            mw.complete &&
+            (mw.images.length >= 6 || (mw.images.length >= 2 && Date.now() - completeSince >= 3500))
+          ) {
+            return { ready: true, isCf: false, stopped: false };
+          }
+          if (Date.now() - completeSince < 15000) {
+            state.statusText = 'Waiting for comix.li chapter reader...';
+            await sleep(700);
+            continue;
+          }
+        }
         await ensureContentScript(tabId);
         const scan = await chrome.tabs.sendMessage(tabId, { type: 'SCAN_PAGE' });
         if (scan && scan.ok && (scan.imgCount >= 2 || scan.canvasCount >= 1)) {
@@ -879,7 +1439,7 @@ async function waitPastCloudflare(tabId, timeoutMs = 45000) {
         }
         if (!triedScrollHydrate && Date.now() - completeSince >= 3000) {
           triedScrollHydrate = true;
-          const hydrated = await chrome.tabs.sendMessage(tabId, { type: 'SCROLL_AND_LOAD_IMAGES' });
+          const hydrated = await scrollAndLoadImagesFromSW(tabId);
           if (hydrated && hydrated.ok && (hydrated.imgCount >= 2 || hydrated.canvasCount >= 1)) {
             return { ready: true, isCf: false, stopped: false };
           }
@@ -898,15 +1458,10 @@ async function processSingleTab(tabId, config) {
   const tab = await waitForTabReady(tabId);
   await ensureContentScript(tabId);
 
-  let scan = null;
-  if (config.scrollBeforeScan) {
-    try {
-      scan = await chrome.tabs.sendMessage(tabId, { type: 'SCROLL_AND_LOAD_IMAGES' });
-    } catch {}
-  }
-  if (!scan || !scan.ok) {
-    scan = await chrome.tabs.sendMessage(tabId, { type: 'SCAN_PAGE' });
-  }
+  const scan = await extractChapterImagesFromTab(tabId, {
+    scrollBeforeScan: Boolean(config.scrollBeforeScan),
+    senderTabId: config.senderTabId || null
+  });
   const title = config.title || scan?.title || tab.title || 'chapter';
   const url = scan?.url || tab.url || '';
   const timestamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
@@ -1108,13 +1663,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             state.statusText = 'Extraction des URLs via WebtoonSnap…';
             await waitForTabReady(newTab.id, 10000);
             await ensureContentScript(newTab.id);
-            let scan = null;
-            try {
-              scan = await chrome.tabs.sendMessage(newTab.id, { type: 'SCROLL_AND_LOAD_IMAGES' });
-            } catch {}
-            if (!scan || !scan.ok) {
-              scan = await chrome.tabs.sendMessage(newTab.id, { type: 'SCAN_PAGE' });
-            }
+            const scan = await extractChapterImagesFromTab(newTab.id, {
+              scrollBeforeScan: true,
+              senderTabId
+            });
             const images = Array.isArray(scan?.images)
               ? scan.images.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u))
               : [];
@@ -1139,6 +1691,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
           const config = {
             requestId,
+            senderTabId,
             title: msg.title || '',
             series: msg.series || '',
             chapter: msg.chapter || '',
