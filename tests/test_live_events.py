@@ -96,3 +96,25 @@ def test_library_series_registry_mtime_cache_and_isolation(tmp_path, monkeypatch
     # Back to lib_a still holds its own cached value
     monkeypatch.setattr(core_config, "LIBRARY_SERIES_PATH", lib_a)
     assert library_series.get_series_category("Solo Leveling") == "romance_rofan"
+
+
+def test_resolve_capture_dir_supports_long_imported_folder_names_and_blocks_traversal(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    import core.storage as core_storage
+
+    captures_dir = tmp_path / "captures"
+    captures_dir.mkdir()
+    monkeypatch.setattr(core_storage, "CAPTURES_DIR", captures_dir)
+
+    long_name = "I_Banged_All_My_Classmates_After_Graduation_—_Chapter_15_October_1,_2026_2026-12-16_19-45_a1b2c3"
+    assert len(long_name) > 80
+    long_dir = captures_dir / long_name
+    long_dir.mkdir()
+
+    assert core_storage.resolve_capture_dir(long_name) == long_dir.resolve()
+
+    for bad in ("", "   ", "..", "../evil", "a/b", "a\\b", "bad:name"):
+        with pytest.raises(HTTPException) as exc_info:
+            core_storage.resolve_capture_dir(bad)
+        assert exc_info.value.status_code in (400, 404)
+

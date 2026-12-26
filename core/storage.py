@@ -87,23 +87,29 @@ def folder_lock(folder_or_path: Union[str, Path]):
         lock.release()
 
 
-def safe_segment(name: str, fallback: str = "chapter") -> str:
+def safe_segment(name: str, fallback: str = "chapter", max_len: int = 80) -> str:
     """Sanitize a string into a safe Windows/POSIX filename segment."""
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1F]+', "_", (name or "").strip())
     cleaned = re.sub(r"\s+", "_", cleaned).strip("._")
-    return cleaned[:80] or fallback
+    return cleaned[:max_len] or fallback
 
 
 def resolve_capture_dir(folder: str) -> Path:
-    """Resolve and validate a capture folder under CAPTURES_DIR."""
-    safe = safe_segment(folder, "")
-    if not safe:
+    """Resolve and validate a capture folder under CAPTURES_DIR without truncating long names."""
+    raw = (folder or "").strip()
+    if not raw or ".." in raw or "/" in raw or "\\" in raw or re.search(r'[<>:"/\\|?*\x00-\x1F]', raw):
         raise HTTPException(status_code=400, detail="Invalid folder name")
-    target = (CAPTURES_DIR / safe).resolve()
     root = CAPTURES_DIR.resolve()
-    if root not in target.parents or not target.exists() or not target.is_dir():
-        raise HTTPException(status_code=404, detail=f"Capture folder not found: {safe}")
-    return target
+    target = (CAPTURES_DIR / raw).resolve()
+    if target.parent == root and target.exists() and target.is_dir():
+        return target
+    # Backwards-compatible fallback for callers passing unsanitized/truncated names
+    safe = safe_segment(raw, "", max_len=80)
+    if safe and safe != raw:
+        fallback_target = (CAPTURES_DIR / safe).resolve()
+        if fallback_target.parent == root and fallback_target.exists() and fallback_target.is_dir():
+            return fallback_target
+    raise HTTPException(status_code=404, detail=f"Capture folder not found: {raw}")
 
 
 def _is_in_captures(path: Path) -> bool:
