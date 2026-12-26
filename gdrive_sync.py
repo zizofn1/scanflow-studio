@@ -58,7 +58,9 @@ ROOT_FOLDER_NAME = "ScanFlow_Vault"
 DATA_ROOT_FOLDER_NAME = "ScanFlow_Data"
 AUTO_DATASET_ROOT_FOLDER_NAME = "ScanFlow_AutoDataset"
 
-_AUTH_LOCK = threading.Lock()
+_AUTH_LOCK = threading.RLock()
+_INTERACTIVE_AUTH_LOCK = threading.Lock()
+_LAST_AUTH_ERROR: Optional[str] = None
 _FOLDER_CACHE: Dict[str, str] = {}
 _FOLDER_LOCK = threading.Lock()
 
@@ -87,6 +89,7 @@ def find_credentials_path() -> Optional[Path]:
 
 
 def _load_credentials():
+    global _LAST_AUTH_ERROR
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
@@ -94,17 +97,26 @@ def _load_credentials():
         return None
     try:
         creds = Credentials.from_authorized_user_file(str(TOKEN_PATH), SCOPES)
-    except Exception:
+    except Exception as exc:
+        _LAST_AUTH_ERROR = f"Invalid token file: {exc}"
         return None
     if creds and creds.valid:
+        _LAST_AUTH_ERROR = None
         return creds
     if creds and creds.expired and creds.refresh_token:
         try:
             with _AUTH_LOCK:
+                # Re-read in case another thread just refreshed TOKEN_PATH
+                creds = Credentials.from_authorized_user_file(str(TOKEN_PATH), SCOPES)
+                if creds and creds.valid:
+                    _LAST_AUTH_ERROR = None
+                    return creds
                 creds.refresh(Request())
                 _atomic_write_text(TOKEN_PATH, creds.to_json())
+                _LAST_AUTH_ERROR = None
             return creds
-        except Exception:
+        except Exception as exc:
+            _LAST_AUTH_ERROR = str(exc)
             return None
     return None
 
@@ -124,11 +136,13 @@ def get_status() -> Dict[str, Any]:
         "has_credentials": creds_path is not None,
         "credentials_file": creds_path.name if creds_path else None,
         "authorized": authorized,
+        "last_error": None if authorized else _LAST_AUTH_ERROR,
     }
 
 
 def authorize_interactive() -> Dict[str, Any]:
     """Run one-time OAuth Desktop browser login and persist data/gdrive_token.json."""
+    global _LAST_AUTH_ERROR
     if not _imports_available():
         raise RuntimeError("Google Drive packages not installed (google-api-python-client, google-auth-oauthlib)")
     creds_path = find_credentials_path()
@@ -137,14 +151,25 @@ def authorize_interactive() -> Dict[str, Any]:
 
     from google_auth_oauthlib.flow import InstalledAppFlow
 
-    with _AUTH_LOCK:
+    if not _INTERACTIVE_AUTH_LOCK.acquire(blocking=False):
+        raise RuntimeError("Une connexion Google Drive est déjà en cours dans le navigateur.")
+    try:
         existing = _load_credentials()
         if existing is not None:
             return {"ok": True, "authorized": True, "already_authorized": True}
         flow = InstalledAppFlow.from_client_secrets_file(str(creds_path), SCOPES)
-        creds = flow.run_local_server(port=0, prompt="consent", access_type="offline")
-        _atomic_write_text(TOKEN_PATH, creds.to_json())
-    return {"ok": True, "authorized": True, "already_authorized": False}
+        creds = flow.run_local_server(
+            port=0,
+            prompt="consent",
+            access_type="offline",
+            timeout_seconds=180,
+        )
+        with _AUTH_LOCK:
+            _atomic_write_text(TOKEN_PATH, creds.to_json())
+            _LAST_AUTH_ERROR = None
+        return {"ok": True, "authorized": True, "already_authorized": False}
+    finally:
+        _INTERACTIVE_AUTH_LOCK.release()
 
 
 def _build_service():
