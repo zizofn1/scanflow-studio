@@ -198,15 +198,18 @@ async def lifespan(app: FastAPI):
         purge_task.cancel()
         for t in (health_task, purge_task):
             try:
-                await t
-            except asyncio.CancelledError:
+                await asyncio.wait_for(t, timeout=2.0)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
                 pass
-        await close_proxy_client()
-        await close_browser()
-        try:
-            await asyncio.to_thread(llama_manager.stop_llm)
-        except Exception as e:
-            print(f"[LLM] Shutdown stop error: {e}")
+        for name, coro in (
+            ("ProxyClient", close_proxy_client()),
+            ("Browser", close_browser()),
+            ("LLM", asyncio.to_thread(llama_manager.stop_llm)),
+        ):
+            try:
+                await asyncio.wait_for(coro, timeout=5.0)
+            except Exception as e:
+                print(f"[{name}] Shutdown cleanup warning: {e}")
 
 
 app = FastAPI(title="ScanFlow Studio API", version="3.1-turbo", lifespan=lifespan)
@@ -354,6 +357,7 @@ if __name__ == "__main__":
 
     if reload_enabled:
         def _dev_restart_hook():
+            live_events.close_all_subscribers()
             try:
                 os.kill(os.getpid(), signal.SIGINT)
             except Exception:
@@ -367,12 +371,24 @@ if __name__ == "__main__":
             reload=True,
             reload_includes=["*.py"],
             reload_excludes=["data/*", "frontend/*", "models/*", "models_ov/*", "ocr-env/*"],
+            timeout_graceful_shutdown=3,
         )
     else:
-        config = uvicorn.Config("scraper_bridge:app", host=host, port=8000)
-        server = uvicorn.Server(config)
+        class _GracefulServer(uvicorn.Server):
+            def handle_exit(self, sig, frame):
+                live_events.close_all_subscribers()
+                super().handle_exit(sig, frame)
+
+        config = uvicorn.Config(
+            "scraper_bridge:app",
+            host=host,
+            port=8000,
+            timeout_graceful_shutdown=3,
+        )
+        server = _GracefulServer(config)
 
         def _prod_restart_hook():
+            live_events.close_all_subscribers()
             server.should_exit = True
 
         llama_manager.register_restart_hook(_prod_restart_hook)
