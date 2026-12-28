@@ -210,6 +210,12 @@ _GENERIC_ROLES_AND_NOUNS = frozenset({
     "chain lightning", "aura blade", "prime sins", "training hall",
     "village chief", "official trainee", "neighboring kingdoms", "neighboring estate",
     "media", "studio", "coloring", "lettering", "typesetting", "background",
+    "ointment", "spores", "immutable", "spicy", "newbie", "newbies", "unknown",
+    "outcast", "creator", "doggie door", "safe hideout", "stockbroker",
+    "sparring partner", "head coach", "junkie", "prodigy", "gemstone", "nachos",
+    "soft tofu", "rolled omelet", "grilled mackerel", "poison darts", "soju",
+    "gimbap", "kimbap", "tteokbokki", "social media", "paparazzi", "youtube",
+    "uniqlo", "orc", "orcs", "goblin", "goblins", "orc hunting", "goblin poop",
 })
 
 _UNIVERSAL_REJECT_RE = re.compile(
@@ -367,6 +373,8 @@ _GLUED_FUNC_EXACT = frozenset({
 _OCR_CONFUSION_PAIRS: Tuple[Tuple[str, str], ...] = (
     ("o", "c"), ("c", "o"), ("l", "u"), ("u", "l"), ("l", "i"), ("i", "l"),
     ("rn", "m"), ("m", "rn"), ("li", "u"), ("g", "q"), ("l", "t"),
+    ("w", "m"), ("m", "w"), ("e", "c"), ("o", "u"), ("u", "o"),
+    ("v", "y"),
 )
 _ZH_PROPER_SUFFIXES = frozenset("塔殿宮宫城國国盟會会宗派門门族家山谷海島岛區区學学系院部司社團团幫帮樓楼閣阁莊庄村鎮镇縣县市省")
 _ZH_MODIFIER_PREFIXES = frozenset("大小熱热冰冷紅红黑白藍蓝綠绿金銀银女男新舊旧好老")
@@ -375,7 +383,7 @@ _ZH_MODIFIER_PREFIXES = frozenset("大小熱热冰冷紅红黑白藍蓝綠绿金
 def _is_ocr_glued_function_word(wl: str) -> bool:
     if wl in _GLUED_FUNC_EXACT:
         return True
-    if len(wl) < 6 or word_zipf(wl, "en") != 0.0:
+    if len(wl) < 6 or word_zipf(wl, "en") > 2.2:
         return False
     m_then = re.match(r"^then([a-z]{4,})$", wl)
     if m_then:
@@ -392,12 +400,36 @@ def _is_ocr_glued_function_word(wl: str) -> bool:
             for i in range(3, len(rest) - 1)
         ):
             return True
+    # Trailing-glued prepositions / common suffixes ("veteranof", "countdownto", "helpme", "ielmcompany", "leuelstation", "dolphistudio")
+    m_tail = re.match(r"^([a-z]{3,})(of|to|in|me|the|company|station|studio)$", wl)
+    if m_tail:
+        head, suf = m_tail.group(1), m_tail.group(2)
+        if suf in ("company", "station", "studio"):
+            return True
+        if len(head) >= 4 and word_zipf(head, "en") >= 3.2:
+            return True
+    # OCR trailing single-consonant artifact on common words (e.g. "veteranr")
+    if len(wl) >= 7 and wl[-1] not in "aeiouy" and word_zipf(wl[:-1], "en") >= 4.0:
+        return True
     return False
 
 
 def _is_ocr_typo_of_common_word(wl: str) -> bool:
-    if len(wl) < 6 or word_zipf(wl, "en") != 0.0:
+    wl_z = word_zipf(wl, "en")
+    if len(wl) < 3 or wl_z > 2.2:
         return False
+    # Protect real 5-letter character names with nonzero wordfreq (e.g. "Allon")
+    if len(wl) == 5 and wl_z > 0.0:
+        return False
+    is_short = len(wl) <= 4
+    if is_short:
+        min_zipf = 5.0
+    elif len(wl) == 5:
+        min_zipf = 3.8
+    elif len(wl) >= 8:
+        min_zipf = 2.2
+    else:
+        min_zipf = 2.5
     for src, dst in _OCR_CONFUSION_PAIRS:
         start = 0
         while True:
@@ -405,9 +437,24 @@ def _is_ocr_typo_of_common_word(wl: str) -> bool:
             if idx == -1:
                 break
             cand = wl[:idx] + dst + wl[idx + len(src):]
-            if cand in _GENERIC_ROLES_AND_NOUNS or word_zipf(cand, "en") >= 4.0:
-                return True
+            if is_short:
+                if cand in _PRONOUNS_AND_STOP or word_zipf(cand, "en") >= min_zipf:
+                    return True
+            else:
+                if cand in _GENERIC_ROLES_AND_NOUNS or word_zipf(cand, "en") >= min_zipf:
+                    return True
             start = idx + 1
+    if not is_short and len(wl) >= 6:
+        # Single-char deletion / 2-step confusion (catches "yourtlbe" -> "youtube")
+        for i in range(len(wl)):
+            shorter = wl[:i] + wl[i + 1:]
+            if shorter in _GENERIC_ROLES_AND_NOUNS or word_zipf(shorter, "en") >= 3.8:
+                return True
+            for src, dst in (("l", "u"), ("l", "i"), ("o", "c")):
+                if src in shorter:
+                    cand2 = shorter.replace(src, dst, 1)
+                    if cand2 in _GENERIC_ROLES_AND_NOUNS or word_zipf(cand2, "en") >= 4.0:
+                        return True
     return False
 
 
@@ -519,13 +566,16 @@ def is_clean_candidate(
         wl = re.sub(r"[^a-z]", "", w.lower())
         if wl in _GLUED_FUNC_EXACT:
             return False
-        if word_zipf(wl, "en") != 0.0:
+        wz = word_zipf(wl, "en")
+        if wz > 2.2:
             continue
-        if len(wl) >= 14:
-            return False
         if _is_ocr_glued_function_word(wl):
             return False
-        if len(words) == 1 and _is_ocr_typo_of_common_word(wl):
+        if _is_ocr_typo_of_common_word(wl):
+            return False
+        if wz != 0.0:
+            continue
+        if len(wl) >= 14:
             return False
         m_the = re.match(r"^the([a-z]{3,})$", wl)
         if m_the and word_zipf(m_the.group(1), "en") >= 3.5:
@@ -636,6 +686,9 @@ def passes_confidence_gate(
     if len(words) == 1 and max_bubble_words <= 1:
         return False
     if len(words) == 1 and max_bubble_words <= 2 and score < 0.85:
+        return False
+    # Short 3-char all-consonant token (e.g. "Nvs") requires high confidence unless uppercase acronym
+    if len(words) == 1 and len(term) == 3 and not _VOWEL_RE.search(term) and not term.isupper() and score < 0.85:
         return False
 
     # Single word gating
@@ -761,7 +814,15 @@ def extract_structural_boosters(restored_lines: Sequence[str], *, lang: str = "e
                     if len(words) != 2:
                         continue
                     tail_w = words[1].lower()
-                    if tail_w in _GENERIC_ROLES_AND_NOUNS or tail_w in _UNIVERSAL_TAIL_REJECT or word_zipf(tail_w, "en") >= 3.0:
+                    if (
+                        tail_w in _GENERIC_ROLES_AND_NOUNS
+                        or tail_w in _UNIVERSAL_TAIL_REJECT
+                        or tail_w.endswith(("ing", "ed", "ly"))
+                        or word_zipf(tail_w, "en") >= 3.0
+                        or _is_ocr_typo_of_common_word(tail_w)
+                        or word_zipf("b" + tail_w, "en") >= 4.0
+                        or word_zipf("w" + tail_w, "en") >= 3.5
+                    ):
                         continue
                 elif last_l in ("kingdom", "empire"):
                     if first_l in _BAD_STRUCT_HEAD or word_zipf(first_l, "en") >= 3.0:
@@ -1460,6 +1521,13 @@ def infer_character_genders_cumulative(
             "king", "queen", "baron", "baroness", "sir", "master", "archbishop",
         ) and len(words[0]) >= 3:
             variants.add(words[0])
+        if len(words) == 2 and words[0].lower() not in (
+            "lord", "lady", "count", "countess", "duke", "duchess", "prince", "princess",
+            "king", "queen", "baron", "baroness", "sir", "master", "archbishop",
+            "president", "coach", "director",
+        ) and len(words[1]) >= 3:
+            variants.add(f"president {words[1]}")
+            variants.add(f"coach {words[1]}")
         stripped = _TITLE_PREFIX_STRIP_RE.sub("", term).strip()
         if stripped and len(stripped) >= 3:
             variants.add(stripped)
@@ -1516,11 +1584,14 @@ def infer_character_genders_cumulative(
                     f_score += len(_FEMALE_PRON_RE.findall(all_lines[j])) * 0.65
                     m_score += len(_MALE_PRON_RE.findall(all_lines[j])) * 0.65
 
-        f_thr = 1.5 if direct_f > 0 else 2.2
-        m_thr = 1.5 if direct_m > 0 else 2.2
-        if f_score >= f_thr and f_score >= m_score * 1.4:
+        is_male_role_title = bool(re.match(r"^(?:coach|president|director)\b", term.lower()))
+        f_thr = 1.5 if direct_f > 0 else 3.0
+        m_thr = 1.5 if direct_m > 0 else 3.0
+        f_ratio = 1.4 if direct_f > 0 else 2.0
+        m_ratio = 1.4 if direct_m > 0 else 2.0
+        if f_score >= f_thr and f_score >= m_score * f_ratio and not (is_male_role_title and direct_f == 0):
             e["gender"] = "F"
-        elif m_score >= m_thr and m_score >= f_score * 1.4:
+        elif m_score >= m_thr and m_score >= f_score * m_ratio:
             e["gender"] = "M"
         else:
             e["gender"] = "N/A"

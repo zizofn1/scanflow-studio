@@ -768,3 +768,60 @@ def test_health_check_bounded_when_llama_hangs(monkeypatch):
     assert res["llama_online"] is False
     assert res["captures_count"] == 42
     assert dt < 2.2
+
+
+def test_gliner_rejects_ocr_typos_glued_words_and_common_nouns():
+    bad_terms = [
+        ("Yol", "character"),
+        ("Sqlirm", "character"),
+        ("Social Medla", "org"),
+        ("Paparazzl", "character"),
+        ("Loudmolth", "character"),
+        ("Caramel Wacchiato", "item"),
+        ("Veteranof", "character"),
+        ("Countdownto", "place"),
+        ("Helpme", "character"),
+        ("Ointment", "item"),
+        ("Swoosh", "skill"),
+        ("Spores", "item"),
+        ("Immutable", "item"),
+        ("Rolled Omelet", "item"),
+    ]
+    for term, typ in bad_terms:
+        assert is_clean_candidate(term, typ, lang="en") is False, f"Should reject {term!r}"
+
+    # House Reaking OCR booster rejected, House Palateo kept
+    boosters = {h["text"] for h in extract_structural_boosters(["We entered House Reaking and House Palateo."], lang="en")}
+    assert "House Reaking" not in boosters
+    assert "House Palateo" in boosters
+
+    # Real names must still pass
+    good_terms = [
+        ("Renee", "character"),
+        ("Evan", "character"),
+        ("Sura", "place"),
+        ("Leo", "character"),
+        ("Dingo", "character"),
+        ("Seongho Kang", "character"),
+        ("Hwiseong Lee", "character"),
+        ("House Palateo", "org"),
+        ("Krono Academy", "org"),
+    ]
+    for term, typ in good_terms:
+        assert is_clean_candidate(term, typ, lang="en") is True, f"Should keep {term!r}"
+
+
+def test_gender_inference_does_not_flip_coach_from_neighbor_line():
+    entries = {
+        "coach ludwig": {"term": "Coach Ludwig", "type": "character", "gender": "N/A", "aliases": []},
+        "wontaek jang": {"term": "Wontaek Jang", "type": "character", "gender": "N/A", "aliases": []},
+    }
+    lines = [
+        "She was crying all night.",
+        "Coach Ludwig watched the ring.",
+        "Her eyes were red.",
+        "President Jang acted swiftly. He shut down the broadcast immediately.",
+    ]
+    infer_character_genders_cumulative(entries, lines, lang="en")
+    assert entries["coach ludwig"]["gender"] == "N/A"
+    assert entries["wontaek jang"]["gender"] == "M"

@@ -129,6 +129,40 @@ SFX_MAP: Dict[str, str] = {
     "huh": "هاه؟",
     "woah": "واو!",
     "whoa": "واو!",
+    "bustle": "ضجيج...",
+    "beam": "إشراق!",
+    "flop": "سقوط!",
+    "whine": "أنين...",
+    "dash": "انطلاق!",
+    "creak": "صرير...",
+    "crear": "صرير...",
+    "bow": "انحناء",
+    "clench": "شدّ!",
+    "grasp": "إمساك!",
+    "turn": "التفات",
+    "halt": "توقّف!",
+    "lean": "انحناء",
+    "brush": "مسح...",
+    "clamor": "ضجيج!",
+    "roar": "زئير!",
+    "nod": "إيماءة",
+    "shake": "اهتزاز",
+    "scratch": "حكّ...",
+    "whir": "أزيز...",
+    "woosh": "فووش!",
+    "whsh": "فووش!",
+    "fwip": "فويب!",
+    "flump": "ارتماء!",
+    "loom": "تخييم...",
+    "dun": "دوم!",
+    "arf": "هاو!",
+    "glug": "بلع...",
+    "dang": "تبًا!",
+    "gah": "آغ!",
+    "fidget": "تململ...",
+    "grab": "إمساك!",
+    "step": "خطوة",
+    "swoosh": "فووش!",
 }
 
 
@@ -459,6 +493,22 @@ def _is_span_covered(span: Tuple[int, int], covered: List[Tuple[int, int]]) -> b
     return any(cs <= s and e <= ce for cs, ce in covered)
 
 
+def _resolve_alias_ar(form: str, canon_k: str, ar_val: str) -> str:
+    """Resolve single-token alias of a 2-word character name to its matching Arabic token."""
+    if form.lower() != canon_k.lower():
+        form_parts = form.split()
+        canon_parts = canon_k.split()
+        if len(form_parts) == 1 and len(canon_parts) == 2:
+            ar_parts = ar_val.split()
+            if len(ar_parts) == 2:
+                f_low = form_parts[0].lower()
+                if f_low == canon_parts[0].lower():
+                    return ar_parts[0]
+                if f_low == canon_parts[1].lower():
+                    return ar_parts[1]
+    return ar_val
+
+
 def match_glossary(
     src_text: str,
     glossary: Optional[Dict[str, object]],
@@ -502,7 +552,8 @@ def match_glossary(
         if canon_id in seen_canonical:
             covered.extend(spans)
             continue
-        matched.append((form, ar_val, gender))
+        resolved_ar = _resolve_alias_ar(form, canon_k, ar_val)
+        matched.append((form, resolved_ar, gender))
         seen_canonical.add(canon_id)
         covered.extend(spans)
         if max_matches is not None and len(matched) >= max_matches:
@@ -825,6 +876,17 @@ def is_context_sensitive_utterance(src_text: str, lang: str) -> bool:
 _PRESERVE_ACRONYMS = {"HP", "MP", "SP", "XP", "LV", "NPC", "GM", "UI", "ID", "OK", "VIP", "SS", "SSS", "AI", "IQ", "USA", "UK"}
 
 
+def unmask_censored_english(text: str) -> str:
+    """Unmask common asterisk-censored English profanity so MT translates intent instead of literal 'hole'."""
+    t = re.sub(r"(?<!\w)F\*+ING(?!\w)", "fucking", text, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)MOTHER\s*F\*+ER(?!\w)", "motherfucker", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)A\*+HOLE(?!\w)", "asshole", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)A\*+(?!\w)", "ass", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)S\*+(?!\w)", "shit", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)F\*+(?!\w)", "fuck", t, flags=re.IGNORECASE)
+    return t
+
+
 def normalize_english_all_caps(text: str, glossary: Optional[Dict[str, object]] = None) -> str:
     """Converts ALL-CAPS English comic bubbles to sentence case while preserving acronyms & glossary keys."""
     letters = [c for c in text if c.isascii() and c.isalpha()]
@@ -874,42 +936,34 @@ def build_hy_mt_prompt(
 ) -> str:
     ctx_clean = select_whole_context(prev_context, max_ctx_chars)
 
-    # KV-friendly unified prefix mode: stable instruction + static chapter glossary card first
-    if chapter_card is not None or force_unified_prefix:
-        parts: List[str] = [_UNIFIED_HY_MT_HEADER]
-        static_keys = chapter_card.static_keys_lower if chapter_card is not None else frozenset()
-        if chapter_card is not None and chapter_card.static_glossary_lines:
-            parts.append("术语参考：\n" + "\n".join(chapter_card.static_glossary_lines))
+    effective_glossary: Dict[str, Any] = {}
+    if chapter_card is not None and chapter_card.entity_map:
+        effective_glossary.update(chapter_card.entity_map)
+    if glossary:
+        effective_glossary.update(normalize_glossary_dict(glossary))
 
-        if glossary:
-            per_bubble = match_glossary(text, glossary, max_matches=12)
-            overflow = [
-                _format_glossary_line(k, ar_val, gender)
-                for k, ar_val, gender in per_bubble
-                if k.lower() not in static_keys
-            ][:3]
-            if overflow:
-                label = "补充术语：\n" if (chapter_card is not None and chapter_card.static_glossary_lines) else "术语参考：\n"
-                parts.append(label + "\n".join(overflow))
+    if ctx_clean:
+        letters = [c for c in ctx_clean if c.isascii() and c.isalpha()]
+        if len(letters) >= 6 and (sum(1 for c in letters if c.isupper()) / len(letters)) >= 0.80:
+            ctx_clean = normalize_english_all_caps(ctx_clean, effective_glossary)
 
-        if ctx_clean:
-            parts.append(f"上文：\n{ctx_clean}\n\n目标文本：\n{text}")
-        else:
-            parts.append(f"目标文本：\n{text}")
-        return "\n\n".join(parts)
+    # Match ONLY entities actually present in the active window (prev_ctx + current text)
+    # to stay within the val_chat.jsonl training distribution and prevent static gender bleed.
+    match_target = f"{ctx_clean}\n{text}" if ctx_clean else text
+    matched = match_glossary(match_target, effective_glossary, max_matches=8) if effective_glossary else []
 
-    matched = match_glossary(text, glossary, max_matches=12)
+    use_unified = bool(chapter_card is not None or force_unified_prefix or ctx_clean)
+    header = _UNIFIED_HY_MT_HEADER if use_unified else _STANDALONE_HY_MT_HEADER
 
-    # Static instruction first for KV prefix caching in llama-server
-    header = _UNIFIED_HY_MT_HEADER if ctx_clean else _STANDALONE_HY_MT_HEADER
-
-    parts = [header]
+    parts: List[str] = [header]
     if matched:
         lines = [_format_glossary_line(k, ar_val, gender) for k, ar_val, gender in matched]
         parts.append("术语参考：\n" + "\n".join(lines))
 
     if ctx_clean:
         parts.append(f"上文：\n{ctx_clean}\n\n目标文本：\n{text}")
+    elif chapter_card is not None or force_unified_prefix:
+        parts.append(f"目标文本：\n{text}")
     else:
         parts.append(text)
 
@@ -1404,7 +1458,7 @@ def translate_one_instrumented(
             "error": None,
         }
 
-    norm_src = normalize_english_all_caps(src_text, glossary) if lang == "en" else src_text
+    norm_src = normalize_english_all_caps(unmask_censored_english(src_text), glossary) if lang == "en" else src_text
     ctx_active = bool(use_context and prev_ctx)
     tm_contextual_skip = bool(ctx_active and is_context_sensitive_utterance(norm_src, lang))
 
@@ -1461,7 +1515,7 @@ def translate_one_instrumented(
     leak_retried = False
     needs_review = False
     try:
-        data = call(prompt, temp=0.2)
+        data = call(prompt, temp=0.05)
         ar = clean_output(data["choices"][0]["message"]["content"])
 
         if (

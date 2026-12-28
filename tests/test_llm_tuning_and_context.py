@@ -205,13 +205,23 @@ def test_chapter_context_card_and_kv_prefix_stability():
         "던전 보스", ["게이트가 닫혔다."], 180, {**glossary, "보스": "الزعيم"}, chapter_card=card
     )
 
-    static_prefix = (
-        tr._UNIFIED_HY_MT_HEADER + "\n\n术语参考：\n" + "\n".join(card.static_glossary_lines)
-    )
-    for p in (p_long, p_short, p_retry, p_overflow):
-        assert p.startswith(static_prefix)
-    assert "补充术语：" in p_overflow
+    # Prompts keep unified instruction header for KV reuse, but ONLY inject entities
+    # that actually appear in prev_ctx or text (no static gender bleed!).
+    assert p_long.startswith(tr._UNIFIED_HY_MT_HEADER)
+    assert "한도현 -> هان دو هيون (ذكر)" in p_long
+    assert "윤서연 -> يون سيو يون (أنثى)" in p_long
+
+    assert p_short.startswith(tr._UNIFIED_HY_MT_HEADER)
+    assert "윤서연 -> يون سيو يون (أنثى)" in p_short  # present in prev_ctx
+    assert "한도현 -> هان دو هيون (ذكر)" not in p_short
+
+    assert p_retry.startswith(tr._UNIFIED_HY_MT_HEADER)
+    assert "术语参考：" not in p_retry  # neither entity appears in text or empty prev_ctx
+
+    assert p_overflow.startswith(tr._UNIFIED_HY_MT_HEADER)
     assert "보스 -> الزعيم" in p_overflow
+    assert "게이트 -> بوابة" in p_overflow  # present in prev_ctx
+    assert "윤서연 -> يون سيو يون (أنثى)" not in p_overflow
 
 
 # ---------------------------------------------------------------------------

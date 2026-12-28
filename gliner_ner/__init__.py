@@ -67,6 +67,7 @@ class GlinerGlossaryExtractor:
         candidates: Dict[str, Dict[str, Any]],
         *,
         lang: str = "en",
+        series_name: str = "",
         enable_boosters: bool = True,
         oov_promote_score: float = 0.70,
         score_accumulator: Optional[Dict[str, float]] = None,
@@ -74,7 +75,7 @@ class GlinerGlossaryExtractor:
         line_accumulator: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         lang_code = detect_bubbles_lang(raw_bubbles, fallback=lang)
-        lines, pre_stats = clean_bubbles_for_ner(raw_bubbles, lang=lang_code)
+        lines, pre_stats = clean_bubbles_for_ner(raw_bubbles, lang=lang_code, series_name=series_name)
         lines = strip_trailing_credits_block(lines, lang=lang_code)
         if not lines:
             return {"chapter": ep_label, **pre_stats, "elapsed_ms": 0.0, "added": 0, "quarantined": 0}

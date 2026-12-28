@@ -125,3 +125,39 @@ def test_parse_numbered_batch_validation():
     assert tr.parse_numbered_batch("مرحبا", 1) == {0: "مرحبا"}
     assert tr.parse_numbered_batch("أول\nثاني", 2) == {}
     assert tr.parse_numbered_batch("1. واحد", 0) == {}
+
+
+def test_unmask_censored_english_and_expanded_sfx():
+    assert tr.unmask_censored_english("WHAT THE F***ING A**HOLE") == "WHAT THE fucking asshole"
+    assert tr.unmask_censored_english("YOU MOTHER F***ER!") == "YOU motherfucker!"
+    assert tr.unmask_censored_english("S*** HEAD") == "shit HEAD"
+    assert tr.match_sfx("BUSTLE") == "ضجيج..."
+    assert tr.match_sfx("SWOOSH!") == "فووش!"
+    assert tr.match_sfx("FLOP") == "سقوط!"
+    assert tr.match_sfx("WHINE") == "أنين..."
+    assert tr.match_sfx("ROAR") == "زئير!"
+    assert tr.match_sfx("STEP STEP") == "خطوة خطوة"
+
+
+def test_single_token_character_alias_splitting_and_compliance():
+    glossary = {
+        "Wontaek Jang": {
+            "ar": "وونتايك جانغ",
+            "type": "character",
+            "gender": "M",
+            "aliases": ["Jang"],
+        },
+        "Seongho Kang": {
+            "ar": "سونغهو كانغ",
+            "type": "character",
+            "gender": "M",
+            "aliases": ["Seongho"],
+        },
+    }
+    m_jang = tr.match_glossary("PRESIDENT JANG ACTED SWIFTLY.", glossary)
+    assert m_jang == [("Jang", "جانغ", "male")]
+    assert tr.check_glossary_compliance("PRESIDENT JANG ACTED.", "لقد تحرك الرئيس جانغ.", glossary) == []
+
+    m_seongho = tr.match_glossary("Seongho smiled.", glossary)
+    assert m_seongho == [("Seongho", "سونغهو", "male")]
+    assert tr.check_glossary_compliance("Seongho smiled.", "ابتسم سونغهو.", glossary) == []

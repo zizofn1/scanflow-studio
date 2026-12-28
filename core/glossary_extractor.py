@@ -64,7 +64,8 @@ SFX_SET = {
     "zing", "zap", "smack", "thwip", "shoom", "vwoom", "grumble", "cough",
     "chuckle", "snicker", "scoff", "groan", "pant", "huff", "puff", "blink",
     "twitch", "shiver", "tremble", "glare", "smirk", "grin", "frown", "wince",
-    "sniff", "sob", "shriek", "scream",
+    "sniff", "sob", "shriek", "scream", "swoosh", "bustle", "flump", "whir",
+    "arf", "glug", "fidget", "clamor", "whine",
 }
 
 GENERIC_FILLERS = {
@@ -201,10 +202,25 @@ def normalize_bubble(text: str) -> str:
     return t
 
 
+def _is_series_title_card(text: str, series_name: str) -> bool:
+    """Return True if a bubble is a standalone exact or OCR-corrupted match to the series title."""
+    s_clean = re.sub(r"[^a-z0-9]", "", str(series_name or "").lower())
+    if len(s_clean) < 6:
+        return False
+    t_clean = re.sub(r"[^a-z0-9]", "", str(text or "").lower())
+    if not t_clean or len(t_clean) < len(s_clean) - 4 or len(t_clean) > len(s_clean) + 6:
+        return False
+    if t_clean == s_clean:
+        return True
+    max_dist = max(2, len(s_clean) // 5)
+    return levenshtein(t_clean, s_clean) <= max_dist
+
+
 def clean_bubbles_for_ner(
     bubbles: List[Dict[str, Any]],
     *,
     lang: str = "en",
+    series_name: str = "",
 ) -> Tuple[List[str], Dict[str, int]]:
     """Stage 0: Drop OCR garbage, credits, title cards, SFX, and ultra-short fillers before Qwen3-4B."""
     kept: List[str] = []
@@ -238,6 +254,9 @@ def clean_bubbles_for_ner(
             continue
 
         if CREDIT_OR_TITLE_RE.search(t):
+            continue
+
+        if series_name and _is_series_title_card(t, series_name):
             continue
 
         if is_en:
@@ -985,6 +1004,14 @@ _LITERARY_FANTASY_AR: Dict[str, str] = {
     "dragonborn": "سليل التنين",
     "primordial grail": "الكأس البدائية",
     "dark ones": "الكائنات المظلمة",
+    "welterweight": "وزن الوسط",
+    "welterweight division": "فئة وزن الوسط",
+    "featherweight division": "فئة وزن الريشة",
+    "nak muay thai": "مقاتل مواي تاي",
+    "head matchmaker": "منسق النزالات الرئيسي",
+    "title shot": "نزال على اللقب",
+    "southpaw stance": "وضعية اليد اليسرى",
+    "ebony club": "هراوة الأبنوس",
 }
 
 _NOBLE_PREFIX_AR: List[Tuple[str, str]] = [
@@ -1355,13 +1382,25 @@ def translate_promoted_terms(
             if tpl_ar and _is_valid_arabic_term(tpl_ar, term):
                 return entry, tpl_ar.strip(), (had_chain or tpl_chained)
 
+            # Weapon/item template for "<X> Club" so "Club" is never mistranslated as "نادي"
+            t_words = term.split()
+            if (
+                str(entry.get("type") or "").lower() == "item"
+                and 2 <= len(t_words) <= 3
+                and t_words[-1].lower() == "club"
+            ):
+                root = " ".join(t_words[:-1])
+                ar_r, r_chained = _resolve_root_ar(root, wave_map, hy_mt_url, client)
+                if ar_r and _is_valid_arabic_term(f"هراوة {ar_r}", term):
+                    return entry, f"هراوة {ar_r}", (had_chain or r_chained)
+
             prompt = tr.build_hy_mt_prompt(
                 term,
                 prev_ctx,
                 max_ctx_chars=180,
                 glossary=chain_gloss or None,
             )
-            ar = _post_hymt_chat(hy_mt_url, prompt, temp=0.2, max_tokens=64, client=client)
+            ar = _post_hymt_chat(hy_mt_url, prompt, temp=0.05, max_tokens=64, client=client)
             if not _is_valid_arabic_term(ar, term):
                 prompt_no_ctx = tr.build_hy_mt_prompt(
                     term,
@@ -1603,15 +1642,28 @@ def extract_glossary_for_chapters(
                     break
                 if progress_cb is not None:
                     progress_cb("glossary_ner", idx - 1, total_ch, f"GLiNER NER {idx}/{total_ch}: {ep_label}")
+                import inspect
+
+                ex_kwargs: Dict[str, Any] = {
+                    "lang": eff_lang,
+                    "score_accumulator": score_acc,
+                    "bw_accumulator": bw_acc,
+                    "line_accumulator": all_lines,
+                }
+                try:
+                    sig = inspect.signature(extractor.extract_chapter)
+                    if "series_name" in sig.parameters or any(
+                        p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                    ):
+                        ex_kwargs["series_name"] = series_slug
+                except (TypeError, ValueError):
+                    pass
                 st = extractor.extract_chapter(
                     ep_label,
                     raw_bubbles,
                     official_entries,
                     candidates,
-                    lang=eff_lang,
-                    score_accumulator=score_acc,
-                    bw_accumulator=bw_acc,
-                    line_accumulator=all_lines,
+                    **ex_kwargs,
                 )
                 st["elapsed_s"] = round(float(st.get("elapsed_ms", 0.0)) / 1000.0, 2)
                 st["engine"] = eff_model_key
@@ -1646,7 +1698,7 @@ def extract_glossary_for_chapters(
                     break
                 if progress_cb is not None:
                     progress_cb("glossary_ner", idx - 1, total_ch, f"NER {idx}/{total_ch}: {ep_label}")
-                ep_lines, pre_stats = clean_bubbles_for_ner(raw_bubbles, lang=lang)
+                ep_lines, pre_stats = clean_bubbles_for_ner(raw_bubbles, lang=lang, series_name=series_slug)
                 if not ep_lines:
                     per_chapter_stats.append({"chapter": ep_label, **pre_stats, "added": 0, "quarantined": 0})
                     continue
