@@ -28,12 +28,20 @@ def list_installed_models(base_dir: Optional[Path] = None) -> List[Dict[str, obj
     for key, meta in MODEL_REGISTRY.items():
         mdir = get_model_dir(key, base_dir=base_dir)
         installed = is_model_installed(key, base_dir=base_dir)
+        size_mb = float(meta["size_mb"])  # type: ignore[arg-type]
+        if installed:
+            try:
+                actual_mb = (mdir / str(meta["onnx_file"])).stat().st_size / (1024 * 1024)
+                if actual_mb >= 1.0:
+                    size_mb = round(actual_mb, 1)
+            except OSError:
+                pass
         out.append({
             "model_key": key,
             "path": str(mdir),
             "installed": installed,
             "langs": meta["langs"],
-            "size_mb": meta["size_mb"],
+            "size_mb": size_mb,
             "est_ram_mb": meta["est_ram_mb"],
             "description": meta["description"],
         })

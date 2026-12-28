@@ -825,3 +825,15 @@ def test_gender_inference_does_not_flip_coach_from_neighbor_line():
     infer_character_genders_cumulative(entries, lines, lang="en")
     assert entries["coach ludwig"]["gender"] == "N/A"
     assert entries["wontaek jang"]["gender"] == "M"
+
+
+def test_manhwa_labels_match_finetuned_v2_schema():
+    assert gliner_ner.MANHWA_LABELS == [
+        "character",
+        "place",
+        "organization",
+        "title",
+        "skill",
+        "item",
+    ]
+    assert gliner_ner.GlinerConfig().labels == tuple(gliner_ner.MANHWA_LABELS)

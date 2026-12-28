@@ -22,7 +22,7 @@ VALID_LLM_SLOTS = (2, 4, 6)
 GLINER_NER_PREFIX = "gliner:"
 _GLINER_PRIORITY = ("gliner_large-v2.1", "gliner_medium-v2.1", "gliner_multi-v2.1")
 _GLINER_LABELS: Dict[str, str] = {
-    "gliner_large-v2.1": "GLiNER Large v2.1 (Rapide · 0s swap · EN + Auto-Multi)",
+    "gliner_large-v2.1": "GLiNER Large v2.1 Manhwa v2 (Fine-Tuned · 0s swap · EN + Auto-Multi)",
     "gliner_medium-v2.1": "GLiNER Medium v2.1 (Ultra-rapide · 0s swap)",
     "gliner_multi-v2.1": "GLiNER Multi v2.1 (Multilingue KR/ZH/EN · 0s swap)",
 }

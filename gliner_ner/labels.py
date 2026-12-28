@@ -6,7 +6,6 @@ from typing import Dict, List
 
 MANHWA_LABELS: List[str] = [
     "character",
-    "person",
     "place",
     "organization",
     "title",
@@ -51,7 +50,7 @@ MODEL_REGISTRY: Dict[str, Dict[str, object]] = {
         "size_mb": 853.0,
         "est_ram_mb": 1050,
         "backbone": "microsoft/deberta-v3-large",
-        "description": "Higher-accuracy English GLiNER v2.1 Large (FP16 ONNX)",
+        "description": "Fine-tuned Manhwa English GLiNER v2.1 Large (ONNX)",
     },
     "gliner_multi-v2.1": {
         "repo_id": "onnx-community/gliner_multi-v2.1",

@@ -33,6 +33,7 @@ node_modules/
 frontend/dist/
 
 # Caches, OS & logs
+.obsidian/
 __pycache__/
 *.pyc
 .pytest_cache/
