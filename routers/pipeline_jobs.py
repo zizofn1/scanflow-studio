@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 
 from core.captures_cache import invalidate_captures_cache
 from core.config import CAPTURES_DIR
+from core.events import publish_event
 from core.models import (
     OCRBatchRequest,
     OCRRequest,
@@ -80,25 +81,36 @@ async def start_ocr_batch_job(req: OCRBatchRequest):
     if not req.folders:
         raise HTTPException(status_code=400, detail="No folders provided")
     job_id = uuid.uuid4().hex[:12]
+    now_str = time.strftime("%Y-%m-%d %H:%M:%S")
     job = {
         "job_id": job_id,
+        "category": "translation",
+        "kind": "ocr_batch",
+        "series": f"Batch OCR ({len(req.folders)} ch.)",
+        "folder": req.folders[0],
+        "folders": list(req.folders),
         "status": "running",
         "stage": "ocr_batch",
         "message": f"Batch OCR: 0/{len(req.folders)} chapters",
         "current": 0,
         "total": len(req.folders),
+        "pct": 0,
         "started_at": None,
         "finished_at": None,
         "elapsed_s": 0.0,
         "elapsed_sec": 0.0,
         "step_timings": {},
         "cancelled": False,
+        "paused": False,
+        "created_at": now_str,
+        "updated_at": now_str,
         "_alive": True,
         "_cancel_event": threading.Event(),
         "error": None,
     }
     with _jobs_lock:
         jobs[job_id] = job
+    await asyncio.to_thread(save_jobs_state, True)
 
     async def _runner():
         try:
@@ -122,6 +134,7 @@ async def start_ocr_batch_job(req: OCRBatchRequest):
                     active_names[slot_id] = folder[:24]
                     with _jobs_lock:
                         job["message"] = f"Batch OCR ({workers}x parallel): {done_count}/{len(req.folders)} ({', '.join(active_names.values())})"
+                        job["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
                     target_dir = await asyncio.to_thread(resolve_capture_dir, folder)
                     await asyncio.to_thread(
                         run_ocr_sync,
@@ -140,6 +153,8 @@ async def start_ocr_batch_job(req: OCRBatchRequest):
                     done_count += 1
                     with _jobs_lock:
                         job["current"] = done_count
+                        job["pct"] = min(100, int((done_count / max(1, len(req.folders))) * 100))
+                        job["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
                         job["message"] = f"Batch OCR ({workers}x parallel): {done_count}/{len(req.folders)} done"
                 finally:
                     active_names.pop(slot_id, None)
@@ -160,7 +175,7 @@ async def start_ocr_batch_job(req: OCRBatchRequest):
             await asyncio.to_thread(save_jobs_state, True)
 
     asyncio.create_task(_runner())
-    return {"ok": True, "job_id": job_id}
+    return {"ok": True, "job_id": job_id, "count": len(req.folders)}
 
 
 @router.get("/api/jobs/active")
@@ -312,6 +327,7 @@ def _spawn_background_glossary_job(
                             vault.write_json_locked(g_path, merged_g)
                         else:
                             atomic_write_json(g_path, merged_g)
+                        publish_event("glossaries_changed", {"series": s_name})
                     return added_count
 
                 with track_job_step(job, "glossary"):
@@ -526,6 +542,7 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                                     vault.write_json_locked(g_path, merged_g)
                                 else:
                                     atomic_write_json(g_path, merged_g)
+                                publish_event("glossaries_changed", {"series": s_name})
                             return added_count
 
                         try:
@@ -915,6 +932,7 @@ async def start_series_glossary_job(req: SeriesGlossaryJobRequest):
                                     vault.write_json_locked(g_path, merged_g)
                                 else:
                                     atomic_write_json(g_path, merged_g)
+                                publish_event("glossaries_changed", {"series": req.series})
                         return {
                             "cancelled": False,
                             "added": added_count,
@@ -1118,9 +1136,16 @@ async def start_pipeline_job(req: PipelineJobRequest):
                     import vault
 
                     if is_ner_model_available():
+                        t_gl = time.time()
                         with _jobs_lock:
                             job["stage"] = "glossary"
                             job["message"] = "Auto-Glossaire (GLiNER + Hy-MT3)..."
+
+                        def _gl_progress_single(stage: str, cur: int, tot: int, msg: str) -> None:
+                            if stage == "glossary_ner":
+                                update_job_progress(job, "glossary", cur, max(1, tot), msg, t_gl, 0, 75)
+                            else:
+                                update_job_progress(job, "glossary", cur, max(1, tot), msg, t_gl, 75, 25)
 
                         def _run_auto_glossary_step() -> int:
                             meta = read_capture_json(target_dir / "chapter_info.json", {}) or {}
@@ -1147,6 +1172,8 @@ async def start_pipeline_job(req: PipelineJobRequest):
                                 existing_g,
                                 lang=g_lang,
                                 persist_quarantine=True,
+                                cancel_check=lambda: is_job_cancelled(job_id),
+                                progress_cb=_gl_progress_single,
                             )
                             new_entries = ext_res.get("draft_entries") or {}
                             if not new_entries:
@@ -1157,11 +1184,13 @@ async def start_pipeline_job(req: PipelineJobRequest):
                                     vault.write_json_locked(g_path, merged_g)
                                 else:
                                     atomic_write_json(g_path, merged_g)
+                                publish_event("glossaries_changed", {"series": s_name})
                             return added_count
 
                         try:
-                            with track_job_step(job, "glossary"):
-                                added_g = await asyncio.to_thread(_run_auto_glossary_step)
+                            async with translate_lock:
+                                with track_job_step(job, "glossary"):
+                                    added_g = await asyncio.to_thread(_run_auto_glossary_step)
                             with _jobs_lock:
                                 job["message"] = (
                                     f"Auto-Glossaire : +{added_g} terme(s) ajouté(s)"

@@ -266,6 +266,14 @@ def auto_detect_chapter_lang(target_dir: Path, meta: dict, slot_id: int = 0) -> 
         key=natural_sort_key,
     )
     if not all_imgs:
+        prep_dir = target_dir / "prepared"
+        if prep_dir.is_dir():
+            all_imgs = sorted(
+                (p for p in prep_dir.iterdir()
+                 if p.is_file() and p.suffix.lower() in VALID_IMG_EXTS and p.stem.lower() != "cover"),
+                key=natural_sort_key,
+            )
+    if not all_imgs:
         raise ValueError(f"Cannot auto-detect language for empty chapter folder: {target_dir.name}")
     probe_img = all_imgs[min(len(all_imgs) // 2, len(all_imgs) - 1)]
 

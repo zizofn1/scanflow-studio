@@ -630,7 +630,7 @@ def extract_json_files_from_drive_zip(
 
     size = int(file_size or 0)
     if size <= 0:
-        service = _get_service()
+        service = _build_service()
         meta = service.files().get(fileId=fid, fields="size").execute()
         size = int(meta.get("size") or 0)
     if size < 22:

@@ -124,9 +124,13 @@ def verify_translated_chapter_for_drive(target_dir: Path) -> Tuple[bool, str]:
         if bubbles:
             pages_with_bubbles.append(p_idx)
         for b in bubbles:
+            if b.get("skip"):
+                continue
             src = (b.get("text") or "").strip()
             ar = (b.get("translation") or "").strip()
-            if not src or tr.NON_TRANSLATABLE_RE.match(src):
+            if not src or tr.NON_TRANSLATABLE_RE.match(src) or tr.is_isolated_ocr_noise(src):
+                continue
+            if b.get("is_sfx") and not ar:
                 continue
             total_translatable += 1
             if not ar or tr.arabic_ratio(ar) < 0.45 or tr.has_foreign_leak(ar, src):

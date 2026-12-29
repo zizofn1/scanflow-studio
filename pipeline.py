@@ -100,130 +100,137 @@ def run_translate_stage(
     print(f"\n[2/3] Translate ({tr_lang}) -> {server} (workers={workers})")
     t0 = time.perf_counter()
     pool = tr.ThreadLocalHTTPPool(server)
-    info = tr.fetch_server_info(pool)
-    model_id = info.get("model", "")
-    print(f"  Server: {info}")
+    try:
+        info = tr.fetch_server_info(pool)
+        model_id = info.get("model", "")
+        print(f"  Server: {info}")
 
-    resolved_tm_path = tr.ensure_tm_cache_path(tm_cache_path) if tm_cache_path else None
-    tm_cache = tr.load_json_dict(resolved_tm_path) if resolved_tm_path else None
-    tm_lock = threading.Lock() if tm_cache is not None else None
+        resolved_tm_path = tr.ensure_tm_cache_path(tm_cache_path) if tm_cache_path else None
+        tm_cache = tr.load_json_dict(resolved_tm_path) if resolved_tm_path else None
+        tm_lock = threading.Lock() if tm_cache is not None else None
 
-    eff_ctx_window = tr.resolve_effective_ctx_window(ctx_window)
-    all_texts = [
-        (b.get("text") or "").strip()
-        for page in pages
-        for b in page.get("bubbles", [])
-        if (b.get("text") or "").strip()
-    ]
-    chapter_card = tr.build_chapter_context_card(all_texts, glossary)
-    glossary_ar_phrases = tr.extract_glossary_ar_phrases(glossary, chapter_card)
+        eff_ctx_window = tr.resolve_effective_ctx_window(ctx_window)
+        all_texts = [
+            (b.get("text") or "").strip()
+            for page in pages
+            for b in page.get("bubbles", [])
+            if (b.get("text") or "").strip()
+        ]
+        chapter_card = tr.build_chapter_context_card(all_texts, glossary)
+        glossary_ar_phrases = tr.extract_glossary_ar_phrases(glossary, chapter_card)
 
-    # Flatten all bubbles with (global_idx, page_idx, bubble_idx, text, prev_ctx, bubble_lang)
-    tasks = []
-    dialogue_history: List[str] = []
-    flat_idx = 0
-    for p_idx, page in enumerate(pages):
-        for b_idx, bubble in enumerate(page.get("bubbles", [])):
-            txt = (bubble.get("text") or "").strip()
-            raw_script = (bubble.get("script") or "").strip()
-            b_lang = to_translator_lang(raw_script) if raw_script else tr_lang
-            prev_ctx = dialogue_history[-eff_ctx_window:] if eff_ctx_window > 0 else []
-            tasks.append((flat_idx, p_idx, b_idx, txt, prev_ctx, b_lang))
-            if tr.is_dialogue_context_worthy(txt):
-                dialogue_history.append(txt)
-            flat_idx += 1
+        # Flatten all bubbles with (global_idx, page_idx, bubble_idx, text, prev_ctx, bubble_lang)
+        tasks = []
+        dialogue_history: List[str] = []
+        flat_idx = 0
+        for p_idx, page in enumerate(pages):
+            for b_idx, bubble in enumerate(page.get("bubbles", [])):
+                txt = (bubble.get("text") or "").strip()
+                raw_script = (bubble.get("script") or "").strip()
+                b_lang = to_translator_lang(raw_script) if raw_script else tr_lang
+                prev_ctx = dialogue_history[-eff_ctx_window:] if eff_ctx_window > 0 else []
+                tasks.append((flat_idx, p_idx, b_idx, txt, prev_ctx, b_lang))
+                if tr.is_dialogue_context_worthy(txt):
+                    dialogue_history.append(txt)
+                flat_idx += 1
 
-    if not tasks:
-        print("  No bubbles to translate.")
-        out_json.write_text(json.dumps(pages, ensure_ascii=False, indent=2), encoding="utf-8")
+        if not tasks:
+            print("  No bubbles to translate.")
+            out_json.write_text(json.dumps(pages, ensure_ascii=False, indent=2), encoding="utf-8")
+            return pages
+
+        results: List[Optional[dict]] = [None] * len(tasks)
+        unique_groups: Dict[tuple, List[int]] = {}
+        unique_reps: Dict[tuple, tuple] = {}
+        for g_idx, _p_idx, _b_idx, txt, prev_ctx, b_lang in tasks:
+            eff_ctx = tuple(prev_ctx) if (eff_ctx_window > 0 and prev_ctx) else ()
+            key = (b_lang, txt.strip(), eff_ctx)
+            if key not in unique_groups:
+                unique_groups[key] = [g_idx]
+                unique_reps[key] = (g_idx, txt, list(eff_ctx), b_lang)
+            else:
+                unique_groups[key].append(g_idx)
+
+        with ThreadPoolExecutor(max_workers=min(workers, max(1, len(unique_reps)))) as ex:
+            fut_map = {
+                ex.submit(
+                    tr.translate_one_instrumented,
+                    pool, rep[0], rep[1], rep[2], rep[3], bool(rep[2]), max_ctx_chars,
+                    glossary, tm_cache, tm_lock, model=model_id,
+                    chapter_card=chapter_card, force_unified_prefix=True,
+                ): key
+                for key, rep in unique_reps.items()
+            }
+            done = 0
+            for fut in as_completed(fut_map):
+                key = fut_map[fut]
+                base_res = fut.result()
+                for idx_copy in unique_groups[key]:
+                    r_copy = dict(base_res)
+                    r_copy["id"] = idx_copy
+                    results[idx_copy] = r_copy
+                    done += 1
+                if done % 15 == 0 or done == len(tasks):
+                    print(f"  Progress: {done}/{len(tasks)} ({time.perf_counter() - t0:.1f}s)", flush=True)
+
+        # Post-pass context bleed check (parallel + visible logging)
+        bleed_fixes = 0
+        if eff_ctx_window > 0 and len(results) > 1:
+            bleed_indices = []
+            for i in range(1, len(results)):
+                cur = results[i]
+                if not cur or cur["bypassed"] or cur["cache_hit"] or cur["error"] is not None:
+                    continue
+                for j in range(max(0, i - eff_ctx_window), i):
+                    prev = results[j]
+                    if prev and tr.has_context_bleed(prev["ar"], cur["ar"], prev["src"], cur["src"], glossary_ar_phrases):
+                        bleed_indices.append(i)
+                        break
+            if bleed_indices:
+                bleed_fixes = len(bleed_indices)
+                print(f"  [Bleed-fix] Retrying {bleed_fixes} flagged bubble(s) in parallel...", flush=True)
+                with ThreadPoolExecutor(max_workers=min(workers, bleed_fixes)) as ex:
+                    fix_map = {
+                        ex.submit(
+                            tr.translate_one_instrumented,
+                            pool, i, results[i]["src"], [], tasks[i][5], False, max_ctx_chars,
+                            glossary, None, None, model=model_id,
+                            chapter_card=chapter_card, force_unified_prefix=True,
+                        ): i
+                        for i in bleed_indices
+                    }
+                    for fut in as_completed(fix_map):
+                        i = fix_map[fut]
+                        fixed = fut.result()
+                        results[i] = fixed
+                        if tm_cache is not None and fixed["ar"].strip() and not fixed["needs_review"]:
+                            with tm_lock:
+                                tm_cache[tr.tm_key(tasks[i][5], fixed["src"], model=model_id)] = tr.make_tm_entry(
+                                    fixed["src"], fixed["ar"], lang=tasks[i][5], model=model_id
+                                )
+
+        for g_idx, p_idx, b_idx, _, _, _ in tasks:
+            res = results[g_idx]
+            bubble = pages[p_idx]["bubbles"][b_idx]
+            bubble["translation"] = res["ar"] if res else ""
+            bubble["needs_review"] = bool(res.get("needs_review")) if res else True
+            bubble["is_sfx"] = bool(res.get("is_sfx")) if res else False
+            if not bubble["needs_review"]:
+                bubble.pop("review_reason", None)
+            tr.apply_glossary_compliance_guard(bubble, glossary)
+
+        tmp_out = out_json.with_suffix(".json.tmp")
+        tmp_out.write_text(json.dumps(pages, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp_out, out_json)
+        if resolved_tm_path and tm_cache is not None:
+            tr.save_json_dict(resolved_tm_path, tm_cache)
+
+        hits = sum(1 for r in results if r and r["cache_hit"])
+        review = sum(1 for r in results if r and r.get("needs_review"))
+        print(f"  Done ({time.perf_counter() - t0:.1f}s) | cache_hits={hits} | bleed_fixes={bleed_fixes} | needs_review={review}")
         return pages
-
-    results: List[Optional[dict]] = [None] * len(tasks)
-    unique_groups: Dict[tuple, List[int]] = {}
-    unique_reps: Dict[tuple, tuple] = {}
-    for g_idx, _p_idx, _b_idx, txt, prev_ctx, b_lang in tasks:
-        eff_ctx = tuple(prev_ctx) if (eff_ctx_window > 0 and prev_ctx) else ()
-        key = (b_lang, txt.strip(), eff_ctx)
-        if key not in unique_groups:
-            unique_groups[key] = [g_idx]
-            unique_reps[key] = (g_idx, txt, list(eff_ctx), b_lang)
-        else:
-            unique_groups[key].append(g_idx)
-
-    with ThreadPoolExecutor(max_workers=min(workers, max(1, len(unique_reps)))) as ex:
-        fut_map = {
-            ex.submit(
-                tr.translate_one_instrumented,
-                pool, rep[0], rep[1], rep[2], rep[3], bool(rep[2]), max_ctx_chars,
-                glossary, tm_cache, tm_lock, model=model_id,
-                chapter_card=chapter_card, force_unified_prefix=True,
-            ): key
-            for key, rep in unique_reps.items()
-        }
-        done = 0
-        for fut in as_completed(fut_map):
-            key = fut_map[fut]
-            base_res = fut.result()
-            for idx_copy in unique_groups[key]:
-                r_copy = dict(base_res)
-                r_copy["id"] = idx_copy
-                results[idx_copy] = r_copy
-                done += 1
-            if done % 15 == 0 or done == len(tasks):
-                print(f"  Progress: {done}/{len(tasks)} ({time.perf_counter() - t0:.1f}s)", flush=True)
-
-    # Post-pass context bleed check (parallel + visible logging)
-    bleed_fixes = 0
-    if eff_ctx_window > 0 and len(results) > 1:
-        bleed_indices = []
-        for i in range(1, len(results)):
-            cur = results[i]
-            if not cur or cur["bypassed"] or cur["cache_hit"] or cur["error"] is not None:
-                continue
-            for j in range(max(0, i - eff_ctx_window), i):
-                prev = results[j]
-                if prev and tr.has_context_bleed(prev["ar"], cur["ar"], prev["src"], cur["src"], glossary_ar_phrases):
-                    bleed_indices.append(i)
-                    break
-        if bleed_indices:
-            bleed_fixes = len(bleed_indices)
-            print(f"  [Bleed-fix] Retrying {bleed_fixes} flagged bubble(s) in parallel...", flush=True)
-            with ThreadPoolExecutor(max_workers=min(workers, bleed_fixes)) as ex:
-                fix_map = {
-                    ex.submit(
-                        tr.translate_one_instrumented,
-                        pool, i, results[i]["src"], [], tasks[i][5], False, max_ctx_chars,
-                        glossary, None, None, model=model_id,
-                        chapter_card=chapter_card, force_unified_prefix=True,
-                    ): i
-                    for i in bleed_indices
-                }
-                for fut in as_completed(fix_map):
-                    i = fix_map[fut]
-                    fixed = fut.result()
-                    results[i] = fixed
-                    if tm_cache is not None and fixed["ar"].strip() and not fixed["needs_review"]:
-                        with tm_lock:
-                            tm_cache[tr.tm_key(tasks[i][5], fixed["src"], model=model_id)] = tr.make_tm_entry(
-                                fixed["src"], fixed["ar"], lang=tasks[i][5], model=model_id
-                            )
-
-    for g_idx, p_idx, b_idx, _, _, _ in tasks:
-        res = results[g_idx]
-        bubble = pages[p_idx]["bubbles"][b_idx]
-        bubble["translation"] = res["ar"] if res else ""
-        bubble["needs_review"] = bool(res.get("needs_review")) if res else True
-
-    tmp_out = out_json.with_suffix(".json.tmp")
-    tmp_out.write_text(json.dumps(pages, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp_out, out_json)
-    if resolved_tm_path and tm_cache is not None:
-        tr.save_json_dict(resolved_tm_path, tm_cache)
-
-    hits = sum(1 for r in results if r and r["cache_hit"])
-    review = sum(1 for r in results if r and r.get("needs_review"))
-    print(f"  Done ({time.perf_counter() - t0:.1f}s) | cache_hits={hits} | bleed_fixes={bleed_fixes} | needs_review={review}")
-    return pages
+    finally:
+        pool.close()
 
 
 def generate_review_html(pages: List[dict], out_path: Path, title: str) -> None:

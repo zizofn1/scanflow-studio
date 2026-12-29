@@ -293,7 +293,7 @@ def run_translate_sync(
                     pending.cancel()
                 ex.shutdown(wait=False, cancel_futures=True)
 
-            if eff_ctx_window > 0 and len(results) > 1:
+            if not req.flagged_only and eff_ctx_window > 0 and len(results) > 1:
                 if _cancelled():
                     raise RuntimeError("Job cancelled by user")
                 bleed_indices = []
@@ -348,6 +348,8 @@ def run_translate_sync(
                 bubble["translation"] = res["ar"] if res else ""
                 bubble["needs_review"] = bool(res.get("needs_review")) if res else True
                 bubble["is_sfx"] = bool(res.get("is_sfx")) if res else False
+                if not bubble["needs_review"]:
+                    bubble.pop("review_reason", None)
                 if req.overwrite_manual_edits and not req.flagged_only:
                     bubble.pop("edited_by", None)
                 tr.apply_glossary_compliance_guard(bubble, glossary)

@@ -39,7 +39,7 @@ def is_any_pipeline_job_active() -> bool:
         return True
     with _jobs_lock:
         for j in jobs.values():
-            if j.get("status") in ("running", "queued") and j.get("_alive", True):
+            if j.get("status") in ("running", "queued", "paused") and j.get("_alive", True):
                 return True
     return False
 
