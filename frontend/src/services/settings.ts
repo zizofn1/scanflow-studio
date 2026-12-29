@@ -80,14 +80,6 @@ export async function startLlmServer(): Promise<LlmActionResponse> {
   return res.json();
 }
 
-export async function stopLlmServer(): Promise<LlmActionResponse> {
-  const res = await apiRequest('/api/settings/llm/stop', { method: 'POST' }, 20000);
-  if (!res.ok) {
-    throw await readTextError(res, `HTTP ${res.status}`);
-  }
-  return res.json();
-}
-
 export async function restartSystem(payload?: {
   llm_profile?: LlmProfileId;
   llm_slots?: LlmSlots;

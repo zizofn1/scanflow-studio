@@ -51,7 +51,6 @@ LLM_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "Turbo (1.8B Q4_K_M)",
         "model_name": "Hy-MT3-1.8B-MangaAR-v2-Q4_K_M.gguf",
         "model_path": "models/Hy-MT3-1.8B-MangaAR-v2-Q4_K_M.gguf",
-        "fallback_model_path": "models/Hy-MT3-1.8B-MangaAR-Q4_K_M.gguf",
         "slots": 2,
         "ctx_size": 3072,
         "description": "Rapide · Léger en RAM · 1.8B Q4_K_M",
@@ -61,7 +60,6 @@ LLM_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "Équilibré (1.8B Q8_0)",
         "model_name": "Hy-MT3-1.8B-MangaAR-v2-Q8_0.gguf",
         "model_path": "models/Hy-MT3-1.8B-MangaAR-v2-Q8_0.gguf",
-        "fallback_model_path": "models/Hy-MT3-1.8B-MangaAR-Q8_0.gguf",
         "slots": 2,
         "ctx_size": 3072,
         "description": "Précision améliorée · 1.8B Q8_0",
@@ -71,7 +69,6 @@ LLM_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "Qualité (7B Q4_K_M)",
         "model_name": "Hy-MT3-7B-MangaAR-v2-Q4_K_M.gguf",
         "model_path": "models/Hy-MT3-7B-MangaAR-v2-Q4_K_M.gguf",
-        "fallback_model_path": "models/Hy-MT3-7B-MangaAR-Q4_K_M.gguf",
         "slots": 2,
         "ctx_size": 3072,
         "description": "Qualité supérieure · Plus lourd en RAM · 7B Q4_K_M",
@@ -114,20 +111,7 @@ def _sanitize_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
 
     raw_ner = str(raw.get("ner_model") or DEFAULT_SETTINGS["ner_model"]).strip()
     gliner_key = parse_gliner_ner_value(raw_ner)
-    if gliner_key is not None:
-        ner_model = f"{GLINER_NER_PREFIX}{gliner_key}"
-    elif (
-        not raw_ner
-        or raw_ner.lower() == "auto"
-        or "/" in raw_ner
-        or "\\" in raw_ner
-        or ".." in raw_ner
-        or Path(raw_ner).name != raw_ner
-        or not raw_ner.lower().endswith(".gguf")
-    ):
-        ner_model = "auto"
-    else:
-        ner_model = raw_ner
+    ner_model = f"{GLINER_NER_PREFIX}{gliner_key}" if gliner_key is not None else "auto"
 
     return {
         "llm_profile": profile,
@@ -140,7 +124,7 @@ def _sanitize_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def list_available_ner_models(models_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """List installed GLiNER FP16 ONNX models and models/*.gguf for NER glossary selection."""
+    """List installed GLiNER FP16 ONNX models for NER glossary selection."""
     base = Path(models_dir) if models_dir is not None else MODELS_DIR
     out: List[Dict[str, Any]] = []
 
@@ -159,45 +143,19 @@ def list_available_ner_models(models_dir: Optional[Path] = None) -> List[Dict[st
                     "engine": "gliner",
                     "model_key": key,
                     "size_mb": float(m.get("size_mb") or 0.0),
-                    "recommended": key == "gliner_large-v2.1",
-                    "is_translation_model": False,
+                    "recommended": key == _GLINER_PRIORITY[0],
                     "zero_swap": True,
                     "langs": list(m.get("langs") or []),
                 })
         except Exception:
             pass
 
-    if base.exists() and base.is_dir():
-        for p in base.glob("*.gguf"):
-            if not p.is_file():
-                continue
-            name = p.name
-            low = name.lower()
-            size_mb = round(p.stat().st_size / (1024 * 1024), 1)
-            recommended = ("qwen3" in low and "4b" in low)
-            is_translation = low.startswith("hy-mt3") or "hy-mt" in low
-            out.append({
-                "filename": name,
-                "engine": "gguf",
-                "size_mb": size_mb,
-                "recommended": recommended,
-                "is_translation_model": is_translation,
-                "zero_swap": False,
-            })
-
-    out.sort(
-        key=lambda m: (
-            0 if m.get("engine") == "gliner" else 1,
-            not m["recommended"],
-            m["is_translation_model"],
-            m["filename"].lower(),
-        )
-    )
+    out.sort(key=lambda m: (not m["recommended"], m["filename"].lower()))
     return out
 
 
 def resolve_active_ner_config(models_dir: Optional[Path] = None) -> Optional[Dict[str, Any]]:
-    """Resolve the active NER backend config ('gliner' or 'gguf') from saved settings."""
+    """Resolve the active GLiNER NER backend config from saved settings."""
     base = Path(models_dir) if models_dir is not None else MODELS_DIR
     gliner_base = base / "gliner"
     selected = str(load_settings().get("ner_model", "auto") or "auto").strip()
@@ -221,36 +179,15 @@ def resolve_active_ner_config(models_dir: Optional[Path] = None) -> Optional[Dic
     if sel_gliner is not None:
         return _gliner_cfg(sel_gliner)
 
-    if selected.lower() == "auto":
-        for cand_key in _GLINER_PRIORITY:
-            cfg = _gliner_cfg(cand_key)
-            if cfg is not None:
-                return cfg
-        from core.llama_manager import find_ner_model_path
-
-        gguf_p = find_ner_model_path(models_dir)
-        if gguf_p is not None:
-            return {
-                "engine": "gguf",
-                "path": Path(gguf_p),
-                "display_name": Path(gguf_p).name,
-            }
-        return None
-
-    from core.llama_manager import find_ner_model_path
-
-    gguf_p = find_ner_model_path(models_dir)
-    if gguf_p is not None:
-        return {
-            "engine": "gguf",
-            "path": Path(gguf_p),
-            "display_name": Path(gguf_p).name,
-        }
+    for cand_key in _GLINER_PRIORITY:
+        cfg = _gliner_cfg(cand_key)
+        if cfg is not None:
+            return cfg
     return None
 
 
 def validate_ner_model_value(value: str, models_dir: Optional[Path] = None) -> str:
-    """Validate ner_model setting value ('auto', installed 'gliner:<key>', or existing .gguf basename)."""
+    """Validate ner_model setting value ('auto' or an installed 'gliner:<key>')."""
     val = str(value or "").strip()
     if not val or val.lower() == "auto":
         return "auto"
@@ -264,14 +201,7 @@ def validate_ner_model_value(value: str, models_dir: Optional[Path] = None) -> s
         if not is_model_installed(key, base_dir=base / "gliner"):
             raise ValueError(f"Modèle GLiNER introuvable dans models/gliner/: {key}")
         return f"{GLINER_NER_PREFIX}{key}"
-    if "/" in val or "\\" in val or ".." in val or Path(val).name != val:
-        raise ValueError("Nom de modèle NER invalide (chemin interdit).")
-    if not val.lower().endswith(".gguf"):
-        raise ValueError("Le modèle NER doit être un fichier .gguf ou un modèle gliner:<nom>.")
-    target = base / val
-    if not target.exists() or not target.is_file():
-        raise ValueError(f"Modèle NER introuvable dans models/: {val}")
-    return val
+    raise ValueError("Le modèle NER doit être 'auto' ou un modèle gliner:<nom>.")
 
 
 def load_settings() -> Dict[str, Any]:
@@ -287,9 +217,6 @@ def load_settings() -> Dict[str, Any]:
             return _sanitize_settings(data)
         except Exception:
             return dict(DEFAULT_SETTINGS)
-
-
-get_settings = load_settings
 
 
 def save_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
@@ -311,7 +238,7 @@ def save_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def resolve_model_path(profile: str) -> Optional[str]:
-    """Return an existing GGUF path for the requested profile (primary or fallback), or None."""
+    """Return an existing GGUF path for the requested profile, or None."""
     pid = str(profile or "turbo").strip().lower()
     if pid not in LLM_PROFILES:
         pid = "turbo"
@@ -319,11 +246,6 @@ def resolve_model_path(profile: str) -> Optional[str]:
     primary = Path(cfg["model_path"])
     if primary.exists() and primary.is_file():
         return cfg["model_path"]
-    fb_str = cfg.get("fallback_model_path") or ""
-    if fb_str:
-        fallback = Path(fb_str)
-        if fallback.exists() and fallback.is_file():
-            return fb_str
     return None
 
 
@@ -543,7 +465,6 @@ def get_profiles_info() -> Dict[str, Dict[str, Any]]:
     info: Dict[str, Dict[str, Any]] = {}
     for pid, profile in LLM_PROFILES.items():
         primary = Path(profile["model_path"])
-        fallback = Path(profile["fallback_model_path"]) if profile.get("fallback_model_path") else None
         resolved = ""
         size_bytes = 0
         available = False
@@ -551,10 +472,6 @@ def get_profiles_info() -> Dict[str, Dict[str, Any]]:
             available = True
             resolved = profile["model_path"]
             size_bytes = primary.stat().st_size
-        elif fallback and fallback.exists() and fallback.is_file():
-            available = True
-            resolved = profile["fallback_model_path"]
-            size_bytes = fallback.stat().st_size
         info[pid] = {
             **profile,
             "model_name": Path(resolved).name if resolved else profile["model_name"],

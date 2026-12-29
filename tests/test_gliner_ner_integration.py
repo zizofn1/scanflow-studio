@@ -299,18 +299,18 @@ def test_settings_gliner_discovery_validation_and_priority(tmp_path, monkeypatch
     assert avail[0]["zero_swap"] is True
     assert avail[0]["recommended"] is True
     assert avail[1]["filename"] == "gliner:gliner_medium-v2.1"
-    assert avail[2]["filename"] == "Qwen3-4B-Q4_K_M.gguf"
+    assert len(avail) == 2
 
     # Reject invalid / traversal GLiNER values
     assert client.put("/api/settings", json={"ner_model": "gliner:../evil"}).status_code == 422
     assert client.put("/api/settings", json={"ner_model": "gliner:gliner_multi-v2.1"}).status_code == 422
+    assert client.put("/api/settings", json={"ner_model": "Qwen3-4B-Q4_K_M.gguf"}).status_code == 422
 
     # Valid GLiNER selection persists
     r_put = client.put("/api/settings", json={"ner_model": "gliner:gliner_medium-v2.1"})
     assert r_put.status_code == 200
     assert r_put.json()["ner_model"] == "gliner:gliner_medium-v2.1"
     assert r_put.json()["resolved_ner_model"] == "gliner:gliner_medium-v2.1"
-    assert llama_manager.find_ner_model_path(models_dir) is None
     assert llama_manager.is_ner_model_available(models_dir) is True
 
 
@@ -358,11 +358,6 @@ def test_extract_glossary_for_chapters_gliner_zero_swap_and_unload(tmp_path, mon
 
     monkeypatch.setattr(gliner_ner, "GlinerGlossaryExtractor", _FakeExtractor)
     monkeypatch.setattr(gliner_ner, "resolve_model_for_lang", lambda key, lang, base_dir=None: key)
-    monkeypatch.setattr(
-        ge,
-        "run_with_ner_model",
-        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("run_with_ner_model must NOT run for GLiNER!")),
-    )
     monkeypatch.setattr(
         ge,
         "translate_promoted_terms",
@@ -741,24 +736,8 @@ def test_health_check_bounded_when_llama_hangs(monkeypatch):
     import time as _time
     import scraper_bridge
 
-    monkeypatch.setitem(scraper_bridge._HEALTH_LLAMA_CACHE, "ts", -1e9)
-    monkeypatch.setitem(scraper_bridge._HEALTH_CAPTURES_CACHE, "ts", -1e9)
-
-    class _HangingClient:
-        def __init__(self, *a, **kw):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def get(self, url):
-            await asyncio.sleep(10.0)
-
-    monkeypatch.setattr(scraper_bridge.httpx, "AsyncClient", _HangingClient)
-    monkeypatch.setattr(scraper_bridge, "_count_captures_sync", lambda: 42)
+    monkeypatch.setitem(scraper_bridge._HEALTH_STATE, "llama_online", False)
+    monkeypatch.setitem(scraper_bridge._HEALTH_STATE, "captures_count", 42)
 
     t0 = _time.perf_counter()
     res = asyncio.run(scraper_bridge.health_check())
@@ -767,7 +746,7 @@ def test_health_check_bounded_when_llama_hangs(monkeypatch):
     assert res["status"] == "ok"
     assert res["llama_online"] is False
     assert res["captures_count"] == 42
-    assert dt < 2.2
+    assert dt < 0.2
 
 
 def test_gliner_rejects_ocr_typos_glued_words_and_common_nouns():

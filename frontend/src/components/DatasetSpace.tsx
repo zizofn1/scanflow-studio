@@ -376,8 +376,10 @@ export function DatasetSpace({ initialTab = 'crops', onNotify, onLog }: DatasetS
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
             {activeTab === 'crops'
-              ? 'Curate verified bubble crops and ground-truth transcripts to fine-tune local PaddleOCR / MangaOCR models.'
-              : 'Multi-series queue: extract chapters, run OCR, and pack compressed WebP + JSON ZIP archives.'}
+              ? 'Curate verified bubble crops and ground-truth transcripts to fine-tune local PaddleOCR / OpenVINO PP-OCRv5 models.'
+              : activeTab === 'quotas'
+                ? 'Track dataset collection quotas and category distribution across series.'
+                : 'Multi-series queue: extract chapters, run OCR, and pack compressed WebP + JSON ZIP archives.'}
           </p>
         </div>
 

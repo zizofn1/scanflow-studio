@@ -300,7 +300,6 @@ export interface PipelineRequest {
   flagged_only?: boolean;
   bypass_tm_cache?: boolean;
   repair_from_prev?: boolean;
-  auto_glossary?: boolean;
   glossary_mode?: GlossaryMode;
 }
 
@@ -508,7 +507,6 @@ export interface LlmProfileInfo {
   label: string;
   model_name: string;
   model_path: string;
-  fallback_model_path: string;
   slots: number;
   ctx_size: number;
   description: string;
@@ -683,11 +681,10 @@ export interface TmCachePurgeResponse {
 export interface AvailableNerModel {
   filename: string;
   label?: string;
-  engine?: 'gliner' | 'gguf';
+  engine?: 'gliner';
   model_key?: string;
   size_mb: number;
   recommended: boolean;
-  is_translation_model: boolean;
   zero_swap?: boolean;
   langs?: string[];
 }

@@ -1,9 +1,8 @@
-"""Production two-stage local glossary extractor (Qwen3-4B NER -> Hy-MT3 chained Arabic).
+"""Production two-stage local glossary extractor (GLiNER FP16 ONNX NER -> Hy-MT3 chained Arabic).
 
-Upgrades ported from `scripts/test_glossary_qwen3_v3_1.py`:
+Pipeline stages:
   - Stage 0: Expanded SFX_SET + ultra-short dialogue filler stripping + low-conf OCR filter.
-  - Stage 1: Compact pipe-delimited Qwen3-4B NER output (`N|Term|type|gender|alias1,alias2`,
-             `M|Existing Term|alias1,alias2`, `NONE`) with resilient JSON fallback.
+  - Stage 1: Zero-swap CPU GLiNER FP16 ONNX NER with multilingual routing.
   - Stage 2: Leading `"The "` dedupe key, hard character surname separation guard,
              `X of Y` merge guard, alias sanitizer, generic-noun blocklist, possessive/stem
              occurrence counter, and persistent per-series quarantine sidecar.
@@ -27,7 +26,7 @@ import httpx
 
 import translator as tr
 from core.config import GLOSSARIES_DIR, LLAMA_SERVER_URL
-from core.llama_manager import ensure_llm_running, run_with_ner_model
+from core.llama_manager import ensure_llm_running
 from core.storage import atomic_write_json, safe_segment
 
 logger = logging.getLogger(__name__)
@@ -134,37 +133,8 @@ EXTRA_FOREIGN_RE = re.compile(
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"```(?:[a-zA-Z0-9_-]+)?\s*(.*?)\s*```", re.DOTALL)
-_BULLET_PREFIX_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 _LEADING_THE_RE = re.compile(r"^the\s+", re.IGNORECASE)
 _CJK_HANGUL_RE = re.compile(r"[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]")
-_BLOCKED_TIER_LINE_RE = re.compile(
-    r"\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th))\s+tier\b",
-    re.IGNORECASE,
-)
-
-SYSTEM_PROMPT_PIPE = """You are a strict Named Entity Recognition (NER) extractor for manhwa glossaries.
-Extract ALL genuinely NEW PROPER NOUNS from this episode.
-
-PRIORITY ORDER:
-1. CHARACTERS FIRST: Extract EVERY named person (including ALL CAPS English names like "RENEE", "LAVARD GREYSTONE", "EVAN"), noble, guildmaster, or named deity. Keep each person SEPARATE even if they share a surname. Set gender=M or F whenever clear from context/titles/pronouns; else N/A.
-2. TITLES / HONORIFICS: Unique titles or recurring forms of address (e.g. "Godfather", "Shadow Monarch", "Five Prime Sins") with type=title.
-3. PLACES, ORGS/GUILDS, SKILLS, ITEMS: Named kingdoms, cities, labyrinths, guilds, noble houses, crime syndicates, named abilities/skills, and named artifacts.
-
-OUTPUT FORMAT (compact pipe-delimited lines, NO prose, NO JSON, NO markdown):
-- For each new entity: N|Term|type|gender|alias1,alias2
-  where type is one of: character, place, org, skill, item, title
-  where gender is one of: M, F, N/A
-  leave aliases empty after the last pipe if none (e.g. N|Renee|character|F|)
-- For an alias belonging to an ALREADY KNOWN entity: M|Existing Term|alias1,alias2
-- If nothing new, output only: NONE
-
-RULES:
-- OUTPUT ENGLISH ONLY (0 Arabic).
-- Use clean Title Case in Term.
-- Put only real OCR typos or short name variants in aliases. NEVER put descriptions or phrases like "the land" or "lord of X".
-- NEVER merge different family members sharing a surname.
-- Exclude series title, episode numbers, credits, generic common nouns (Constraint, Hand Seals, Utterances, Savagery, Grand Mansion, Mercenaries, Revenge, Puppet, Grit, Expedition), SFX, and OCR gibberish.
-/no_think"""
 
 
 def levenshtein(a: str, b: str) -> int:
@@ -222,7 +192,7 @@ def clean_bubbles_for_ner(
     lang: str = "en",
     series_name: str = "",
 ) -> Tuple[List[str], Dict[str, int]]:
-    """Stage 0: Drop OCR garbage, credits, title cards, SFX, and ultra-short fillers before Qwen3-4B."""
+    """Stage 0: Drop OCR garbage, credits, title cards, SFX, and ultra-short fillers before GLiNER NER."""
     kept: List[str] = []
     total = len(bubbles)
     is_en = (lang or "en").strip().lower() in ("en", "eng", "english")
@@ -521,261 +491,6 @@ def count_occurrences(variants: List[str], ep_lines: List[str]) -> Tuple[int, st
             if not first_ctx:
                 first_ctx = line
     return hits, first_ctx
-
-
-def parse_json_ner_fallback(content: str) -> Dict[str, List[Dict[str, Any]]]:
-    """Graceful JSON fallback if the model ignores pipe format and emits JSON."""
-    text = _THINK_BLOCK_RE.sub("", content or "").strip()
-    m_fence = _CODE_FENCE_RE.search(text)
-    if m_fence:
-        text = m_fence.group(1).strip()
-    try:
-        data = json.loads(text)
-        if isinstance(data, dict):
-            return {
-                "new_entries": data.get("new_entries", []) if isinstance(data.get("new_entries"), list) else [],
-                "merges": data.get("merges", []) if isinstance(data.get("merges"), list) else [],
-            }
-    except json.JSONDecodeError:
-        pass
-    entries: List[Dict[str, Any]] = []
-    for m in re.finditer(r"\{[^{}]*\"term\"[^{}]*\}", text):
-        try:
-            obj = json.loads(m.group(0))
-            if isinstance(obj, dict) and "term" in obj:
-                obj.setdefault("aliases", [])
-                entries.append(obj)
-        except Exception:
-            continue
-    return {"new_entries": entries, "merges": []}
-
-
-def parse_ner_response(content: str) -> Dict[str, List[Dict[str, Any]]]:
-    """Parse compact pipe-delimited NER output with resilient JSON fallback."""
-    text = _THINK_BLOCK_RE.sub("", content or "").strip()
-    m_fence = _CODE_FENCE_RE.search(text)
-    if m_fence:
-        text = m_fence.group(1).strip()
-    if not text:
-        return {"new_entries": [], "merges": []}
-
-    if text.startswith("{") or text.startswith("[") or '"new_entries"' in text:
-        return parse_json_ner_fallback(text)
-
-    new_entries: List[Dict[str, Any]] = []
-    merges: List[Dict[str, Any]] = []
-
-    for raw_line in text.splitlines():
-        line = _BULLET_PREFIX_RE.sub("", raw_line).strip()
-        if not line or line.upper() == "NONE":
-            continue
-        if "|" not in line:
-            continue
-        parts = [p.strip() for p in line.split("|")]
-        tag = parts[0].upper()
-        if tag == "N" and len(parts) >= 2:
-            term = parts[1]
-            if not term:
-                continue
-            typ = parts[2].lower() if len(parts) >= 3 and parts[2] else "title"
-            gender = _normalize_gender_tag(parts[3] if len(parts) >= 4 else "N/A")
-            alias_str = parts[4] if len(parts) >= 5 else ""
-            aliases = [a.strip() for a in alias_str.split(",") if a.strip()]
-            new_entries.append({
-                "term": term,
-                "type": typ,
-                "gender": gender,
-                "aliases": aliases,
-            })
-        elif tag == "M" and len(parts) >= 3:
-            ex_term = parts[1]
-            aliases = [a.strip() for a in parts[2].split(",") if a.strip()]
-            if ex_term and aliases:
-                merges.append({
-                    "existing_term": ex_term,
-                    "add_aliases": aliases,
-                })
-
-    if not new_entries and not merges and "{" in text:
-        return parse_json_ner_fallback(text)
-
-    return {"new_entries": new_entries, "merges": merges}
-
-
-def call_qwen3_ner(
-    base_url: str,
-    ep_label: str,
-    ep_text: str,
-    known_terms: List[str],
-    *,
-    series_name: str = "",
-    timeout_s: float = 300.0,
-) -> Dict[str, Any]:
-    """Call local Qwen3-4B llama-server with streaming repetition circuit-breaker."""
-    known_block = ", ".join(known_terms) if known_terms else "(none)"
-    series_hdr = f"Manhwa: {series_name} — " if series_name else ""
-    user_prompt = (
-        f"{series_hdr}{ep_label}\n"
-        f"Already known official terms (do NOT duplicate): {known_block}\n\n"
-        f"Dialogue:\n{ep_text}\n\n"
-        "Output ONLY pipe lines (N|Term|type|gender|alias1,alias2 or M|Existing Term|alias1,alias2 or NONE)."
-    )
-    payload = {
-        "model": "qwen3-4b",
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT_PIPE},
-            {"role": "user", "content": user_prompt},
-        ],
-        "temperature": 0.0,
-        "top_p": 0.9,
-        "repeat_penalty": 1.15,
-        "repeat_last_n": 128,
-        "max_tokens": 420,
-        "cache_prompt": True,
-        "stream": True,
-        "chat_template_kwargs": {"enable_thinking": False},
-    }
-    t0 = time.perf_counter()
-    aborted_loop = False
-    has_think = False
-    usage: Dict[str, Any] = {}
-    predicted_n = 0
-    content = ""
-
-    with httpx.Client(timeout=timeout_s) as client:
-        with client.stream(
-            "POST",
-            f"{base_url.rstrip('/')}/v1/chat/completions",
-            json=payload,
-        ) as resp:
-            resp.raise_for_status()
-            content_type = (resp.headers.get("content-type") or "").lower()
-            if "application/json" in content_type and "text/event-stream" not in content_type:
-                resp.read()
-                body = resp.json()
-                msg = body["choices"][0]["message"]
-                content = msg.get("content") or ""
-                has_think = ("<think>" in content) or bool(msg.get("reasoning_content"))
-                usage = body.get("usage", {}) if isinstance(body.get("usage"), dict) else {}
-                predicted_n = int(usage.get("completion_tokens") or 0)
-            else:
-                kept_lines: List[str] = []
-                line_buf = ""
-                prev_norm_line = ""
-                prev_norm_term = ""
-                consec_repeat = 0
-                seen_terms: set[str] = set()
-                dup_term_count = 0
-                bad_streak = 0
-
-                def _process_line(raw_line: str) -> bool:
-                    nonlocal prev_norm_line, prev_norm_term, consec_repeat
-                    nonlocal dup_term_count, bad_streak, has_think
-                    line = _BULLET_PREFIX_RE.sub("", raw_line).strip()
-                    if not line:
-                        return False
-                    line_low = line.lower()
-                    if "<think>" in line_low or "</think>" in line_low:
-                        has_think = True
-                        return False
-                    if line.upper() == "NONE":
-                        bad_streak = 0
-                        kept_lines.append(raw_line)
-                        return False
-                    if _BLOCKED_TIER_LINE_RE.search(line):
-                        bad_streak += 1
-                        return bad_streak >= 8
-
-                    parts = [p.strip() for p in line.split("|")] if "|" in line else []
-                    tag = parts[0].upper() if parts else ""
-                    raw_term = parts[1] if len(parts) >= 2 else ""
-
-                    if tag in ("N", "M") and raw_term:
-                        if _BLOCKED_TIER_LINE_RE.search(raw_term):
-                            bad_streak += 1
-                            return bad_streak >= 8
-                        bad_streak = 0
-                        norm_line = re.sub(r"\s+", " ", line).lower()
-                        norm_term = normalize_dedupe_key(raw_term)
-                        if norm_line == prev_norm_line or (norm_term and norm_term == prev_norm_term):
-                            consec_repeat += 1
-                            if consec_repeat >= 2:
-                                return True
-                        else:
-                            consec_repeat = 1
-                        if norm_term:
-                            if norm_term in seen_terms:
-                                dup_term_count += 1
-                                if dup_term_count >= 3:
-                                    return True
-                            else:
-                                seen_terms.add(norm_term)
-                        prev_norm_line = norm_line
-                        prev_norm_term = norm_term
-                        kept_lines.append(raw_line)
-                        return False
-
-                    bad_streak += 1
-                    if bad_streak >= 8:
-                        return True
-                    kept_lines.append(raw_line)
-                    return False
-
-                for sse_line in resp.iter_lines():
-                    if not sse_line or not sse_line.startswith("data:"):
-                        continue
-                    data_str = sse_line[5:].strip()
-                    if data_str == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data_str)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(chunk.get("usage"), dict):
-                        usage = chunk["usage"]
-                    choices = chunk.get("choices") or []
-                    if not choices:
-                        continue
-                    delta = choices[0].get("delta") or choices[0].get("message") or {}
-                    if delta.get("reasoning_content"):
-                        has_think = True
-                    tok = delta.get("content") or ""
-                    if tok:
-                        predicted_n += 1
-                        line_buf += tok
-                        while "\n" in line_buf:
-                            complete_line, line_buf = line_buf.split("\n", 1)
-                            if _process_line(complete_line):
-                                aborted_loop = True
-                                break
-                        if aborted_loop:
-                            break
-
-                if not aborted_loop and line_buf.strip():
-                    if _process_line(line_buf):
-                        aborted_loop = True
-                if usage.get("completion_tokens"):
-                    predicted_n = int(usage["completion_tokens"])
-                content = "\n".join(kept_lines)
-
-    dt = time.perf_counter() - t0
-    logger.info(
-        "Qwen3 NER [%s]: elapsed=%.2fs predicted_n=%d aborted_loop=%s",
-        ep_label,
-        dt,
-        predicted_n,
-        aborted_loop,
-    )
-    parsed = parse_ner_response(content)
-    return {
-        "result": parsed,
-        "elapsed_s": dt,
-        "usage": usage,
-        "has_think": has_think,
-        "raw": content,
-        "aborted_loop": aborted_loop,
-        "predicted_n": predicted_n,
-    }
 
 
 def apply_quarantine(
@@ -1576,7 +1291,7 @@ def extract_glossary_for_chapters(
     cancel_check: Optional[Callable[[], bool]] = None,
     progress_cb: Optional[Callable[[str, int, int, str], None]] = None,
 ) -> Dict[str, Any]:
-    """Run Stage 0 -> Stage 1 (GLiNER CPU 0s-swap OR Qwen3-4B) -> Stage 2 -> Stage 3 (Hy-MT3)."""
+    """Run Stage 0 -> Stage 1 (GLiNER CPU 0s-swap) -> Stage 2 -> Stage 3 (Hy-MT3)."""
     from core.settings import load_settings, resolve_active_ner_config
 
     official_entries, existing_translated = _seed_official_entries(existing_glossary or {})
@@ -1587,8 +1302,11 @@ def extract_glossary_for_chapters(
     cancelled = False
 
     active_ner = ner_config if ner_config is not None else resolve_active_ner_config()
-    use_gliner = bool(active_ner and active_ner.get("engine") == "gliner")
-    used_engine = "gliner_hymt3" if use_gliner else "qwen3_hymt3"
+    if not active_ner or active_ner.get("engine") != "gliner":
+        raise RuntimeError(
+            "Aucun modèle GLiNER NER installé dans models/gliner/. Sélectionnez un modèle dans Paramètres."
+        )
+    used_engine = "gliner_hymt3"
 
     # Auto-detect dominant script from actual OCR bubbles (overrides stale chapter_info["lang"])
     sample_bubbles = [b for _lbl, bs in chapter_batches for b in bs[:30]]
@@ -1602,133 +1320,92 @@ def extract_glossary_for_chapters(
     else:
         eff_lang = lang
 
-    if use_gliner and active_ner is not None:
-        from core.llama_manager import stop_llm, trim_process_memory
-        from gliner_ner import (
-            GlinerConfig,
-            GlinerGlossaryExtractor,
-            consolidate_official_entries,
-            infer_character_genders_cumulative,
-            resolve_model_for_lang,
+    from core.llama_manager import stop_llm, trim_process_memory
+    from gliner_ner import (
+        GlinerConfig,
+        GlinerGlossaryExtractor,
+        consolidate_official_entries,
+        infer_character_genders_cumulative,
+        resolve_model_for_lang,
+    )
+
+    # RAM safety for 7B profile on 15.4 GB laptops; keep Hy-MT3 alive on 1.8B profiles (0s swap!)
+    try:
+        cur_settings = load_settings()
+        if cur_settings.get("llm_profile") == "quality":
+            import psutil
+
+            avail_gb = float(psutil.virtual_memory().available) / float(1024 ** 3)
+            if avail_gb < 2.5:
+                stop_llm()
+    except Exception:
+        pass
+
+    models_dir_gl = Path(active_ner["models_dir"])
+    eff_model_key = resolve_model_for_lang(str(active_ner["model_key"]), eff_lang, base_dir=models_dir_gl)
+    extractor = GlinerGlossaryExtractor(
+        GlinerConfig(
+            model_key=eff_model_key,
+            model_dir=models_dir_gl / eff_model_key,
         )
+    )
+    score_acc: Dict[str, float] = {}
+    bw_acc: Dict[str, int] = {}
+    all_lines: List[str] = []
+    try:
+        for idx, (ep_label, raw_bubbles) in enumerate(chapter_batches, start=1):
+            if cancel_check and cancel_check():
+                cancelled = True
+                break
+            if progress_cb is not None:
+                progress_cb("glossary_ner", idx - 1, total_ch, f"GLiNER NER {idx}/{total_ch}: {ep_label}")
+            import inspect
 
-        # RAM safety for 7B profile on 15.4 GB laptops; keep Hy-MT3 alive on 1.8B profiles (0s swap!)
+            ex_kwargs: Dict[str, Any] = {
+                "lang": eff_lang,
+                "score_accumulator": score_acc,
+                "bw_accumulator": bw_acc,
+                "line_accumulator": all_lines,
+            }
+            try:
+                sig = inspect.signature(extractor.extract_chapter)
+                if "series_name" in sig.parameters or any(
+                    p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                ):
+                    ex_kwargs["series_name"] = series_slug
+            except (TypeError, ValueError):
+                pass
+            st = extractor.extract_chapter(
+                ep_label,
+                raw_bubbles,
+                official_entries,
+                candidates,
+                **ex_kwargs,
+            )
+            st["elapsed_s"] = round(float(st.get("elapsed_ms", 0.0)) / 1000.0, 2)
+            st["engine"] = eff_model_key
+            per_chapter_stats.append(st)
+            if progress_cb is not None:
+                progress_cb("glossary_ner", idx, total_ch, f"GLiNER NER {idx}/{total_ch}: {ep_label}")
+        if not cancelled:
+            consolidate_official_entries(
+                official_entries,
+                lang=eff_lang,
+                protected_keys=initial_keys,
+                bubble_width_map=bw_acc,
+            )
+            infer_character_genders_cumulative(
+                official_entries,
+                all_lines,
+                lang=eff_lang,
+                protected_keys=initial_keys,
+            )
+    finally:
+        extractor.unload()
         try:
-            cur_settings = load_settings()
-            if cur_settings.get("llm_profile") == "quality":
-                import psutil
-
-                avail_gb = float(psutil.virtual_memory().available) / float(1024 ** 3)
-                if avail_gb < 2.5:
-                    stop_llm()
+            trim_process_memory()
         except Exception:
             pass
-
-        models_dir_gl = Path(active_ner["models_dir"])
-        eff_model_key = resolve_model_for_lang(str(active_ner["model_key"]), eff_lang, base_dir=models_dir_gl)
-        extractor = GlinerGlossaryExtractor(
-            GlinerConfig(
-                model_key=eff_model_key,
-                model_dir=models_dir_gl / eff_model_key,
-            )
-        )
-        score_acc: Dict[str, float] = {}
-        bw_acc: Dict[str, int] = {}
-        all_lines: List[str] = []
-        try:
-            for idx, (ep_label, raw_bubbles) in enumerate(chapter_batches, start=1):
-                if cancel_check and cancel_check():
-                    cancelled = True
-                    break
-                if progress_cb is not None:
-                    progress_cb("glossary_ner", idx - 1, total_ch, f"GLiNER NER {idx}/{total_ch}: {ep_label}")
-                import inspect
-
-                ex_kwargs: Dict[str, Any] = {
-                    "lang": eff_lang,
-                    "score_accumulator": score_acc,
-                    "bw_accumulator": bw_acc,
-                    "line_accumulator": all_lines,
-                }
-                try:
-                    sig = inspect.signature(extractor.extract_chapter)
-                    if "series_name" in sig.parameters or any(
-                        p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-                    ):
-                        ex_kwargs["series_name"] = series_slug
-                except (TypeError, ValueError):
-                    pass
-                st = extractor.extract_chapter(
-                    ep_label,
-                    raw_bubbles,
-                    official_entries,
-                    candidates,
-                    **ex_kwargs,
-                )
-                st["elapsed_s"] = round(float(st.get("elapsed_ms", 0.0)) / 1000.0, 2)
-                st["engine"] = eff_model_key
-                per_chapter_stats.append(st)
-                if progress_cb is not None:
-                    progress_cb("glossary_ner", idx, total_ch, f"GLiNER NER {idx}/{total_ch}: {ep_label}")
-            if not cancelled:
-                consolidate_official_entries(
-                    official_entries,
-                    lang=eff_lang,
-                    protected_keys=initial_keys,
-                    bubble_width_map=bw_acc,
-                )
-                infer_character_genders_cumulative(
-                    official_entries,
-                    all_lines,
-                    lang=eff_lang,
-                    protected_keys=initial_keys,
-                )
-        finally:
-            extractor.unload()
-            try:
-                trim_process_memory()
-            except Exception:
-                pass
-    else:
-        def _run_ner_pass(ner_base_url: str) -> None:
-            nonlocal cancelled
-            for idx, (ep_label, raw_bubbles) in enumerate(chapter_batches, start=1):
-                if cancel_check and cancel_check():
-                    cancelled = True
-                    break
-                if progress_cb is not None:
-                    progress_cb("glossary_ner", idx - 1, total_ch, f"NER {idx}/{total_ch}: {ep_label}")
-                ep_lines, pre_stats = clean_bubbles_for_ner(raw_bubbles, lang=lang, series_name=series_slug)
-                if not ep_lines:
-                    per_chapter_stats.append({"chapter": ep_label, **pre_stats, "added": 0, "quarantined": 0})
-                    continue
-                ep_text = "\n".join(ep_lines)
-                known_terms = [e["term"] for e in official_entries.values()]
-                ner_res = call_qwen3_ner(
-                    ner_base_url,
-                    ep_label,
-                    ep_text,
-                    known_terms,
-                    series_name=series_slug,
-                )
-                q_stats = apply_quarantine(ep_label, ep_lines, ner_res["result"], official_entries, candidates)
-                per_chapter_stats.append({
-                    "chapter": ep_label,
-                    **pre_stats,
-                    "added": q_stats["added"],
-                    "promoted_from_quarantine": q_stats["promoted_from_quarantine"],
-                    "quarantined": q_stats["quarantined"],
-                    "merged": q_stats["merged"],
-                    "dropped": q_stats["dropped"],
-                    "elapsed_s": round(ner_res["elapsed_s"], 2),
-                    "has_think": ner_res["has_think"],
-                    "aborted_loop": bool(ner_res.get("aborted_loop", False)),
-                    "predicted_n": int(ner_res.get("predicted_n", 0)),
-                })
-                if progress_cb is not None:
-                    progress_cb("glossary_ner", idx, total_ch, f"NER {idx}/{total_ch}: {ep_label}")
-
-        run_with_ner_model(_run_ner_pass)
 
     if persist_quarantine and not cancelled:
         save_series_quarantine(series_slug, candidates, quarantine_dir=quarantine_dir)

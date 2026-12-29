@@ -1,32 +1,26 @@
-"""OCR, Translation, Typesetting, Streaming Pipeline Jobs, SSE, Pause/Resume & Overnight Queue Router."""
+"""OCR, Translation, Typesetting, Streaming Pipeline Jobs, SSE & Pause/Resume Router."""
 
 import asyncio
 import inspect
 import json
-import re
 import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Dict, List, Optional
 
-import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
-import dataset_manager as dm
 from core.captures_cache import invalidate_captures_cache
 from core.config import CAPTURES_DIR
-from core.http_images import detect_image_ext, infer_referer
 from core.models import (
     OCRBatchRequest,
     OCRRequest,
-    OvernightQueueRequest,
     PipelineJobRequest,
     SeriesGlossaryJobRequest,
     SeriesPipelineRequest,
     TranslateRequest,
-    TypesetRequest,
     resolve_glossary_mode,
     resolve_lang,
     to_ocr_lang,
@@ -64,44 +58,8 @@ from core.storage import (
     resolve_capture_dir,
     safe_segment,
 )
-from routers.catalog import extract_chapter, list_series_chapters
 
 router = APIRouter()
-
-
-@router.post("/api/ocr")
-async def run_ocr_endpoint(req: OCRRequest):
-    target_dir = await asyncio.to_thread(resolve_capture_dir, req.folder)
-    async with ocr_lock:
-        try:
-            return await asyncio.to_thread(run_ocr_sync, target_dir, req)
-        except ImportError as e:
-            raise HTTPException(status_code=500, detail=f"OCR dependencies missing: {e}")
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"OCR error: {e}")
-
-
-@router.post("/api/translate")
-async def run_translate_endpoint(req: TranslateRequest):
-    target_dir = await asyncio.to_thread(resolve_capture_dir, req.folder)
-    async with translate_lock:
-        try:
-            return await asyncio.to_thread(run_translate_sync, target_dir, req)
-        except FileNotFoundError as e:
-            raise HTTPException(status_code=400, detail=str(e))
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"Translation failed (is llama-server running?): {e}")
-
-
-@router.post("/api/typeset")
-async def run_typeset_endpoint(req: TypesetRequest):
-    target_dir = await asyncio.to_thread(resolve_capture_dir, req.folder)
-    try:
-        return await asyncio.to_thread(run_typeset_sync, target_dir, None)
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Typeset error: {e}")
 
 
 @router.post("/api/typeset/{folder}/page/{page_idx}")
@@ -417,7 +375,7 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
     if not valid_dirs:
         raise HTTPException(status_code=404, detail="No valid chapter folders found")
 
-    eff_glossary_mode = resolve_glossary_mode(req.auto_glossary, req.glossary_mode)
+    eff_glossary_mode = resolve_glossary_mode(req.glossary_mode)
 
     job_id = uuid.uuid4().hex[:12]
     total_ch = len(valid_dirs)
@@ -525,19 +483,11 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                         if bubbles:
                             chapter_batches.append((d.name, bubbles))
                     if chapter_batches:
-                        from core.settings import resolve_active_ner_config
-
-                        _ner_cfg = resolve_active_ner_config()
-                        _ner_lbl = (
-                            "GLiNER + Hy-MT3"
-                            if (_ner_cfg and _ner_cfg.get("engine") == "gliner")
-                            else "Qwen3-4B + Hy-MT3"
-                        )
                         with _jobs_lock:
                             job["stage"] = "glossary"
                             job["pct"] = 35
                             job["message"] = (
-                                f"Auto-Glossaire batch ({len(chapter_batches)} ch.) — {_ner_lbl}..."
+                                f"Auto-Glossaire batch ({len(chapter_batches)} ch.) — GLiNER + Hy-MT3..."
                             )
 
                         def _run_batch_glossary() -> int:
@@ -679,7 +629,6 @@ async def start_series_pipeline_job(req: SeriesPipelineRequest):
                     ctx_window=req.ctx_window,
                     workers=req.workers,
                     overwrite_manual_edits=req.overwrite_manual_edits,
-                    auto_glossary=False,
                     glossary_mode="off",
                 )
                 sub_job = {
@@ -822,7 +771,7 @@ async def start_series_glossary_job(req: SeriesGlossaryJobRequest):
     if not is_ner_model_available():
         raise HTTPException(
             status_code=400,
-            detail="Aucun modèle NER installé (GLiNER ou Qwen3-4B). Sélectionnez un modèle dans Paramètres.",
+            detail="Aucun modèle GLiNER NER installé. Sélectionnez un modèle dans Paramètres.",
         )
 
     seen_dirs = set()
@@ -1072,7 +1021,7 @@ async def start_pipeline_job(req: PipelineJobRequest):
     async def _run_inner():
         try:
             done_message = "Terminé !"
-            eff_glossary_mode = resolve_glossary_mode(req.auto_glossary, req.glossary_mode)
+            eff_glossary_mode = resolve_glossary_mode(req.glossary_mode)
             if (
                 req.stream_pages
                 and req.run_ocr
@@ -1169,17 +1118,9 @@ async def start_pipeline_job(req: PipelineJobRequest):
                     import vault
 
                     if is_ner_model_available():
-                        from core.settings import resolve_active_ner_config
-
-                        _ner_cfg = resolve_active_ner_config()
-                        _ner_lbl = (
-                            "GLiNER + Hy-MT3"
-                            if (_ner_cfg and _ner_cfg.get("engine") == "gliner")
-                            else "Qwen3-4B + Hy-MT3"
-                        )
                         with _jobs_lock:
                             job["stage"] = "glossary"
-                            job["message"] = f"Auto-Glossaire ({_ner_lbl})..."
+                            job["message"] = "Auto-Glossaire (GLiNER + Hy-MT3)..."
 
                         def _run_auto_glossary_step() -> int:
                             meta = read_capture_json(target_dir / "chapter_info.json", {}) or {}
@@ -1548,203 +1489,3 @@ def track_download_job(payload: dict):
     return {"ok": True, "job_id": jid, "job": job_copy}
 
 
-def _index_existing_captures_sync() -> Dict[str, Path]:
-    existing_by_url: Dict[str, Path] = {}
-    if CAPTURES_DIR.exists():
-        for d in CAPTURES_DIR.iterdir():
-            if not d.is_dir():
-                continue
-            mp = d / "chapter_info.json"
-            if mp.exists():
-                m = read_capture_json(mp, {}, raise_on_error=False) or {}
-                if m.get("url"):
-                    existing_by_url[m["url"]] = d
-    return existing_by_url
-
-
-@router.post("/api/jobs/overnight")
-async def start_overnight_job(req: OvernightQueueRequest):
-    """Overnight multi-series auto-pipeline: discover chapters -> download -> 3x parallel OCR -> collect dataset."""
-    urls = [u.strip() for u in req.series_urls if u and u.strip()]
-    if not urls:
-        raise HTTPException(status_code=400, detail="No series URLs provided")
-
-    now_str = time.strftime("%Y-%m-%d %H:%M:%S")
-    job_id = uuid.uuid4().hex[:12]
-    job = {
-        "job_id": job_id,
-        "folder": "overnight_queue",
-        "status": "running",
-        "stage": "discover",
-        "message": f"Discovering chapters for {len(urls)} series...",
-        "current": 0,
-        "total": len(urls),
-        "started_at": None,
-        "finished_at": None,
-        "elapsed_s": 0.0,
-        "elapsed_sec": 0.0,
-        "step_timings": {},
-        "cancelled": False,
-        "paused": False,
-        "_alive": True,
-        "_cancel_event": threading.Event(),
-        "created_at": now_str,
-        "updated_at": now_str,
-        "error": None,
-    }
-    with _jobs_lock:
-        jobs[job_id] = job
-    await asyncio.to_thread(save_jobs_state, True)
-
-    async def _runner():
-        try:
-            mark_job_started(job)
-            existing_by_url = await asyncio.to_thread(_index_existing_captures_sync)
-
-            chapter_tasks: List[dict] = []
-            for s_idx, s_url in enumerate(urls):
-                if job["cancelled"]:
-                    break
-                with _jobs_lock:
-                    job["message"] = f"Discovering {s_idx + 1}/{len(urls)}: {s_url[:45]}"
-                try:
-                    res = await list_series_chapters(s_url)
-                    chs = res.get("chapters") or []
-                    if req.chapters_per_series > 0:
-                        chs = chs[:req.chapters_per_series]
-                    for ch in chs:
-                        chapter_tasks.append({"url": ch["url"], "title": ch.get("title") or "Chapter"})
-                except Exception:
-                    chapter_tasks.append({"url": s_url, "title": "Chapter"})
-
-            if not chapter_tasks:
-                with _jobs_lock:
-                    job["status"] = "error"
-                    job["message"] = "No chapters found from provided URLs."
-                return
-
-            with _jobs_lock:
-                job["total"] = len(chapter_tasks)
-                job["current"] = 0
-                job["stage"] = "download_ocr"
-
-            workers = min(3, max(1, req.ocr_workers), len(chapter_tasks))
-            slot_queue: asyncio.Queue = asyncio.Queue()
-            for s_id in range(workers):
-                slot_queue.put_nowait(s_id)
-
-            done_count = 0
-            dl_sem = asyncio.Semaphore(2)
-
-            async def _process_chapter(ch_item: dict):
-                nonlocal done_count
-                if job["cancelled"]:
-                    return
-                ch_url = ch_item["url"]
-                ch_title = ch_item["title"]
-
-                target_dir = existing_by_url.get(ch_url)
-                if target_dir and req.skip_existing and (target_dir / "ocr_bubbles.json").exists():
-                    if req.collect_dataset:
-                        try:
-                            pages = await asyncio.to_thread(
-                                read_capture_json, target_dir / "ocr_bubbles.json", None, raise_on_error=False
-                            )
-                            if pages:
-                                await asyncio.to_thread(dm.collect_from_chapter, target_dir, pages)
-                        except Exception:
-                            pass
-                    done_count += 1
-                    with _jobs_lock:
-                        job["current"] = done_count
-                        job["message"] = f"Overnight: {done_count}/{len(chapter_tasks)} (skipped existing)"
-                    return
-
-                if not target_dir:
-                    async with dl_sem:
-                        if job["cancelled"]:
-                            return
-                        ext_res = await extract_chapter(ch_url)
-                        img_urls = ext_res.get("images") or []
-                        if not img_urls:
-                            done_count += 1
-                            with _jobs_lock:
-                                job["current"] = done_count
-                            return
-                        slug = safe_segment(re.sub(r"\s+", "_", ch_title)[:60], "chapter")
-                        ts = time.strftime("%Y-%m-%d-%H-%M")
-                        folder_name = f"{slug}_{ts}_{uuid.uuid4().hex[:4]}"
-                        target_dir = CAPTURES_DIR / folder_name
-                        await asyncio.to_thread(target_dir.mkdir, parents=True, exist_ok=True)
-                        async with httpx.AsyncClient(follow_redirects=True, timeout=25.0) as client:
-                            for idx, im_u in enumerate(img_urls):
-                                if job["cancelled"]:
-                                    return
-                                hdrs = {"Referer": infer_referer(im_u, ch_url)} if infer_referer(im_u, ch_url) else {}
-                                try:
-                                    r = await client.get(im_u, headers=hdrs)
-                                    if r.status_code == 200 and r.content:
-                                        img_ext = detect_image_ext(r.content, r.headers.get("content-type", ""), im_u)
-                                        await asyncio.to_thread((target_dir / f"{idx + 1:03d}{img_ext}").write_bytes, r.content)
-                                except Exception:
-                                    pass
-                        await asyncio.to_thread(
-                            atomic_write_json,
-                            target_dir / "chapter_info.json",
-                            {
-                                "title": ch_title,
-                                "url": ch_url,
-                                "lang": req.lang,
-                                "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                            },
-                        )
-                        invalidate_captures_cache(target_dir.name, CAPTURES_DIR)
-
-                slot_id = await slot_queue.get()
-                try:
-                    if job["cancelled"]:
-                        return
-                    with _jobs_lock:
-                        job["message"] = f"Overnight ({workers}x OCR): {done_count}/{len(chapter_tasks)} — {target_dir.name[:28]}"
-                    await asyncio.to_thread(
-                        run_ocr_sync,
-                        target_dir,
-                        OCRRequest(folder=target_dir.name, lang=req.lang, auto_stitch=req.auto_stitch),
-                        None,
-                        slot_id,
-                        get_job_cancel_event(job),
-                        1 if workers > 1 else None,
-                    )
-                    if req.collect_dataset and (target_dir / "ocr_bubbles.json").exists():
-                        pages = await asyncio.to_thread(
-                            read_capture_json, target_dir / "ocr_bubbles.json", None, raise_on_error=False
-                        )
-                        if pages:
-                            await asyncio.to_thread(dm.collect_from_chapter, target_dir, pages)
-                    done_count += 1
-                    with _jobs_lock:
-                        job["current"] = done_count
-                        job["message"] = f"Overnight ({workers}x OCR): {done_count}/{len(chapter_tasks)} done"
-                finally:
-                    slot_queue.put_nowait(slot_id)
-
-            await asyncio.gather(*(_process_chapter(c) for c in chapter_tasks))
-            mark_job_finished(
-                job,
-                "cancelled" if job["cancelled"] else "done",
-                "Cancelled" if job["cancelled"] else f"Overnight queue complete ({done_count}/{len(chapter_tasks)} chapters)!",
-            )
-        except Exception as e:
-            mark_job_finished(
-                job,
-                "cancelled" if job["cancelled"] else "error",
-                f"Error: {e}",
-                error=str(e),
-            )
-        finally:
-            with _jobs_lock:
-                job["_alive"] = False
-            await asyncio.to_thread(save_jobs_state, True)
-
-    asyncio.create_task(_runner())
-    return {"ok": True, "job_id": job_id}

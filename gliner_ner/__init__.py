@@ -19,7 +19,7 @@ from gliner_ner.engine import (
     word_zipf,
 )
 from gliner_ner.labels import LABEL_TO_TYPE, MANHWA_LABELS, MODEL_REGISTRY
-from gliner_ner.model_manager import ensure_model_downloaded, get_model_dir, is_model_installed, list_installed_models
+from gliner_ner.model_manager import get_model_dir, is_model_installed, list_installed_models
 from gliner_ner.postprocess import (
     consolidate_and_format,
     consolidate_official_entries,
@@ -199,7 +199,6 @@ __all__ = [
     "consolidate_and_format",
     "consolidate_official_entries",
     "detect_bubbles_lang",
-    "ensure_model_downloaded",
     "extract_structural_boosters",
     "get_model_dir",
     "infer_character_genders_cumulative",

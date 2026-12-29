@@ -51,22 +51,14 @@ def normalize_glossary_mode(value: object) -> Optional[str]:
     return norm
 
 
-def resolve_glossary_mode(auto_glossary: bool = False, glossary_mode: Optional[str] = None) -> str:
+def resolve_glossary_mode(glossary_mode: Optional[str] = None) -> str:
     norm = normalize_glossary_mode(glossary_mode)
-    if norm in VALID_GLOSSARY_MODES:
-        return norm
-    return "before" if auto_glossary else "off"
+    return norm if norm in VALID_GLOSSARY_MODES else "off"
 
 _TRANSLATOR_LANG_MAP: dict[LangEnum, str] = {
     LangEnum.KR: "kr",
     LangEnum.ZH: "cn",
     LangEnum.EN: "en",
-}
-
-_DISPLAY_LANG_MAP: dict[LangEnum, str] = {
-    LangEnum.KR: "KR",
-    LangEnum.ZH: "ZH",
-    LangEnum.EN: "EN",
 }
 
 
@@ -96,10 +88,6 @@ def to_ocr_lang(value: object) -> str:
 
 def to_translator_lang(value: object) -> str:
     return _TRANSLATOR_LANG_MAP[resolve_lang(value, allow_auto=False)]
-
-
-def to_display_lang(value: object) -> str:
-    return _DISPLAY_LANG_MAP[resolve_lang(value, allow_auto=False)]
 
 
 class CapturePayload(BaseModel):
@@ -229,10 +217,6 @@ class TranslateRequest(BaseModel):
         return resolve_lang(v, allow_auto=True)
 
 
-class TypesetRequest(BaseModel):
-    folder: str
-
-
 class BubblesUpdateRequest(BaseModel):
     pages: List[dict]
 
@@ -331,7 +315,6 @@ class PipelineJobRequest(BaseModel):
     flagged_only: bool = False
     bypass_tm_cache: bool = False
     repair_from_prev: bool = False
-    auto_glossary: bool = False
     glossary_mode: Optional[str] = None
 
     @field_validator("lang", mode="before")
@@ -354,7 +337,6 @@ class SeriesPipelineRequest(BaseModel):
     ctx_window: int = 1
     workers: Optional[int] = None
     overwrite_manual_edits: bool = False
-    auto_glossary: bool = False
     glossary_mode: Optional[str] = None
 
     @field_validator("lang", mode="before")
@@ -374,21 +356,6 @@ class SeriesGlossaryJobRequest(BaseModel):
     auto_merge: bool = True
 
 
-class OvernightQueueRequest(BaseModel):
-    series_urls: List[str]
-    chapters_per_series: int = 10
-    lang: LangEnum = LangEnum.AUTO
-    auto_stitch: bool = True
-    ocr_workers: int = 3
-    collect_dataset: bool = True
-    skip_existing: bool = True
-
-    @field_validator("lang", mode="before")
-    @classmethod
-    def _validate_lang(cls, v: object) -> LangEnum:
-        return resolve_lang(v, allow_auto=True)
-
-
 class ChapterCacheWriteRequest(BaseModel):
     url: str
     alias_url: str = ""
@@ -404,14 +371,6 @@ class ReadingProgressUpdateRequest(BaseModel):
     pct: float
     series: str = ""
     title: str = ""
-    updated_at: Optional[str] = None
-
-
-class LegacyRecentReadItem(BaseModel):
-    folder: str
-    series: str = ""
-    title: str = ""
-    pct: float = 0.0
     updated_at: Optional[str] = None
 
 

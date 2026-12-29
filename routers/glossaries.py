@@ -127,7 +127,7 @@ def _read_existing_glossary_sync(series: str, is_priv_site: bool) -> tuple[Path,
 
 @router.post("/api/glossaries/{series}/auto")
 async def auto_generate_glossary(series: str, payload: dict):
-    """Extract character names, terms, and gender hints using Qwen3-4B -> Hy-MT3 (or fallback LLM)."""
+    """Extract character names, terms, and gender hints using GLiNER NER -> Hy-MT3 (or fallback LLM)."""
     from core.glossary_extractor import extract_glossary_for_chapters
     from core.llama_manager import is_ner_model_available
     from core.pipeline.progress import is_any_pipeline_job_active
@@ -174,7 +174,7 @@ async def auto_generate_glossary(series: str, payload: dict):
     p, is_priv, existing, general_keys = await asyncio.to_thread(_read_existing_glossary_sync, series, is_priv_site)
     out_series = f"private:{p.stem}" if is_priv else p.stem
 
-    # Preferred path: two-stage GLiNER CPU (0s swap) or Qwen3-4B NER -> Hy-MT3 chained Arabic translation
+    # Preferred path: two-stage GLiNER CPU (0s swap) NER -> Hy-MT3 chained Arabic translation
     if is_ner_model_available():
         merged_existing: Dict[str, Any] = {}
         if isinstance(existing, dict):
@@ -200,7 +200,7 @@ async def auto_generate_glossary(series: str, payload: dict):
         return {
             "ok": True,
             "draft": True,
-            "engine": ext_res.get("engine") or "qwen3_hymt3",
+            "engine": ext_res.get("engine") or "gliner_hymt3",
             "series": out_series,
             "folder": primary_folder,
             "added": len(draft_entries),
@@ -211,7 +211,7 @@ async def auto_generate_glossary(series: str, payload: dict):
             "private": is_priv,
         }
 
-    # Graceful fallback when Qwen3-4B GGUF is not installed in models/
+    # Graceful fallback when no GLiNER ONNX model is installed in models/gliner/
     lines = []
     for _label, bubbles in chapter_batches:
         for b in bubbles:

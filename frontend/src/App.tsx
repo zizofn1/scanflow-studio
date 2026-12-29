@@ -642,9 +642,17 @@ export default function App() {
                 <span className="text-slate-700 dark:text-slate-300">
                   <span className="hidden sm:inline">LLM: </span>
                   {health.llamaOnline
-                    ? health.llamaSlots
-                      ? `Turbo · ${health.llamaSlots}x`
-                      : 'Online'
+                    ? (() => {
+                        const modelLow = (health.llamaModel || '').toLowerCase();
+                        const label = modelLow.includes('7b')
+                          ? '7B'
+                          : modelLow.includes('q8')
+                            ? '1.8B Q8'
+                            : modelLow.includes('1.8b')
+                              ? '1.8B'
+                              : 'Online';
+                        return health.llamaSlots ? `${label} · ${health.llamaSlots}x` : label;
+                      })()
                     : 'Off'}
                 </span>
               </span>

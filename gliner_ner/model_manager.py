@@ -46,26 +46,3 @@ def list_installed_models(base_dir: Optional[Path] = None) -> List[Dict[str, obj
             "description": meta["description"],
         })
     return out
-
-
-def ensure_model_downloaded(model_key: str, base_dir: Optional[Path] = None) -> Path:
-    """Ensure the requested GLiNER FP16 ONNX model files exist locally."""
-    if model_key not in MODEL_REGISTRY:
-        raise ValueError(f"Unknown GLiNER model '{model_key}'. Choose from: {list(MODEL_REGISTRY)}")
-    meta = MODEL_REGISTRY[model_key]
-    mdir = get_model_dir(model_key, base_dir=base_dir)
-    if is_model_installed(model_key, base_dir=base_dir):
-        return mdir
-
-    from huggingface_hub import hf_hub_download
-
-    mdir.mkdir(parents=True, exist_ok=True)
-    for fn in meta["files"]:  # type: ignore[union-attr]
-        target = mdir / str(fn)
-        if not target.exists():
-            hf_hub_download(
-                repo_id=str(meta["repo_id"]),
-                filename=str(fn),
-                local_dir=str(mdir),
-            )
-    return mdir

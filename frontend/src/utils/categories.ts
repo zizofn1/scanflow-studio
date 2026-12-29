@@ -109,7 +109,3 @@ export function getCategoryMeta(raw?: string | null): CategoryDefinition | null 
 export function getCategoryLabel(raw?: string | null): string {
   return getCategoryMeta(raw)?.label ?? UNCATEGORIZED_LABEL;
 }
-
-export function getCategoryShortLabel(raw?: string | null): string {
-  return getCategoryMeta(raw)?.shortLabel ?? UNCATEGORIZED_LABEL;
-}

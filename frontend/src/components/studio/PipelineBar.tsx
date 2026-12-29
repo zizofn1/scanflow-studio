@@ -392,7 +392,7 @@ export function PipelineBar({
                   if (res.added <= 0) {
                     onNotify('Auto Glossary', 'Aucun nouveau terme détecté à proposer pour ce chapitre.', 'info');
                   } else {
-                    onLog('Glossary', `Draft LLM prêt: ${res.added} terme(s) pour "${res.series}".`, 'info');
+                    onLog('Glossary', `Draft GLiNER prêt: ${res.added} terme(s) pour "${res.series}".`, 'info');
                     onNotify(
                       'Auto Glossary Draft Ready',
                       `${res.added} terme(s) proposés pour "${res.series}". Validez-les avant sauvegarde.`,
@@ -406,16 +406,16 @@ export function PipelineBar({
                     });
                   }
                 } catch (err) {
-                  onNotify('Auto Glossary Error', err instanceof Error ? err.message : 'Erreur LLM', 'error');
+                  onNotify('Auto Glossary Error', err instanceof Error ? err.message : 'Erreur NER', 'error');
                 } finally {
                   setAutoGlossaryBusy(false);
                 }
               }}
-              title="Extraire automatiquement le glossaire avec LLM (llama-server)"
+              title="Extraire automatiquement le glossaire avec GLiNER NER + Hy-MT3"
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50 transition-colors whitespace-nowrap"
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{autoGlossaryBusy ? 'LLM...' : 'Auto Glossary'}</span>
+              <span>{autoGlossaryBusy ? 'NER...' : 'Auto Glossary'}</span>
             </button>
 
             <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0b0d14] text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer select-none whitespace-nowrap">

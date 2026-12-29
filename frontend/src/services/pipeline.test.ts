@@ -1,18 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchWithTimeout } from './http';
 import { subscribeToPipelineJob } from './pipeline';
-import type { PipelineJobEvent, PipelineRequest } from '../types/scanflow';
-
-const DUMMY_REQ: PipelineRequest = {
-  folder: 'demo',
-  lang: 'auto',
-  series: null,
-  auto_stitch: true,
-  run_ocr: true,
-  run_translate: true,
-  run_typeset: true,
-  stream_pages: true,
-};
+import type { PipelineJobEvent } from '../types/scanflow';
 
 class MockEventSource {
   static instances: MockEventSource[] = [];
@@ -75,7 +64,7 @@ describe('subscribeToPipelineJob', () => {
     const events: PipelineJobEvent[] = [];
     const onError = vi.fn();
 
-    subscribeToPipelineJob('job1', DUMMY_REQ, (e) => events.push(e), onError);
+    subscribeToPipelineJob('job1', (e) => events.push(e), onError);
     const es = MockEventSource.instances[0];
     expect(es).toBeDefined();
 
@@ -93,7 +82,7 @@ describe('subscribeToPipelineJob', () => {
 
   it.each(['error', 'cancelled', 'interrupted'])('closes on terminal status %s', (status) => {
     vi.stubGlobal('EventSource', MockEventSource);
-    subscribeToPipelineJob('job2', DUMMY_REQ, () => {});
+    subscribeToPipelineJob('job2', () => {});
     const es = MockEventSource.instances[0];
 
     es.emit({ job_id: 'job2', folder: 'demo', status, completed_pages: [] });
@@ -103,7 +92,7 @@ describe('subscribeToPipelineJob', () => {
   it('closes cleanly without calling onError after manual unsubscribe', () => {
     vi.stubGlobal('EventSource', MockEventSource);
     const onError = vi.fn();
-    const unsub = subscribeToPipelineJob('job3', DUMMY_REQ, () => {}, onError);
+    const unsub = subscribeToPipelineJob('job3', () => {}, onError);
     const es = MockEventSource.instances[0];
 
     unsub();
@@ -120,7 +109,7 @@ describe('subscribeToPipelineJob', () => {
     try {
       vi.setSystemTime(1000);
       const events: PipelineJobEvent[] = [];
-      subscribeToPipelineJob('job4', DUMMY_REQ, (e) => events.push(e));
+      subscribeToPipelineJob('job4', (e) => events.push(e));
       const es = MockEventSource.instances[0];
 
       es.emit({

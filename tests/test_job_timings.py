@@ -86,7 +86,7 @@ def test_nonstream_pipeline_records_exact_elapsed_and_step_timings_and_freezes(j
         return {"ok": True, "rendered": []}
 
     monkeypatch.setattr(pipeline_jobs_router, "run_ocr_sync", fake_ocr)
-    monkeypatch.setattr(llama_manager, "find_ner_model_path", fake_find_ner)
+    monkeypatch.setattr(llama_manager, "is_ner_model_available", lambda *a, **kw: True)
     monkeypatch.setattr(glossary_extractor, "extract_glossary_for_chapters", fake_extract_glossary)
     monkeypatch.setattr(pipeline_jobs_router, "run_translate_sync", fake_translate)
     monkeypatch.setattr(pipeline_jobs_router, "run_typeset_sync", fake_typeset)
@@ -101,7 +101,7 @@ def test_nonstream_pipeline_records_exact_elapsed_and_step_timings_and_freezes(j
             "run_translate": True,
             "run_typeset": True,
             "stream_pages": False,
-            "auto_glossary": True,
+            "glossary_mode": "before",
         },
     )
     assert resp.status_code == 200
@@ -156,7 +156,7 @@ def test_cancel_freezes_elapsed_and_preserves_completed_step_timings(jobs_env, m
             "run_translate": True,
             "run_typeset": False,
             "stream_pages": False,
-            "auto_glossary": False,
+            "glossary_mode": "off",
         },
     )
     assert resp.status_code == 200

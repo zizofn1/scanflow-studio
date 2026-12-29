@@ -57,46 +57,8 @@ def test_stage0_cleans_sfx_fillers_low_conf_and_credits():
 
 
 # ---------------------------------------------------------------------------
-# 2. Stage 1: Compact pipe parser + JSON fallback
 # ---------------------------------------------------------------------------
-
-
-def test_stage1_pipe_parser_and_json_fallback():
-    pipe_output = """<think>ignored reasoning</think>
-N|Renee|character|F|Rene
-N|Godfather|title|N/A|
-N|Lartania|place|N/A|Lartanian
-M|Count Palateo|Lord Palateo
-NONE
-"""
-    parsed = ge.parse_ner_response(pipe_output)
-    assert len(parsed["new_entries"]) == 3
-    assert parsed["new_entries"][0] == {
-        "term": "Renee",
-        "type": "character",
-        "gender": "F",
-        "aliases": ["Rene"],
-    }
-    assert parsed["new_entries"][1]["term"] == "Godfather"
-    assert parsed["new_entries"][1]["type"] == "title"
-    assert parsed["new_entries"][1]["gender"] == "N/A"
-    assert parsed["merges"] == [
-        {"existing_term": "Count Palateo", "add_aliases": ["Lord Palateo"]}
-    ]
-
-    assert ge.parse_ner_response("NONE") == {"new_entries": [], "merges": []}
-
-    json_fallback = json.dumps({
-        "new_entries": [{"term": "Evan", "type": "character", "gender": "M", "aliases": []}],
-        "merges": [],
-    })
-    parsed_json = ge.parse_ner_response(json_fallback)
-    assert parsed_json["new_entries"][0]["term"] == "Evan"
-    assert parsed_json["new_entries"][0]["gender"] == "M"
-
-
-# ---------------------------------------------------------------------------
-# 3. Stage 2: Guards + Cross-Chapter Quarantine Persistence
+# 2. Stage 2: Guards + Cross-Chapter Quarantine Persistence
 # ---------------------------------------------------------------------------
 
 
@@ -264,63 +226,7 @@ def test_post_pass_glossary_compliance_guard():
 
 
 # ---------------------------------------------------------------------------
-# 5. llama_manager NER handoff (mocked subprocess, zero real kills)
-# ---------------------------------------------------------------------------
-
-
-def test_llama_manager_run_with_ner_model_lifecycle(tmp_path, monkeypatch):
-    fake_model = tmp_path / "Qwen3-4B-Q4_K_M.gguf"
-    fake_model.write_bytes(b"GGUF")
-    assert llama_manager.find_ner_model_path(tmp_path) == fake_model
-
-    events: list[str] = []
-
-    class FakeProc:
-        def __init__(self, *a, **kw):
-            self.pid = 99999
-            self._alive = True
-            events.append("spawn_qwen3")
-
-        def poll(self):
-            return None if self._alive else 0
-
-        def terminate(self):
-            events.append("terminate_qwen3")
-            self._alive = False
-
-        def kill(self):
-            events.append("kill_qwen3")
-            self._alive = False
-
-        def wait(self, timeout=None):
-            events.append("wait_qwen3")
-            self._alive = False
-            return 0
-
-    monkeypatch.setattr(llama_manager.shutil, "which", lambda name: "fake-llama-server")
-    monkeypatch.setattr(llama_manager, "stop_llm", lambda timeout=3.0: events.append("stop_hymt3") or True)
-    monkeypatch.setattr(llama_manager, "_find_llama_pids_on_port", lambda port=None: [])
-    monkeypatch.setattr(llama_manager, "_assign_pid_to_job", lambda pid: True)
-    monkeypatch.setattr(llama_manager, "_probe_url_health", lambda url, timeout=1.5: True)
-    monkeypatch.setattr(llama_manager, "trim_process_memory", lambda: None)
-    monkeypatch.setattr(llama_manager.subprocess, "Popen", FakeProc)
-
-    def _boom(ner_url: str):
-        events.append(f"callback:{ner_url}")
-        raise RuntimeError("simulated NER failure")
-
-    with pytest.raises(RuntimeError, match="simulated NER failure"):
-        llama_manager.run_with_ner_model(_boom, model_path=fake_model, port=18091)
-
-    # Hy-MT3 stopped BEFORE Qwen3 spawned, and Qwen3 terminated+waited in finally even on exception
-    assert events.index("stop_hymt3") < events.index("spawn_qwen3")
-    assert events.index("spawn_qwen3") < events.index("callback:http://127.0.0.1:18091")
-    assert "terminate_qwen3" in events
-    assert "wait_qwen3" in events
-
-
-# ---------------------------------------------------------------------------
-# 6. POST /api/glossaries/{series}/auto (409 conflict & rich draft payload)
+# 5. POST /api/glossaries/{series}/auto (409 conflict & rich draft payload)
 # ---------------------------------------------------------------------------
 
 
@@ -354,8 +260,8 @@ def test_auto_glossary_endpoint_409_and_rich_draft_no_disk_write(tmp_path, monke
     )
     monkeypatch.setattr(
         llama_manager,
-        "find_ner_model_path",
-        lambda: tmp_path / "Qwen3-4B-Q4_K_M.gguf",
+        "is_ner_model_available",
+        lambda *a, **kw: True,
     )
     monkeypatch.setattr(
         ge,
@@ -382,7 +288,7 @@ def test_auto_glossary_endpoint_409_and_rich_draft_no_disk_write(tmp_path, monke
     body = r_ok.json()
     assert body["ok"] is True
     assert body["draft"] is True
-    assert body["engine"] == "qwen3_hymt3"
+    assert body["engine"] == "gliner_hymt3"
     assert body["added"] == 1
     assert body["quarantined_count"] == 2
     assert body["draft_entries"]["Renee"]["ar"] == "ريني"

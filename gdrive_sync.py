@@ -363,53 +363,6 @@ def upload_data_file(local_path: Path, category: str = "ocr", remote_name: Optio
     return {"file_id": created["id"], "name": name, "category": cat_folder, "replaced": False}
 
 
-def sync_training_data_to_drive(data_dir: Path = Path("data")) -> Dict[str, Any]:
-    """Sync OCR and LLM training dataset manifests/archives to `ScanFlow_Data/{ocr,llm}/` on Drive."""
-    if not is_authorized():
-        return {"ok": False, "reason": "Google Drive non connecté", "uploaded": []}
-
-    import zipfile
-
-    uploaded: List[Dict[str, Any]] = []
-    td = data_dir / "training_dataset"
-    samples_json = td / "samples.json"
-    if samples_json.exists():
-        uploaded.append(upload_data_file(samples_json, category="ocr", remote_name="samples.json"))
-
-    # Zip OCR & LLM dataset subfolders into ScanFlow_Data/ocr and ScanFlow_Data/llm
-    bundle_specs = [
-        ("ocr", "ocr_det.zip", td / "ocr_det"),
-        ("ocr", "ocr_rec.zip", td / "ocr_rec"),
-        ("llm", "translation.zip", td / "translation"),
-        ("llm", "glossaries.zip", data_dir / "training_data" / "glossaries"),
-    ]
-    tmp_dir = data_dir / "_drive_tmp"
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        for cat, zip_name, src_dir in bundle_specs:
-            if not src_dir.exists():
-                continue
-            files = [p for p in src_dir.rglob("*") if p.is_file()]
-            if not files:
-                continue
-            zp = tmp_dir / zip_name
-            with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_STORED) as zf:
-                for fp in files:
-                    zf.write(fp, arcname=fp.relative_to(src_dir).as_posix())
-            uploaded.append(upload_data_file(zp, category=cat, remote_name=zip_name))
-            try:
-                zp.unlink()
-            except Exception:
-                pass
-    finally:
-        try:
-            tmp_dir.rmdir()
-        except Exception:
-            pass
-
-    return {"ok": True, "uploaded": uploaded, "count": len(uploaded)}
-
-
 def compute_file_hashes(file_path: Path, chunk_size: int = 1024 * 1024) -> Tuple[str, str]:
     """Stream file in chunks and return (md5_hex, sha256_hex)."""
     import hashlib

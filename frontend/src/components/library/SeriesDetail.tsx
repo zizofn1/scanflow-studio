@@ -205,7 +205,6 @@ export function SeriesDetail({
         stream_pages: true,
         ctx_window: 1,
         repair_from_prev: true,
-        auto_glossary: gm !== 'off',
         glossary_mode: gm,
       };
       const started = await startPipelineJob(req);
@@ -217,7 +216,6 @@ export function SeriesDetail({
       repairUnsubRef.current?.();
       repairUnsubRef.current = subscribeToPipelineJob(
         started.job_id,
-        req,
         (event) => {
           if (event.status === 'done') {
             repairUnsubRef.current = null;
@@ -1272,7 +1270,6 @@ export function SeriesDetail({
                 stream_pages: true,
                 resume: true,
                 ctx_window: 1,
-                auto_glossary: gm !== 'off',
                 glossary_mode: gm,
               });
               onOpenChapter(target, false);

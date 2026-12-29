@@ -35,7 +35,6 @@ from core.config import (
 )
 from core.llama_manager import (
     RESTART_EXIT_CODE,
-    find_ner_model_path,
     get_memory_stats,
     start_llm,
     stop_llm,

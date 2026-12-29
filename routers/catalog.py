@@ -42,7 +42,6 @@ from sites.utils import (
     extract_chapters_from_html,
     sanitize_synopsis,
 )
-from sites.discovery import analyze_site_url
 
 router = APIRouter()
 _catalog_tags_lock = threading.Lock()
@@ -55,19 +54,6 @@ def list_discover_sources():
     ]
     custom = load_custom_discover_sources()
     return {"ok": True, "builtin": built_in, "custom": custom}
-
-
-@router.post("/api/manga/analyze")
-async def analyze_manga_site(payload: dict):
-    """Automatically inspect a series or chapter URL and save a discovery profile."""
-    url = (payload.get("url") or "").strip()
-    max_pages = payload.get("max_pages", 20)
-    if not url:
-        raise HTTPException(status_code=400, detail="Missing 'url'")
-    if not isinstance(max_pages, int):
-        raise HTTPException(status_code=400, detail="Invalid 'max_pages'")
-    max_pages = max(1, min(max_pages, 60))
-    return await analyze_site_url(url, max_pages=max_pages)
 
 
 @router.get("/api/manga/search")
@@ -632,44 +618,6 @@ def delete_manga_chapters_cache(url: str = Query(..., description="Series URL"))
     """Invalidate the cached chapter list for a series URL."""
     deleted = invalidate_cached_chapters(url)
     return {"ok": True, "deleted": deleted}
-
-
-@router.get("/api/chapters/list")
-async def list_series_chapters(
-    url: str = Query(..., description="Series / Manga main page URL"),
-    refresh: bool = Query(False, description="Bypass 6h chapter cache"),
-):
-    """Lightweight HTML parser that discovers all chapter links on a series/manga main page."""
-    parsed_u = urlparse(url)
-    if parsed_u.scheme not in ("http", "https"):
-        raise HTTPException(status_code=400, detail="Invalid URL scheme")
-    if not refresh:
-        cached = await asyncio.to_thread(get_cached_chapters, url)
-        if cached is not None:
-            return cached
-    headers = {"User-Agent": DEFAULT_UA, "Referer": f"{parsed_u.scheme}://{parsed_u.netloc}/"}
-    try:
-        async with httpx.AsyncClient(timeout=5.5, follow_redirects=True, headers=headers) as client:
-            r = await client.get(url)
-            if detect_cloudflare(response=r):
-                return {"ok": False, "cloudflare_blocked": True, "chapters": [], "title": ""}
-            if r.status_code != 200:
-                raise HTTPException(status_code=r.status_code, detail=f"Upstream HTTP {r.status_code}")
-            res = extract_chapters_from_html(r.text, str(r.url))
-            chapters = res.get("chapters") or []
-            if chapters:
-                await asyncio.to_thread(
-                    set_cached_chapters,
-                    url,
-                    chapters=chapters,
-                    title=res.get("title") or "",
-                    source="backend",
-                )
-            return {"ok": True, "cloudflare_blocked": False, "cached": False, "url": str(r.url), **res}
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Failed to fetch series page: {e}")
 
 
 @router.get("/extract")

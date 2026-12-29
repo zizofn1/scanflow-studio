@@ -1,6 +1,5 @@
 """JSON/vault storage helpers, safe path resolution, and source/link indexing."""
 
-import asyncio
 import binascii
 import json
 import logging
@@ -49,21 +48,10 @@ class StorageReadError(RuntimeError):
         super().__init__(f"Failed to read '{path}': {reason}")
 
 
-_folder_locks: Dict[str, asyncio.Lock] = {}
-_folder_locks_guard = asyncio.Lock()
 _folder_thread_locks: Dict[str, threading.RLock] = {}
 _folder_thread_locks_guard = threading.Lock()
 _chapters_index_lock = threading.Lock()
 _discover_sources_lock = threading.Lock()
-
-
-async def get_folder_lock(folder: str) -> asyncio.Lock:
-    """Return a per-chapter asyncio.Lock for safe concurrent metadata writes."""
-    key = Path(folder).name
-    async with _folder_locks_guard:
-        if key not in _folder_locks:
-            _folder_locks[key] = asyncio.Lock()
-        return _folder_locks[key]
 
 
 def get_folder_thread_lock(folder: str) -> threading.RLock:

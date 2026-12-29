@@ -988,9 +988,6 @@ export function SettingsSpace({
 
         {(() => {
           const glinerModels = availableNerModels.filter((m) => m.engine === 'gliner');
-          const ggufModels = availableNerModels.filter(
-            (m) => m.engine !== 'gliner' && !m.is_translation_model
-          );
           const currentVal = settings.ner_model || 'auto';
           const handleSelectNer = async (nextModel: string) => {
             if (savingNerModel || nextModel === currentVal) return;
@@ -1107,31 +1104,6 @@ export function SettingsSpace({
                     Auto (recommandé)
                   </button>
                 </div>
-
-                {ggufModels.length > 0 && (
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-slate-400">Autre (GGUF) :</span>
-                    <select
-                      aria-label="Modèle Glossaire (NER)"
-                      disabled={savingNerModel}
-                      value={currentVal}
-                      onChange={(e) => void handleSelectNer(e.target.value)}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] text-[11px] font-medium text-slate-700 dark:text-slate-200 disabled:opacity-60"
-                    >
-                      <option value="auto">Auto (GLiNER)</option>
-                      {glinerModels.map((m) => (
-                        <option key={m.filename} value={m.filename}>
-                          {(cardMeta[m.model_key || '']?.title || m.filename)} ({formatMb(m.size_mb)})
-                        </option>
-                      ))}
-                      {ggufModels.map((m) => (
-                        <option key={m.filename} value={m.filename}>
-                          {m.filename} ({formatMb(m.size_mb)})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
               </div>
             </div>
           );

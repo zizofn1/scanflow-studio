@@ -104,7 +104,7 @@ export function StudioSpace({
     if (savedPrefs.glossaryMode === 'off' || savedPrefs.glossaryMode === 'after' || savedPrefs.glossaryMode === 'before') {
       return savedPrefs.glossaryMode;
     }
-    return savedPrefs.autoGlossary ? 'before' : 'off';
+    return 'off';
   });
   const [overwriteManualEdits, setOverwriteManualEdits] = useState<boolean>(false);
   const [editorFlaggedOnly, setEditorFlaggedOnly] = useState<boolean>(false);
@@ -205,7 +205,6 @@ export function StudioSpace({
           pipelineLang,
           smartStitch,
           glossaryMode,
-          autoGlossary: glossaryMode !== 'off',
           showArabic,
           readingWidthPct,
           gapless,
@@ -388,7 +387,6 @@ export function StudioSpace({
         flagged_only: Boolean(opts.flagged_only),
         bypass_tm_cache: Boolean(opts.bypass_tm_cache || opts.flagged_only),
         repair_from_prev: Boolean(opts.repair_from_prev),
-        auto_glossary: glossaryMode !== 'off',
         glossary_mode: glossaryMode,
       };
 
@@ -413,7 +411,6 @@ export function StudioSpace({
         const appliedPages = new Set<number>();
         unsubscribeRef.current = subscribeToPipelineJob(
           started.job_id,
-          req,
           (event) => {
             setActiveJob(event);
 
@@ -615,20 +612,9 @@ export function StudioSpace({
       const running = jobs[0];
       unsubscribeRef.current?.();
       setActiveJob(running);
-      const dummyReq = {
-        folder: chapter.folder,
-        lang: pipelineLang,
-        series: selectedGlossary || chapter.series || null,
-        auto_stitch: smartStitch,
-        run_ocr: true,
-        run_translate: true,
-        run_typeset: true,
-        stream_pages: true,
-      };
       const appliedPages = new Set<number>();
       unsubscribeRef.current = subscribeToPipelineJob(
         running.job_id,
-        dummyReq,
         (event) => {
           setActiveJob(event);
           if (event.completed_pages && event.completed_pages.length > 0) {

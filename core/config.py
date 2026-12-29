@@ -7,7 +7,6 @@ from pathlib import Path
 import dataset_manager as dm
 
 ARCHIVED_JSON_DIR = Path("data") / "training_data" / "archived_chapters"
-PURGE_AFTER_SECONDS = 3 * 86400  # 3 days after confirmed read
 
 CAPTURES_DIR = Path("data") / "captures"
 AUTO_DATASET_DIR = Path("data") / "auto_dataset"

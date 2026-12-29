@@ -28,75 +28,7 @@ import vault
 
 
 # ---------------------------------------------------------------------------
-# 1. Streaming repetition circuit-breaker in call_qwen3_ner()
-# ---------------------------------------------------------------------------
-
-
-def test_qwen3_streaming_circuit_breaker_aborts_tier_and_repeat_loop(monkeypatch):
-    sse_payloads = [
-        "N|Renee|character|F|\n",
-        "N|Lavard Greystone|character|M|\n",
-        "N|Lartania|place|N/A|\n",
-        "N|Fourth tier|title|N/A|\n",
-        "N|Fifth tier|title|N/A|\n",
-        "N|Third tier|title|N/A|\n",
-        "N|Second tier|title|N/A|\n",
-        "N|First tier|title|N/A|\n",
-        "N|Fourth tier|title|N/A|\n",
-        "N|Fifth tier|title|N/A|\n",
-        "N|Third tier|title|N/A|\n",
-        "N|Should Not Be Read|character|M|\n",
-    ]
-    lines_yielded = 0
-    captured_req = {}
-
-    class _FakeStreamResp:
-        headers = {"content-type": "text/event-stream"}
-
-        def raise_for_status(self):
-            return None
-
-        def iter_lines(self):
-            nonlocal lines_yielded
-            for chunk in sse_payloads:
-                lines_yielded += 1
-                yield "data: " + json.dumps({"choices": [{"delta": {"content": chunk}}]})
-            yield "data: [DONE]"
-
-    class _FakeClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        @contextmanager
-        def stream(self, method, url, json=None):
-            captured_req["method"] = method
-            captured_req["url"] = url
-            captured_req["json"] = json
-            yield _FakeStreamResp()
-
-    monkeypatch.setattr(ge.httpx, "Client", _FakeClient)
-
-    res = ge.call_qwen3_ner("http://127.0.0.1:18091", "Ep 34", "Renee went to Lartania.", [])
-    assert captured_req["json"]["repeat_penalty"] == 1.15
-    assert captured_req["json"]["repeat_last_n"] == 128
-    assert captured_req["json"]["max_tokens"] == 420
-    assert captured_req["json"]["stream"] is True
-    assert res["aborted_loop"] is True
-    assert res["predicted_n"] > 0
-    # Stream aborted early before reading the trailing line
-    assert lines_yielded < len(sse_payloads)
-    terms = [e["term"] for e in res["result"]["new_entries"]]
-    assert terms == ["Renee", "Lavard Greystone", "Lartania"]
-
-
-# ---------------------------------------------------------------------------
-# 2. Wave-based parallel Stage 3 chaining
+# 1. Wave-based parallel Stage 3 chaining
 # ---------------------------------------------------------------------------
 
 
@@ -172,11 +104,17 @@ def test_stage3_wave_parallel_chains_lartania_into_lartanian_labyrinth(monkeypat
 
 
 def test_settings_ner_model_discovery_persistence_and_traversal_guard(tmp_path, monkeypatch):
+    from gliner_ner.labels import MODEL_REGISTRY
+
     models_dir = tmp_path / "models"
-    models_dir.mkdir()
-    (models_dir / "Qwen3-4B-Q4_K_M.gguf").write_bytes(b"0" * 1024)
-    (models_dir / "Custom-NER-3B.gguf").write_bytes(b"0" * 2048)
-    (models_dir / "Hy-MT3-1.8B-MangaAR-v2-Q4_K_M.gguf").write_bytes(b"0" * 512)
+    gliner_dir = models_dir / "gliner"
+    for key in ("gliner_large-v2.1", "gliner_medium-v2.1"):
+        mdir = gliner_dir / key
+        mdir.mkdir(parents=True, exist_ok=True)
+        for fn in MODEL_REGISTRY[key]["files"]:
+            fp = mdir / str(fn)
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_bytes(b"0" * 64)
     settings_path = tmp_path / "settings.json"
     captures_dir = tmp_path / "captures"
     captures_dir.mkdir()
@@ -207,31 +145,23 @@ def test_settings_ner_model_discovery_persistence_and_traversal_guard(tmp_path, 
     assert r_get.status_code == 200
     body = r_get.json()
     assert body["ner_model"] == "auto"
-    assert body["resolved_ner_model"] == "Qwen3-4B-Q4_K_M.gguf"
+    assert body["resolved_ner_model"] == "gliner:gliner_large-v2.1"
     filenames = [m["filename"] for m in body["available_ner_models"]]
-    assert filenames[0] == "Qwen3-4B-Q4_K_M.gguf"
-    assert "Custom-NER-3B.gguf" in filenames
-    assert any(
-        m["filename"] == "Hy-MT3-1.8B-MangaAR-v2-Q4_K_M.gguf" and m["is_translation_model"]
-        for m in body["available_ner_models"]
-    )
+    assert "gliner:gliner_large-v2.1" in filenames
+    assert "gliner:gliner_medium-v2.1" in filenames
 
-    # Path traversal rejected
+    # Path traversal and non-GLiNER values rejected
     assert client.put("/api/settings", json={"ner_model": "../evil.gguf"}).status_code == 422
-    assert client.put("/api/settings", json={"ner_model": "sub/model.gguf"}).status_code == 422
-    assert client.put("/api/settings", json={"ner_model": "not_a_gguf.bin"}).status_code == 422
-    assert client.put("/api/settings", json={"ner_model": "missing.gguf"}).status_code == 422
+    assert client.put("/api/settings", json={"ner_model": "gliner:../evil"}).status_code == 422
+    assert client.put("/api/settings", json={"ner_model": "not_a_gliner.bin"}).status_code == 422
+    assert client.put("/api/settings", json={"ner_model": "gliner:missing_model"}).status_code == 422
 
-    # Selecting specific model persists & updates find_ner_model_path()
-    r_put = client.put("/api/settings", json={"ner_model": "Custom-NER-3B.gguf"})
+    # Selecting specific GLiNER model persists
+    r_put = client.put("/api/settings", json={"ner_model": "gliner:gliner_medium-v2.1"})
     assert r_put.status_code == 200
-    assert r_put.json()["ner_model"] == "Custom-NER-3B.gguf"
-    assert r_put.json()["resolved_ner_model"] == "Custom-NER-3B.gguf"
-    assert llama_manager.find_ner_model_path(models_dir).name == "Custom-NER-3B.gguf"
-
-    # Missing configured model falls back cleanly to None
-    core_settings.save_settings({"ner_model": "deleted.gguf"})
-    assert llama_manager.find_ner_model_path(models_dir) is None
+    assert r_put.json()["ner_model"] == "gliner:gliner_medium-v2.1"
+    assert r_put.json()["resolved_ner_model"] == "gliner:gliner_medium-v2.1"
+    assert llama_manager.is_ner_model_available(models_dir) is True
 
 
 # ---------------------------------------------------------------------------
@@ -244,14 +174,20 @@ def _run_with_client(env):
 
 
 def _setup_pipeline_env(tmp_path, monkeypatch):
+    from gliner_ner.labels import MODEL_REGISTRY
+
     captures_dir = tmp_path / "captures"
     glossaries_dir = tmp_path / "glossaries"
     priv_dir = glossaries_dir / "private"
     models_dir = tmp_path / "models"
     captures_dir.mkdir(parents=True)
     priv_dir.mkdir(parents=True)
-    models_dir.mkdir(parents=True)
-    (models_dir / "Qwen3-4B-Q4_K_M.gguf").write_bytes(b"0" * 1024)
+    gliner_large = models_dir / "gliner" / "gliner_large-v2.1"
+    gliner_large.mkdir(parents=True)
+    for fn in MODEL_REGISTRY["gliner_large-v2.1"]["files"]:
+        fp = gliner_large / str(fn)
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_bytes(b"0" * 64)
 
     settings_path = tmp_path / "settings.json"
     jobs_path = tmp_path / "jobs_state.json"
@@ -266,6 +202,7 @@ def _setup_pipeline_env(tmp_path, monkeypatch):
     monkeypatch.setattr(glossaries_router, "PRIVATE_GLOSSARIES_DIR", priv_dir)
     monkeypatch.setattr(core_config, "SETTINGS_PATH", settings_path)
     monkeypatch.setattr(core_settings, "SETTINGS_PATH", settings_path)
+    monkeypatch.setattr(core_settings, "MODELS_DIR", models_dir)
     monkeypatch.setattr(llama_manager, "MODELS_DIR", models_dir)
     monkeypatch.setattr(progress, "JOBS_STATE_PATH", jobs_path)
     monkeypatch.setattr(pipeline_jobs_router, "save_jobs_state", lambda force=False: True)
@@ -441,7 +378,7 @@ def test_series_pipeline_auto_glossary_runs_single_swap_before_translate(tmp_pat
                 "folders": [ch1.name, ch2.name],
                 "series": "BatchSeries",
                 "lang": "en",
-                "auto_glossary": True,
+                "glossary_mode": "before",
             },
         )
         assert resp.status_code == 200

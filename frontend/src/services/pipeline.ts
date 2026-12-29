@@ -6,7 +6,7 @@ export function readStoredGlossaryMode(): GlossaryMode {
     if (sp.glossaryMode === 'off' || sp.glossaryMode === 'after' || sp.glossaryMode === 'before') {
       return sp.glossaryMode;
     }
-    return sp.autoGlossary ? 'before' : 'off';
+    return 'off';
   } catch {
     return 'off';
   }
@@ -17,7 +17,7 @@ export function writeStoredGlossaryMode(mode: GlossaryMode): void {
     const sp = JSON.parse(localStorage.getItem('scanflow_studio_prefs') || '{}') as Record<string, unknown>;
     localStorage.setItem(
       'scanflow_studio_prefs',
-      JSON.stringify({ ...sp, glossaryMode: mode, autoGlossary: mode !== 'off' })
+      JSON.stringify({ ...sp, glossaryMode: mode })
     );
   } catch {
     // ignore quota errors
@@ -86,16 +86,9 @@ export async function startSeriesPipelineJob(payload: {
   lang?: string;
   auto_stitch?: boolean;
   resume?: boolean;
-  auto_glossary?: boolean;
   glossary_mode?: GlossaryMode;
 }): Promise<{ ok: boolean; job_id: string; total_chapters: number }> {
-  const mode: GlossaryMode =
-    payload.glossary_mode ??
-    (payload.auto_glossary === undefined
-      ? readStoredGlossaryMode()
-      : payload.auto_glossary
-        ? 'before'
-        : 'off');
+  const mode: GlossaryMode = payload.glossary_mode ?? readStoredGlossaryMode();
   const res = await apiRequest(
     '/api/jobs/series-pipeline',
     jsonInit('POST', {
@@ -104,7 +97,6 @@ export async function startSeriesPipelineJob(payload: {
       lang: toPipelineLang(payload.lang, { allowAuto: true, fallback: 'auto' }),
       auto_stitch: payload.auto_stitch ?? true,
       resume: payload.resume ?? true,
-      auto_glossary: mode !== 'off',
       glossary_mode: mode,
     })
   );
@@ -190,7 +182,6 @@ export async function trackDownloadJob(payload: {
  */
 export function subscribeToPipelineJob(
   jobId: string,
-  _req: PipelineRequest,
   onEvent: (event: PipelineJobEvent) => void,
   onError?: (err: string) => void
 ): () => void {

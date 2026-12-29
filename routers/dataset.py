@@ -637,19 +637,9 @@ async def dataset_collect(req: DatasetCollectRequest):
     )
 
 
-@router.post("/api/dataset/collect-all")
-async def dataset_collect_all():
-    return await asyncio.to_thread(dm.collect_all_chapters, CAPTURES_DIR)
-
-
 @router.post("/api/dataset/sync-edits")
 async def dataset_sync_manual_edits():
     return await asyncio.to_thread(dm.sync_manual_edits_to_dataset, CAPTURES_DIR)
-
-
-@router.delete("/api/dataset/chapters/{folder}")
-async def dataset_delete_chapter(folder: str):
-    return await asyncio.to_thread(dm.delete_chapter_from_dataset, safe_segment(folder, ""))
 
 
 @router.put("/api/dataset/samples/{sample_id}")

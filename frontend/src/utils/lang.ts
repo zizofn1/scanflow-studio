@@ -2,14 +2,7 @@ export type LangCode = 'KR' | 'ZH' | 'EN';
 export type ConcretePipelineLang = 'kr' | 'zh' | 'en';
 export type PipelineLang = 'auto' | ConcretePipelineLang;
 
-export const LANG_CODES: readonly LangCode[] = ['KR', 'ZH', 'EN'] as const;
 export const LANG_FILTER_OPTIONS: readonly ('ALL' | LangCode)[] = ['ALL', 'KR', 'ZH', 'EN'] as const;
-
-export const LANG_LABELS: Record<LangCode, string> = {
-  KR: 'Korean (KR)',
-  ZH: 'Chinese (ZH)',
-  EN: 'English (EN)',
-};
 
 export const PIPELINE_LANG_OPTIONS: ReadonlyArray<{ value: PipelineLang; label: string }> = [
   { value: 'auto', label: 'Lang: Auto' },
@@ -98,12 +91,4 @@ export function inferPipelineLangFromUrl(url: string): ConcretePipelineLang {
     return 'en';
   }
   return 'kr';
-}
-
-export function getLangLabel(lang?: string | null): string {
-  if (typeof lang === 'string' && lang.trim().toLowerCase() === 'auto') {
-    return 'Auto';
-  }
-  const code = parseLangCode(lang);
-  return code ? LANG_LABELS[code] : 'Unknown';
 }

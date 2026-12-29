@@ -51,7 +51,6 @@ from core.pipeline_runtime import (
     archive_jsons_and_purge_images,
     get_active_job_for_folder,
     parse_ch_num_simple,
-    purge_expired_local_images_sync,
     sync_chapter_to_drive_sync,
 )
 from core.reading_state import (
@@ -975,15 +974,6 @@ def confirm_chapter_read(
     }
 
 
-@router.post("/api/captures/purge-expired")
-def purge_expired_captures(force: bool = Query(False)):
-    res = purge_expired_local_images_sync(force=force)
-    if res.get("count", 0) > 0:
-        invalidate_captures_cache(None, CAPTURES_DIR)
-        publish_event("captures_changed", {"action": "bulk"})
-    return res
-
-
 @router.put("/api/captures/{folder}/bubbles")
 def update_capture_bubbles(folder: str, req: BubblesUpdateRequest):
     target_dir = resolve_capture_dir(folder)
@@ -1420,16 +1410,6 @@ def export_series(
         series_name=series,
         single_chapter=False,
     )
-
-
-@router.get("/api/series/export-zip")
-def export_series_zip(
-    folders: str = Query(..., description="Comma-separated chapter folders"),
-    series: str = Query("manhwa", description="Series name for zip filename"),
-    mode: str = Query("translated", description="translated | raw"),
-):
-    """Export an entire manhwa series as a single ZIP ordered from largest chapter to smallest."""
-    return export_series(folders=folders, series=series, format="zip", mode=mode, order="desc")
 
 
 @router.get("/captures/{folder}/thumb")

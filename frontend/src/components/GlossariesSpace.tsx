@@ -259,10 +259,10 @@ export function GlossariesSpace({
       setDraftTargetSeries(res.series);
       setDraftPrivate(Boolean(res.private));
       setDraftSourceFolder(folder);
-      onLog('Glossary', `Brouillon LLM généré: ${nextDraft.length} terme(s) à valider pour "${res.series}".`, 'info');
+      onLog('Glossary', `Brouillon GLiNER généré: ${nextDraft.length} terme(s) à valider pour "${res.series}".`, 'info');
       onNotify('Draft ready', `Review ${nextDraft.length} suggested terms before saving.`, 'info');
     } catch (err) {
-      onNotify('Auto Glossary Error', err instanceof Error ? err.message : 'LLM error', 'error');
+      onNotify('Auto Glossary Error', err instanceof Error ? err.message : 'NER error', 'error');
     } finally {
       setGeneratingDraft(false);
     }
@@ -430,12 +430,12 @@ export function GlossariesSpace({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Auto-Generate Draft (LLM) Bar */}
+        {/* Auto-Generate Draft (GLiNER NER) Bar */}
         {ocrCaptures.length > 0 && (
           <div className="lg:col-span-12 rounded-xl border border-indigo-500/25 bg-indigo-500/[0.04] dark:bg-indigo-500/[0.07] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-xs text-indigo-700 dark:text-indigo-300 font-semibold">
               <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Auto-Glossary Draft (LLM review before saving)</span>
+              <span>Auto-Glossary Draft (GLiNER NER — review before saving)</span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <select

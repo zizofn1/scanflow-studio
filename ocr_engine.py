@@ -128,13 +128,6 @@ def is_llm_actively_translating(llm_active: Optional[bool] = None) -> bool:
     return False
 
 
-def is_llama_active_or_online(llm_active: Optional[bool] = None) -> bool:
-    """Detect whether llama-server is actively translating OR holding port 8080 Vulkan VRAM."""
-    if is_llm_actively_translating(llm_active):
-        return True
-    return _is_llama_port_listening()
-
-
 def _parse_int_env(name: str, default: int = 0) -> int:
     raw = os.environ.get(name, "").strip()
     if not raw:

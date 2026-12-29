@@ -179,11 +179,8 @@ export function LectureView({
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('beforeunload', onBeforeUnload);
-    const displaySeries = cleanSeriesDisplayName(chapter.series || extractSeriesName(chapter));
-  const chapterBadge = formatShortChapterBadge(chapter);
-  const displayTitle = cleanChapterDisplayName(chapter.title || chapter.folder);
 
-  return () => {
+    return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('beforeunload', onBeforeUnload);
       if (scrollRafRef.current !== null) {
@@ -215,11 +212,8 @@ export function LectureView({
         el.scrollTop = 0;
       }
     }, 120);
-    const displaySeries = cleanSeriesDisplayName(chapter.series || extractSeriesName(chapter));
-  const chapterBadge = formatShortChapterBadge(chapter);
-  const displayTitle = cleanChapterDisplayName(chapter.title || chapter.folder);
 
-  return () => clearTimeout(timer);
+    return () => clearTimeout(timer);
   }, [chapter.folder, detail.images.length, scrollContainerRef]);
 
   const handleConfirmAndNext = (target: CaptureSummary) => {
@@ -467,11 +461,7 @@ export function LectureView({
       >
         {detail.images.map((img, idx) => {
           const displaySrc = effectiveArabic && img.translated_url ? img.translated_url : img.url;
-          const displaySeries = cleanSeriesDisplayName(chapter.series || extractSeriesName(chapter));
-  const chapterBadge = formatShortChapterBadge(chapter);
-  const displayTitle = cleanChapterDisplayName(chapter.title || chapter.folder);
-
-  return (
+          return (
             <img
               key={`${img.filename}-${idx}`}
               src={displaySrc}
