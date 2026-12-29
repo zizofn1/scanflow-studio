@@ -336,8 +336,8 @@ export function useCaptures({ addLog, notify, onBridgeAlive }: UseCapturesOption
     async (folders: string[]) => {
       const res = await runBatchOcr(folders);
       await refreshCaptures();
-      addLog('Batch OCR', `Batch OCR terminé sur ${res.count} chapitres.`, 'success');
-      notify('Batch OCR Complete', `Processed ${res.count} chapter(s) with Smart Stitch + OCR.`, 'success');
+      addLog('Batch OCR', `Batch OCR lancé sur ${res.count} chapitre(s) en arrière-plan.`, 'info');
+      notify('Batch OCR Started', `Started Smart Stitch + OCR for ${res.count} chapter(s) in background.`, 'info');
     },
     [addLog, notify, refreshCaptures]
   );

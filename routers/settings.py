@@ -704,6 +704,18 @@ def _verify_backup_zip_bytes(raw_bytes: bytes) -> Dict[str, Any]:
                 allowed_files.append(info.filename.replace("\\", "/"))
         if not allowed_files:
             raise ValueError("Aucun fichier de sauvegarde ScanFlow reconnu dans l'archive.")
+        if isinstance(manifest, dict) and isinstance(manifest.get("files"), list):
+            allowed_set = set(allowed_files)
+            for item in manifest["files"]:
+                if not isinstance(item, dict):
+                    continue
+                m_path = str(item.get("path") or "").replace("\\", "/").strip("/")
+                expected_sha = str(item.get("sha256") or "").strip().lower()
+                if not m_path or not expected_sha or m_path not in allowed_set:
+                    continue
+                actual_sha = hashlib.sha256(zf.read(m_path)).hexdigest().lower()
+                if actual_sha != expected_sha:
+                    raise ValueError(f"Empreinte SHA-256 invalide : {m_path}")
         return {
             "ok": True,
             "valid": True,

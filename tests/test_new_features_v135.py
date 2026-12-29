@@ -93,6 +93,22 @@ def test_backup_verify_and_restore_security_and_roundtrip(tmp_path):
         assert r_data["restored_count"] == 1
         assert (fake_gl_dir / "test_v135.json").exists()
 
+        # 4. Tampered SHA-256 in manifest rejected
+        tampered_buf = io.BytesIO()
+        with zipfile.ZipFile(tampered_buf, "w") as zf:
+            zf.writestr("glossaries/test_v135.json", json.dumps({"Kayden": {"ar": "تلاعب"}}))
+            zf.writestr(
+                "manifest.json",
+                json.dumps({
+                    "version": 1,
+                    "file_count": 1,
+                    "files": [{"path": "glossaries/test_v135.json", "sha256": "0" * 64}],
+                }),
+            )
+        t_resp = client.post("/api/settings/backup/verify", content=tampered_buf.getvalue())
+        assert t_resp.status_code == 400
+        assert "SHA-256" in t_resp.json().get("detail", "")
+
 
 def test_glossary_ci_resolution_audit_and_delete(tmp_path):
     client = TestClient(scraper_bridge.app)

@@ -289,26 +289,26 @@ export function GlossariesSpace({
       onNotify('No terms accepted', 'Accept at least one draft term before saving.', 'warning');
       return;
     }
+    const acceptedEntries = rowsToEntries(acceptedRows);
+    const addedCount = Object.keys(acceptedEntries).length;
+    if (addedCount === 0) {
+      onNotify('No valid terms', 'Accepted entries need both a source term and Arabic translation.', 'warning');
+      return;
+    }
     const targetSeries = draftTargetSeries || selectedSeries;
     if (!targetSeries) return;
     setApplyingDraft(true);
     try {
       const baseEntries =
-        targetSeries === selectedSeries
+        targetSeries === selectedSeries && !loading && !loadError
           ? rowsToEntries(rows)
           : (await fetchGlossary(targetSeries)).entries || {};
-      const acceptedEntries = rowsToEntries(acceptedRows);
       const merged = { ...baseEntries, ...acceptedEntries };
       await saveGlossary(targetSeries, merged, draftPrivate || undefined);
       await onRefreshSeriesList();
       setSelectedSeries(targetSeries);
       setRows(entriesToRows(merged));
       setAuditResult(null);
-      const addedCount = Object.keys(acceptedEntries).length;
-      if (addedCount === 0) {
-        onNotify('No valid terms', 'Accepted entries need both a source term and Arabic translation.', 'warning');
-        return;
-      }
       onLog('Glossary', `${addedCount} terme(s) du brouillon validés et sauvegardés dans "${targetSeries}".`, 'success');
       onNotify('Draft Applied', `Saved ${addedCount} accepted term(s) to ${targetSeries}.`, 'success');
       handleDiscardDraft();
