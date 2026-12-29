@@ -23,6 +23,24 @@ def is_private_site(url: str = "", title: str = "") -> bool:
     return bool(re.search(r"hentai20\.io|manhwa18|hentai|18\+|nsfw|adult", hint))
 
 
+def _find_glossary_file_ci(directory: Path, stem: str) -> Optional[Path]:
+    """Find a .json glossary file in `directory` matching `stem` case-insensitively or by slug."""
+    if not directory.is_dir() or not stem:
+        return None
+    direct = directory / f"{stem}.json"
+    if direct.exists():
+        return direct
+    target_low = stem.lower()
+    target_slug = re.sub(r"[^a-z0-9]+", "", target_low)
+    for p in directory.glob("*.json"):
+        p_low = p.stem.lower()
+        if p_low == target_low:
+            return p
+        if target_slug and re.sub(r"[^a-z0-9]+", "", p_low) == target_slug:
+            return p
+    return None
+
+
 def resolve_series_glossary(series: Optional[str], glossary_path: Optional[str] = None) -> Dict[str, Any]:
     if glossary_path:
         cand = Path(glossary_path).resolve()
@@ -38,13 +56,10 @@ def resolve_series_glossary(series: Optional[str], glossary_path: Optional[str] 
     if series:
         safe_s = safe_segment(series.removeprefix("private:"), "")
         training_glossaries_dir = Path("data") / "training_data" / "glossaries"
-        for p in (
-            PRIVATE_GLOSSARIES_DIR / f"{safe_s}.json",
-            GLOSSARIES_DIR / f"{safe_s}.json",
-            training_glossaries_dir / f"{safe_s}.json",
-        ):
-            if p.exists():
-                merged.update(tr.normalize_glossary_dict(vault.read_json_locked(p, {}) or {}))
+        for d in (PRIVATE_GLOSSARIES_DIR, GLOSSARIES_DIR, training_glossaries_dir):
+            hit = _find_glossary_file_ci(d, safe_s)
+            if hit is not None:
+                merged.update(tr.normalize_glossary_dict(vault.read_json_locked(hit, {}) or {}))
                 break
     return merged
 
@@ -55,13 +70,15 @@ def _glossary_file_for(series: str, force_private: bool = False) -> tuple[Path, 
     if force_private or series.startswith("private:"):
         clean = safe_segment(series.removeprefix("private:"), "default")
         PRIVATE_GLOSSARIES_DIR.mkdir(parents=True, exist_ok=True)
-        return PRIVATE_GLOSSARIES_DIR / f"{clean}.json", True
+        hit = _find_glossary_file_ci(PRIVATE_GLOSSARIES_DIR, clean)
+        return (hit if hit is not None else PRIVATE_GLOSSARIES_DIR / f"{clean}.json"), True
     clean = safe_segment(series, "default")
-    priv_p = PRIVATE_GLOSSARIES_DIR / f"{clean}.json"
-    if priv_p.exists():
-        return priv_p, True
+    priv_hit = _find_glossary_file_ci(PRIVATE_GLOSSARIES_DIR, clean)
+    if priv_hit is not None:
+        return priv_hit, True
     GLOSSARIES_DIR.mkdir(parents=True, exist_ok=True)
-    return GLOSSARIES_DIR / f"{clean}.json", False
+    pub_hit = _find_glossary_file_ci(GLOSSARIES_DIR, clean)
+    return (pub_hit if pub_hit is not None else GLOSSARIES_DIR / f"{clean}.json"), False
 
 
 @router.get("/api/glossaries")
@@ -109,6 +126,37 @@ def save_glossary(series: str, payload: dict):
     from core.events import publish_event
     publish_event("glossaries_changed", {"series": series})
     return {"ok": True, "series": series, "count": len(entries), "private": is_priv}
+
+
+@router.delete("/api/glossaries/{series}")
+def delete_glossary(series: str):
+    if series.strip().lower() == "default":
+        raise HTTPException(status_code=400, detail="Impossible de supprimer le glossaire par défaut.")
+    p, _is_priv = _glossary_file_for(series)
+    if not p.exists():
+        raise HTTPException(status_code=404, detail=f"Glossaire introuvable : {series}")
+    p.unlink()
+    from core.events import publish_event
+    publish_event("glossaries_changed", {"series": series})
+    return {"ok": True, "deleted": series}
+
+
+@router.post("/api/glossaries/{series}/audit")
+def audit_glossary(series: str):
+    from core.glossary_extractor import audit_glossary_entries
+
+    p, is_priv = _glossary_file_for(series)
+    if not p.exists():
+        raise HTTPException(status_code=404, detail=f"Glossaire introuvable : {series}")
+    raw = vault.read_json_locked(p, {}) or {}
+    if (
+        isinstance(raw, dict)
+        and not isinstance(raw.get("ar"), str)
+        and any(isinstance(raw.get(k), dict) for k in ("characters", "terms", "flat_map"))
+    ):
+        raw = tr.normalize_glossary_dict(raw)
+    report = audit_glossary_entries(raw)
+    return {"series": series, "private": is_priv, **report}
 
 
 def _read_glossary_auto_inputs_sync(folder: str) -> tuple[dict, Any]:

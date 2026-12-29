@@ -73,6 +73,18 @@ def get_cached_llama_live() -> dict:
     }
 
 
+def refresh_cached_llama_live(status_dict: dict) -> None:
+    """Immediately update cached llama-server status after a live start/stop/switch."""
+    _HEALTH_STATE["llama_online"] = bool(status_dict.get("online", status_dict.get("ok", False)))
+    if "model_path" in status_dict:
+        _HEALTH_STATE["llama_model"] = str(status_dict.get("model_path") or "")
+    if "total_slots" in status_dict:
+        _HEALTH_STATE["llama_slots"] = int(status_dict.get("total_slots") or 0)
+    elif "slots" in status_dict:
+        _HEALTH_STATE["llama_slots"] = int(status_dict.get("slots") or 0)
+    _HEALTH_STATE["llama_ts"] = time.monotonic()
+
+
 def _count_captures_sync() -> int:
     if not CAPTURES_DIR.exists():
         return 0

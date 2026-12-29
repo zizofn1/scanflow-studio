@@ -1,5 +1,7 @@
 import type {
   AppSettings,
+  BackupRestoreResponse,
+  BackupVerifyResponse,
   CapturesDiskUsage,
   CompactVaultsResponse,
   FreeMemoryResponse,
@@ -7,6 +9,7 @@ import type {
   LlmActionResponse,
   LlmProfileId,
   LlmSlots,
+  LlmSwitchResponse,
   MemoryStats,
   PruneOvCacheResponse,
   PurgeExecuteResponse,
@@ -74,6 +77,53 @@ export async function freeMemory(): Promise<FreeMemoryResponse> {
 
 export async function startLlmServer(): Promise<LlmActionResponse> {
   const res = await apiRequest('/api/settings/llm/start', { method: 'POST' }, 70000);
+  if (!res.ok) {
+    throw await readTextError(res, `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function switchLlmLive(payload?: {
+  llm_profile?: LlmProfileId;
+  llm_slots?: LlmSlots;
+}): Promise<LlmSwitchResponse> {
+  const res = await apiRequest(
+    '/api/settings/llm/switch',
+    jsonInit('POST', payload || {}),
+    100000
+  );
+  if (!res.ok) {
+    throw await readTextError(res, `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function verifyBackupZip(file: File): Promise<BackupVerifyResponse> {
+  const res = await apiRequest(
+    '/api/settings/backup/verify',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/zip' },
+      body: file,
+    },
+    60000
+  );
+  if (!res.ok) {
+    throw await readTextError(res, `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function restoreBackupZip(file: File): Promise<BackupRestoreResponse> {
+  const res = await apiRequest(
+    '/api/settings/backup/restore',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/zip' },
+      body: file,
+    },
+    90000
+  );
   if (!res.ok) {
     throw await readTextError(res, `HTTP ${res.status}`);
   }

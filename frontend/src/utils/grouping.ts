@@ -451,3 +451,33 @@ export function parseChapterRange(expr: string, startChapter = 1): number[] {
 
   return Array.from(out).sort((a, b) => a - b);
 }
+
+/**
+ * Matches a chapter's series name against the available glossary list across
+ * exact, case-insensitive, slug-normalized, and `private:` prefix variants.
+ */
+export function findMatchingGlossary(
+  seriesName: string | undefined | null,
+  glossaryList: string[]
+): string | null {
+  const raw = (seriesName || '').trim();
+  if (!raw || !glossaryList || glossaryList.length === 0) return null;
+  if (glossaryList.includes(raw)) return raw;
+
+  const stripPrivate = (s: string) => s.replace(/^private:/i, '').trim();
+  const targetLow = stripPrivate(raw).toLowerCase();
+  const targetSlug = targetLow.replace(/[^a-z0-9\u0600-\u06ff\uac00-\ud7af\u4e00-\u9fff]+/g, '');
+
+  for (const g of glossaryList) {
+    if (stripPrivate(g).toLowerCase() === targetLow) return g;
+  }
+  if (targetSlug) {
+    for (const g of glossaryList) {
+      const gSlug = stripPrivate(g)
+        .toLowerCase()
+        .replace(/[^a-z0-9\u0600-\u06ff\uac00-\ud7af\u4e00-\u9fff]+/g, '');
+      if (gSlug && gSlug === targetSlug) return g;
+    }
+  }
+  return null;
+}

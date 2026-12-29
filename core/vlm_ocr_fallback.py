@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-from core.llama_manager import probe_llama_sync, stop_llm
+from core.llama_manager import probe_llama_sync, start_llm, stop_llm
 from core.ocr_postprocess import is_suspicious_ocr_bubble
 
 logger = logging.getLogger(__name__)
@@ -163,7 +163,7 @@ def refine_suspicious_bubbles_with_vlm(
 
     was_llm_running = False
     try:
-        was_llm_running = bool(probe_llama_sync().get("running"))
+        was_llm_running = bool(probe_llama_sync().get("online"))
         if was_llm_running:
             stop_llm()
     except Exception as exc:
@@ -240,4 +240,9 @@ def refine_suspicious_bubbles_with_vlm(
                     proc.kill()
                 except Exception:
                     pass
+        if was_llm_running:
+            try:
+                start_llm(wait_ready=False)
+            except Exception as exc:
+                logger.warning("Failed to restart translation LLM after VLM OCR fallback: %s", exc)
     return stats

@@ -5,6 +5,7 @@ import {
   extractSeriesName,
   filterContinueReadingItems,
   filterSeriesGroups,
+  findMatchingGlossary,
   formatChapterLabel,
   groupCapturesBySeries,
   isAdultCapture,
@@ -141,6 +142,16 @@ test('withCacheBuster and formatEta produce expected strings', () => {
   assert.equal(formatEta(75), '~1m 15s restant');
   assert.equal(formatEta(12), '~12s restant');
   assert.equal(formatEta(null), 'Calcul...');
+});
+
+test('findMatchingGlossary matches exact, case-insensitive, slug, and private variants', () => {
+  const list = ['default', 'lookism', 'solo_leveling', 'private:eleceed'];
+  assert.equal(findMatchingGlossary('lookism', list), 'lookism');
+  assert.equal(findMatchingGlossary('Lookism', list), 'lookism');
+  assert.equal(findMatchingGlossary('Solo Leveling', list), 'solo_leveling');
+  assert.equal(findMatchingGlossary('Eleceed', list), 'private:eleceed');
+  assert.equal(findMatchingGlossary('Unknown Series', list), null);
+  assert.equal(findMatchingGlossary('', list), null);
 });
 
 test('mergeLibrarySeries deduplicates local, persisted 0-chapter, and catalog tagged series', () => {

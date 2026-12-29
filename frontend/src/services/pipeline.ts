@@ -262,7 +262,7 @@ export function subscribeToPipelineJob(
   return closeStream;
 }
 
-export async function runBatchOcr(folders: string[]): Promise<{ ok: boolean; count: number }> {
+export async function runBatchOcr(folders: string[]): Promise<{ ok: boolean; job_id?: string; count: number }> {
   const res = await apiRequest(
     '/api/ocr/batch',
     jsonInit('POST', { folders, lang: 'auto', auto_stitch: true })

@@ -18,12 +18,14 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
   X,
   Zap,
 } from 'lucide-react';
 import type {
   AppSettings,
   AvailableNerModel,
+  BackupVerifyResponse,
   CapturesDiskUsage,
   CompactVaultsResponse,
   LlamaLiveInfo,
@@ -57,8 +59,11 @@ import {
   pruneOvCache,
   purgeTmCache,
   restartSystem,
+  restoreBackupZip,
   startLlmServer,
+  switchLlmLive,
   updateSettings,
+  verifyBackupZip,
 } from '../services/api';
 
 interface SettingsSpaceProps {
@@ -167,6 +172,13 @@ export function SettingsSpace({
   const [availableNerModels, setAvailableNerModels] = useState<AvailableNerModel[]>([]);
   const [resolvedNerModel, setResolvedNerModel] = useState<string | null>(null);
   const [savingNerModel, setSavingNerModel] = useState(false);
+  const [vlmOcrAvailable, setVlmOcrAvailable] = useState(false);
+  const [savingVlmFallback, setSavingVlmFallback] = useState(false);
+  const [switchingLlm, setSwitchingLlm] = useState(false);
+  const [backupFile, setBackupFile] = useState<File | null>(null);
+  const [backupVerify, setBackupVerify] = useState<BackupVerifyResponse | null>(null);
+  const [verifyingBackup, setVerifyingBackup] = useState(false);
+  const [restoringBackup, setRestoringBackup] = useState(false);
   const [llamaLive, setLlamaLive] = useState<LlamaLiveInfo | null>(null);
   const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null);
   const [diskUsage, setDiskUsage] = useState<CapturesDiskUsage | null>(null);
@@ -231,6 +243,7 @@ export function SettingsSpace({
     setProfiles(res.profiles);
     setAvailableNerModels(Array.isArray(res.available_ner_models) ? res.available_ner_models : []);
     setResolvedNerModel(res.resolved_ner_model ?? null);
+    setVlmOcrAvailable(Boolean(res.vlm_ocr_available));
     setLlamaLive(res.llama_live);
     setDiskUsage(res.disk_usage);
     const liveMismatch = Boolean(
@@ -930,24 +943,122 @@ export function SettingsSpace({
               </span>
             )}
           </div>
-          <button
-            type="button"
-            disabled={restarting}
-            onClick={() => void handleSaveAndRestart()}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs disabled:opacity-60 transition-colors"
-          >
-            {restarting ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <RotateCcw className="h-4 w-4" />
-            )}
-            <span>
-              {restarting
-                ? restartPhase || 'Redémarrage…'
-                : 'Enregistrer & Redémarrer (Serveur + LLM)'}
-            </span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={switchingLlm || restarting}
+              onClick={() => {
+                setSwitchingLlm(true);
+                void (async () => {
+                  try {
+                    const res = await switchLlmLive({
+                      llm_profile: draftProfile,
+                      llm_slots: draftSlots,
+                    });
+                    setSettings(res.settings);
+                    setLlamaLive(res.llama_live);
+                    setMemoryStats(res.memory);
+                    setRestartRequired(false);
+                    onHealthChanged?.();
+                    onNotify(
+                      'LLM appliqué à chaud',
+                      `${profileDisplayName(res.settings.llm_profile)} · x${res.settings.llm_slots} actif.`,
+                      'success'
+                    );
+                  } catch (err) {
+                    onNotify(
+                      'Échec basculement LLM',
+                      err instanceof Error ? err.message : 'Impossible de changer le modèle à chaud.',
+                      'error'
+                    );
+                  } finally {
+                    setSwitchingLlm(false);
+                  }
+                })();
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 disabled:opacity-60 transition-colors"
+            >
+              {switchingLlm ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Zap className="h-4 w-4" />
+              )}
+              <span>{switchingLlm ? 'Basculement…' : 'Appliquer LLM (à chaud)'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={restarting || switchingLlm}
+              onClick={() => void handleSaveAndRestart()}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs disabled:opacity-60 transition-colors"
+            >
+              {restarting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <RotateCcw className="h-4 w-4" />
+              )}
+              <span>
+                {restarting
+                  ? restartPhase || 'Redémarrage…'
+                  : 'Enregistrer & Redémarrer (Serveur + LLM)'}
+              </span>
+            </button>
+          </div>
         </div>
+      </section>
+
+      {/* Section 1a: OCR VLM Fallback (Qwen3-VL-2B) */}
+      <section className="rounded-2xl border border-slate-200 dark:border-[#23293a] bg-white dark:bg-[#131722] p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <Cpu className="h-4 w-4 text-sky-500" />
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              OCR VLM Fallback (Qwen3-VL-2B)
+            </h2>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Relit automatiquement les bulles suspectes ou à faible confiance avec Qwen3-VL-2B (max 40 bulles/chapitre).
+            {!vlmOcrAvailable && (
+              <span className="ml-1 text-amber-600 dark:text-amber-400 font-medium">
+                (Modèle Qwen3-VL-2B ou mmproj manquant dans models/ocr_bench/)
+              </span>
+            )}
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={!vlmOcrAvailable || savingVlmFallback}
+          onClick={() => {
+            const next = !Boolean(settings.vlm_ocr_fallback);
+            setSavingVlmFallback(true);
+            void (async () => {
+              try {
+                const res = await updateSettings({ vlm_ocr_fallback: next });
+                applySettingsPayload(res);
+                onNotify(
+                  'OCR VLM Fallback',
+                  next ? 'Activé pour les prochains OCR.' : 'Désactivé.',
+                  'success'
+                );
+              } catch (err) {
+                onNotify(
+                  'Erreur réglage',
+                  err instanceof Error ? err.message : 'Impossible de mettre à jour ce réglage.',
+                  'error'
+                );
+              } finally {
+                setSavingVlmFallback(false);
+              }
+            })();
+          }}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border transition-colors disabled:opacity-50 ${
+            settings.vlm_ocr_fallback
+              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              : 'border-slate-200 dark:border-[#23293a] bg-slate-100 dark:bg-[#0f131f] text-slate-600 dark:text-slate-300'
+          }`}
+        >
+          {savingVlmFallback && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          <span>{settings.vlm_ocr_fallback ? 'Activé' : 'Désactivé'}</span>
+        </button>
       </section>
 
       {/* Section 1b: Modèle Glossaire (NER) */}
@@ -1541,20 +1652,114 @@ export function SettingsSpace({
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={downloadingBackup}
-            onClick={() => void handleDownloadBackup()}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs disabled:opacity-60 whitespace-nowrap shrink-0"
-          >
-            {downloadingBackup ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Download className="h-4 w-4" />
-            )}
-            <span>{downloadingBackup ? 'Préparation…' : 'Télécharger la sauvegarde (.zip)'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={downloadingBackup}
+              onClick={() => void handleDownloadBackup()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs disabled:opacity-60 whitespace-nowrap"
+            >
+              {downloadingBackup ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              <span>{downloadingBackup ? 'Préparation…' : 'Télécharger la sauvegarde (.zip)'}</span>
+            </button>
+            <label className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-[#23293a] bg-slate-50 dark:bg-[#0f131f] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1a2030] cursor-pointer whitespace-nowrap">
+              {verifyingBackup ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Upload className="h-4 w-4" />
+              )}
+              <span>{verifyingBackup ? 'Vérification…' : 'Restaurer une sauvegarde (.zip)'}</span>
+              <input
+                type="file"
+                accept=".zip,application/zip"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  setVerifyingBackup(true);
+                  setBackupVerify(null);
+                  setBackupFile(file);
+                  void (async () => {
+                    try {
+                      const res = await verifyBackupZip(file);
+                      setBackupVerify(res);
+                      onNotify(
+                        'Sauvegarde vérifiée',
+                        `${res.file_count} fichier(s) prêts à restaurer.`,
+                        'info'
+                      );
+                    } catch (err) {
+                      setBackupFile(null);
+                      onNotify(
+                        'Archive invalide',
+                        err instanceof Error ? err.message : 'Vérification échouée.',
+                        'error'
+                      );
+                    } finally {
+                      setVerifyingBackup(false);
+                    }
+                  })();
+                }}
+              />
+            </label>
+          </div>
         </div>
+        {backupVerify && backupFile && (
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="text-emerald-800 dark:text-emerald-200">
+              <strong>{backupFile.name}</strong> — {backupVerify.file_count} fichier(s) vérifié(s). Confirmer la restauration ?
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={restoringBackup}
+                onClick={() => {
+                  setRestoringBackup(true);
+                  void (async () => {
+                    try {
+                      const res = await restoreBackupZip(backupFile);
+                      setBackupVerify(null);
+                      setBackupFile(null);
+                      onNotify(
+                        'Restauration terminée',
+                        `${res.restored_count} fichier(s) restauré(s).`,
+                        'success'
+                      );
+                      await loadAll();
+                    } catch (err) {
+                      onNotify(
+                        'Erreur restauration',
+                        err instanceof Error ? err.message : 'Restauration échouée.',
+                        'error'
+                      );
+                    } finally {
+                      setRestoringBackup(false);
+                    }
+                  })();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold disabled:opacity-60"
+              >
+                {restoringBackup ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                <span>Confirmer la restauration</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBackupVerify(null);
+                  setBackupFile(null);
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-[#23293a] text-slate-600 dark:text-slate-300 hover:bg-black/5"
+              >
+                Annuler
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Section 5: Cache Mémoire de Traduction (TM Cache Manager) */}

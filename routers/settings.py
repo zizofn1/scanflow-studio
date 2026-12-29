@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -78,6 +78,7 @@ class SettingsUpdateRequest(BaseModel):
     auto_purge_enabled: Optional[bool] = None
     purge_after_days: Optional[int] = Field(default=None, ge=1, le=365)
     auto_dataset_drive_offload: Optional[bool] = None
+    vlm_ocr_fallback: Optional[bool] = None
 
 
 class SystemRestartRequest(BaseModel):
@@ -173,9 +174,12 @@ async def get_settings_endpoint():
     profiles = await asyncio.to_thread(get_profiles_info)
     available_ner_models = await asyncio.to_thread(list_available_ner_models)
     resolved_ner_cfg = await asyncio.to_thread(resolve_active_ner_config)
-    llama_live, disk_usage = await asyncio.gather(
+    from core.vlm_ocr_fallback import is_vlm_ocr_available
+
+    llama_live, disk_usage, vlm_available = await asyncio.gather(
         _fetch_llama_live(),
         asyncio.to_thread(_get_cached_disk_usage_sync, settings["purge_after_days"]),
+        asyncio.to_thread(is_vlm_ocr_available),
     )
     restart_required = _compute_restart_required(settings, llama_live)
     return {
@@ -184,6 +188,7 @@ async def get_settings_endpoint():
         "ner_model": settings["ner_model"],
         "available_ner_models": available_ner_models,
         "resolved_ner_model": resolved_ner_cfg["display_name"] if resolved_ner_cfg is not None else None,
+        "vlm_ocr_available": vlm_available,
         "profiles": profiles,
         "llama_live": llama_live,
         "disk_usage": disk_usage,
@@ -205,9 +210,12 @@ async def update_settings_endpoint(req: SettingsUpdateRequest):
     profiles = await asyncio.to_thread(get_profiles_info)
     available_ner_models = await asyncio.to_thread(list_available_ner_models)
     resolved_ner_cfg = await asyncio.to_thread(resolve_active_ner_config)
-    llama_live, disk_usage = await asyncio.gather(
+    from core.vlm_ocr_fallback import is_vlm_ocr_available
+
+    llama_live, disk_usage, vlm_available = await asyncio.gather(
         _fetch_llama_live(),
         asyncio.to_thread(get_captures_disk_usage_sync, saved["purge_after_days"]),
+        asyncio.to_thread(is_vlm_ocr_available),
     )
     restart_required = _compute_restart_required(saved, llama_live)
     return {
@@ -216,6 +224,7 @@ async def update_settings_endpoint(req: SettingsUpdateRequest):
         "ner_model": saved["ner_model"],
         "available_ner_models": available_ner_models,
         "resolved_ner_model": resolved_ner_cfg["display_name"] if resolved_ner_cfg is not None else None,
+        "vlm_ocr_available": vlm_available,
         "profiles": profiles,
         "llama_live": llama_live,
         "disk_usage": disk_usage,
@@ -272,6 +281,12 @@ async def start_llm_endpoint():
             status_code=502,
             detail=res.get("error") or "Impossible de démarrer llama-server.",
         )
+    try:
+        import scraper_bridge
+
+        scraper_bridge.refresh_cached_llama_live({"online": True, **res})
+    except Exception:
+        pass
     memory = await asyncio.to_thread(get_memory_stats)
     return {"ok": True, **res, "memory": memory}
 
@@ -280,8 +295,57 @@ async def start_llm_endpoint():
 async def stop_llm_endpoint():
     _assert_no_active_jobs()
     stopped = await asyncio.to_thread(stop_llm)
+    try:
+        import scraper_bridge
+
+        scraper_bridge.refresh_cached_llama_live({"online": False, "model_path": "", "total_slots": 0})
+    except Exception:
+        pass
     memory = await asyncio.to_thread(get_memory_stats)
     return {"ok": True, "stopped": stopped, "memory": memory}
+
+
+@router.post("/api/settings/llm/switch")
+async def switch_llm_live_endpoint(req: Optional[SystemRestartRequest] = None):
+    """Hot-switch llama-server model profile / slots without restarting the FastAPI backend."""
+    _assert_no_active_jobs()
+    updates = req.model_dump(exclude_none=True) if req is not None else {}
+    saved = await asyncio.to_thread(save_settings, updates) if updates else await asyncio.to_thread(load_settings)
+    await asyncio.to_thread(stop_llm)
+    res = await asyncio.to_thread(
+        start_llm,
+        saved["llm_profile"],
+        saved["llm_slots"],
+        True,
+        90.0,
+        True,
+    )
+    if not res.get("ok"):
+        try:
+            import scraper_bridge
+
+            scraper_bridge.refresh_cached_llama_live({"online": False, "model_path": "", "total_slots": 0})
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=502,
+            detail=res.get("error") or "Échec du basculement à chaud de llama-server.",
+        )
+    try:
+        import scraper_bridge
+
+        scraper_bridge.refresh_cached_llama_live({"online": True, **res})
+    except Exception:
+        pass
+    llama_live = await _fetch_llama_live()
+    memory = await asyncio.to_thread(get_memory_stats)
+    return {
+        "ok": True,
+        "settings": saved,
+        "llama_live": llama_live,
+        "restart_required": False,
+        "memory": memory,
+    }
 
 
 @router.post("/api/settings/system/restart")
@@ -566,6 +630,148 @@ async def export_backup_endpoint():
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         background=BackgroundTask(spool.close),
     )
+
+
+_MAX_BACKUP_BYTES = 100 * 1024 * 1024
+_STATIC_BACKUP_TARGETS: Dict[str, Path] = {
+    "data/.vault_key": VAULT_KEY_PATH,
+    "data/settings.json": SETTINGS_PATH,
+    "glossary.json": ROOT_GLOSSARY_PATH,
+    "data/catalog_tags.json": CATALOG_TAGS_PATH,
+    "data/discover_sources.json": DISCOVER_SOURCES_PATH,
+    "data/chapters_index.json": CHAPTERS_INDEX_PATH,
+    "data/library_series.json": LIBRARY_SERIES_PATH,
+    "data/reading_state.json": READING_STATE_PATH,
+}
+
+
+def _resolve_backup_member_target(arcname: str) -> Optional[Path]:
+    """Validate an archive member path and map it to its allowlisted local destination."""
+    norm = arcname.replace("\\", "/")
+    if not norm or norm.startswith("/") or ":" in norm:
+        raise ValueError(f"Chemin interdit dans l'archive : {arcname}")
+    parts = [p for p in norm.split("/") if p]
+    if any(p in (".", "..") for p in parts):
+        raise ValueError(f"Traversée de chemin interdite : {arcname}")
+    clean = "/".join(parts)
+    if clean == "manifest.json":
+        return None
+    if clean in _STATIC_BACKUP_TARGETS:
+        return _STATIC_BACKUP_TARGETS[clean]
+    if clean.startswith("glossaries/"):
+        rel = clean[len("glossaries/") :]
+        if not rel or rel.endswith(".tmp"):
+            return None
+        dest = (GLOSSARIES_DIR / rel).resolve()
+        if not dest.is_relative_to(GLOSSARIES_DIR.resolve()):
+            raise ValueError(f"Chemin hors glossaries/ interdit : {arcname}")
+        return dest
+    return None
+
+
+def _verify_backup_zip_bytes(raw_bytes: bytes) -> Dict[str, Any]:
+    import io
+
+    if not raw_bytes:
+        raise ValueError("Archive vide.")
+    if len(raw_bytes) > _MAX_BACKUP_BYTES:
+        raise ValueError("Archive trop volumineuse (max 100 Mo).")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw_bytes), "r")
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"Fichier ZIP invalide : {exc}") from exc
+
+    with zf:
+        bad_member = zf.testzip()
+        if bad_member is not None:
+            raise ValueError(f"Archive corrompue (membre : {bad_member}).")
+        manifest: Optional[Dict[str, Any]] = None
+        allowed_files: List[str] = []
+        skipped_files: List[str] = []
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            target = _resolve_backup_member_target(info.filename)
+            if info.filename.replace("\\", "/").strip("/") == "manifest.json":
+                try:
+                    manifest = json.loads(zf.read(info.filename).decode("utf-8"))
+                except Exception:
+                    manifest = None
+                continue
+            if target is None:
+                skipped_files.append(info.filename)
+            else:
+                allowed_files.append(info.filename.replace("\\", "/"))
+        if not allowed_files:
+            raise ValueError("Aucun fichier de sauvegarde ScanFlow reconnu dans l'archive.")
+        return {
+            "ok": True,
+            "valid": True,
+            "file_count": len(allowed_files),
+            "files": sorted(allowed_files),
+            "skipped_count": len(skipped_files),
+            "manifest": manifest,
+        }
+
+
+def _restore_backup_zip_bytes(raw_bytes: bytes) -> Dict[str, Any]:
+    import io
+    from core.storage import atomic_write_json
+
+    verified = _verify_backup_zip_bytes(raw_bytes)
+    restored: List[str] = []
+    with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+        for arcname in verified["files"]:
+            target = _resolve_backup_member_target(arcname)
+            if target is None:
+                continue
+            payload = zf.read(arcname)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.suffix.lower() == ".json":
+                parsed = json.loads(payload.decode("utf-8"))
+                atomic_write_json(target, parsed)
+            else:
+                tmp_p = target.with_suffix(target.suffix + ".tmp")
+                tmp_p.write_bytes(payload)
+                tmp_p.replace(target)
+            restored.append(arcname)
+    invalidate_captures_cache(None, CAPTURES_DIR)
+    _invalidate_disk_usage_cache()
+    try:
+        from core.events import publish_event
+
+        publish_event("glossaries_changed", {"action": "restore"})
+        publish_event("captures_changed", {"action": "bulk"})
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "restored_count": len(restored),
+        "files": restored,
+    }
+
+
+@router.post("/api/settings/backup/verify")
+async def verify_backup_endpoint(request: Request):
+    raw_bytes = await request.body()
+    if len(raw_bytes) > _MAX_BACKUP_BYTES:
+        raise HTTPException(status_code=413, detail="Archive trop volumineuse (max 100 Mo).")
+    try:
+        return await asyncio.to_thread(_verify_backup_zip_bytes, raw_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/api/settings/backup/restore")
+async def restore_backup_endpoint(request: Request):
+    _assert_no_active_jobs()
+    raw_bytes = await request.body()
+    if len(raw_bytes) > _MAX_BACKUP_BYTES:
+        raise HTTPException(status_code=413, detail="Archive trop volumineuse (max 100 Mo).")
+    try:
+        return await asyncio.to_thread(_restore_backup_zip_bytes, raw_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/api/settings/tm-cache")

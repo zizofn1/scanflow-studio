@@ -12,6 +12,7 @@ import type {
   StudioViewMode,
 } from '../../types/scanflow';
 import { normalizePipelineLang } from '../../utils/lang';
+import { findMatchingGlossary } from '../../utils/grouping';
 import {
   cancelPipelineJob,
   fetchActiveJobs,
@@ -228,11 +229,8 @@ export function StudioSpace({
 
   // Sync glossary selector when chapter changes (never fall back to glossarySeriesList[0])
   useEffect(() => {
-    if (chapter?.series && glossarySeriesList.includes(chapter.series)) {
-      setSelectedGlossary(chapter.series);
-    } else {
-      setSelectedGlossary('');
-    }
+    const matched = findMatchingGlossary(chapter?.series, glossarySeriesList);
+    setSelectedGlossary(matched || '');
     setActivePageIdx(0);
     setLightboxIdx(null);
     setAutoScroll(false);

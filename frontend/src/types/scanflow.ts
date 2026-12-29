@@ -695,6 +695,7 @@ export interface AppSettings {
   ner_model?: string;
   auto_purge_enabled: boolean;
   purge_after_days: number;
+  vlm_ocr_fallback?: boolean;
 }
 
 export interface SettingsResponse {
@@ -703,10 +704,50 @@ export interface SettingsResponse {
   ner_model?: string;
   available_ner_models?: AvailableNerModel[];
   resolved_ner_model?: string | null;
+  vlm_ocr_available?: boolean;
   profiles: Record<LlmProfileId, LlmProfileInfo>;
   llama_live: LlamaLiveInfo;
   disk_usage: CapturesDiskUsage;
   restart_required?: boolean;
+}
+
+export interface GlossaryAuditIssue {
+  key: string;
+  ar: string;
+  code: string;
+  message: string;
+}
+
+export interface GlossaryAuditResponse {
+  ok: boolean;
+  series: string;
+  private?: boolean;
+  total: number;
+  issue_count: number;
+  issues: GlossaryAuditIssue[];
+}
+
+export interface BackupVerifyResponse {
+  ok: boolean;
+  valid: boolean;
+  file_count: number;
+  files: string[];
+  skipped_count?: number;
+  manifest?: Record<string, unknown> | null;
+}
+
+export interface BackupRestoreResponse {
+  ok: boolean;
+  restored_count: number;
+  files: string[];
+}
+
+export interface LlmSwitchResponse {
+  ok: boolean;
+  settings: AppSettings;
+  llama_live: LlamaLiveInfo;
+  restart_required: boolean;
+  memory: MemoryStats;
 }
 
 export interface PurgePreviewItem {

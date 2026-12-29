@@ -14,13 +14,16 @@ import {
 } from 'lucide-react';
 import type {
   CaptureSummary,
+  GlossaryAuditResponse,
   GlossaryEntryValue,
   GlossaryGender,
   PendingGlossaryDraft,
 } from '../types/scanflow';
 import {
   API_BASE,
+  auditGlossary,
   autoGenerateGlossary,
+  deleteGlossary,
   fetchGlossary,
   saveGlossary,
   startSeriesGlossaryJob,
@@ -119,6 +122,10 @@ export function GlossariesSpace({
   const [reloadNonce, setReloadNonce] = useState(0);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
+  const [auditing, setAuditing] = useState(false);
+  const [auditResult, setAuditResult] = useState<GlossaryAuditResponse | null>(null);
+  const [confirmDeleteGlossary, setConfirmDeleteGlossary] = useState(false);
+  const [deletingGlossary, setDeletingGlossary] = useState(false);
 
   // Auto-glossary draft review state (TR-05)
   const ocrCaptures = useMemo(() => captures.filter((c) => c.has_ocr || c.has_translation), [captures]);
@@ -296,7 +303,12 @@ export function GlossariesSpace({
       await onRefreshSeriesList();
       setSelectedSeries(targetSeries);
       setRows(entriesToRows(merged));
+      setAuditResult(null);
       const addedCount = Object.keys(acceptedEntries).length;
+      if (addedCount === 0) {
+        onNotify('No valid terms', 'Accepted entries need both a source term and Arabic translation.', 'warning');
+        return;
+      }
       onLog('Glossary', `${addedCount} terme(s) du brouillon validés et sauvegardés dans "${targetSeries}".`, 'success');
       onNotify('Draft Applied', `Saved ${addedCount} accepted term(s) to ${targetSeries}.`, 'success');
       handleDiscardDraft();
@@ -381,6 +393,44 @@ export function GlossariesSpace({
     }
   };
 
+  const handleAuditGlossary = async () => {
+    if (!selectedSeries) return;
+    setAuditing(true);
+    try {
+      const res = await auditGlossary(selectedSeries);
+      setAuditResult(res);
+      if (res.issue_count === 0) {
+        onNotify('Qualité OK', `${res.total} terme(s) vérifié(s) sans anomalie.`, 'success');
+      } else {
+        onNotify('Anomalies détectées', `${res.issue_count} problème(s) trouvé(s) sur ${res.total} terme(s).`, 'warning');
+      }
+    } catch (err) {
+      onNotify('Erreur audit', err instanceof Error ? err.message : 'Impossible de vérifier le glossaire.', 'error');
+    } finally {
+      setAuditing(false);
+    }
+  };
+
+  const handleConfirmDeleteGlossary = async () => {
+    if (!selectedSeries || selectedSeries === 'default') return;
+    setDeletingGlossary(true);
+    try {
+      await deleteGlossary(selectedSeries);
+      onLog('Glossary', `Glossaire "${selectedSeries}" supprimé.`, 'warn');
+      onNotify('Glossaire supprimé', `"${selectedSeries}" a été supprimé.`, 'success');
+      setConfirmDeleteGlossary(false);
+      setAuditResult(null);
+      setRows([]);
+      await onRefreshSeriesList();
+      const remaining = seriesList.filter((s) => s !== selectedSeries);
+      setSelectedSeries(remaining[0] || '');
+    } catch (err) {
+      onNotify('Erreur suppression', err instanceof Error ? err.message : 'Impossible de supprimer ce glossaire.', 'error');
+    } finally {
+      setDeletingGlossary(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -401,6 +451,26 @@ export function GlossariesSpace({
             onChange={(e) => handleImportJson(e.target.files?.[0])}
             className="hidden"
           />
+          <button
+            type="button"
+            disabled={auditing || loading || !selectedSeries}
+            onClick={() => void handleAuditGlossary()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs font-medium hover:bg-amber-500/20 disabled:opacity-50"
+          >
+            {auditing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
+            <span>Vérifier qualité</span>
+          </button>
+          {selectedSeries && selectedSeries !== 'default' && (
+            <button
+              type="button"
+              disabled={deletingGlossary || loading}
+              onClick={() => setConfirmDeleteGlossary(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-medium hover:bg-rose-500/20 disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Supprimer</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
@@ -428,6 +498,44 @@ export function GlossariesSpace({
           </button>
         </div>
       </div>
+
+      {auditResult && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-xs space-y-2 ${
+            auditResult.issue_count === 0
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              : 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold">
+              {auditResult.issue_count === 0
+                ? `Audit qualité : ${auditResult.total} terme(s) valides ✓`
+                : `Audit qualité : ${auditResult.issue_count} anomalie(s) sur ${auditResult.total} terme(s)`}
+            </span>
+            <button
+              type="button"
+              onClick={() => setAuditResult(null)}
+              className="p-0.5 rounded hover:bg-black/10"
+              aria-label="Fermer l'audit"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {auditResult.issue_count > 0 && (
+            <ul className="max-h-36 overflow-y-auto space-y-1 text-[11px] font-mono-tabular">
+              {auditResult.issues.slice(0, 30).map((iss, idx) => (
+                <li key={`${iss.key}-${iss.code}-${idx}`} className="flex items-center justify-between gap-2">
+                  <span>
+                    <strong>{iss.key}</strong> — {iss.message}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-[10px] uppercase">{iss.code}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Auto-Generate Draft (GLiNER NER) Bar */}
@@ -963,6 +1071,16 @@ export function GlossariesSpace({
           )}
         </section>
       </div>
+      <ConfirmDialog
+        open={confirmDeleteGlossary}
+        title="Supprimer le glossaire"
+        description={`Supprimer définitivement le glossaire "${selectedSeries}" ? Cette action est irréversible.`}
+        confirmLabel="Supprimer"
+        variant="danger"
+        busy={deletingGlossary}
+        onConfirm={() => void handleConfirmDeleteGlossary()}
+        onCancel={() => setConfirmDeleteGlossary(false)}
+      />
     </div>
   );
 }

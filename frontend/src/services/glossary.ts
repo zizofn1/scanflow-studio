@@ -1,5 +1,6 @@
 import type {
   AutoGlossaryDraftResponse,
+  GlossaryAuditResponse,
   GlossaryData,
   GlossaryEntryValue,
 } from '../types/scanflow';
@@ -43,6 +44,26 @@ export async function autoGenerateGlossary(
   );
   if (!res.ok) {
     throw await readJsonDetailError(res, `Auto glossary failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function deleteGlossary(series: string): Promise<{ ok: boolean; deleted: string }> {
+  const res = await apiRequest(`/api/glossaries/${encodeURIComponent(series)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    throw await readJsonDetailError(res, `Failed deleting glossary (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function auditGlossary(series: string): Promise<GlossaryAuditResponse> {
+  const res = await apiRequest(`/api/glossaries/${encodeURIComponent(series)}/audit`, {
+    method: 'POST',
+  });
+  if (!res.ok) {
+    throw await readJsonDetailError(res, `Failed auditing glossary (${res.status})`);
   }
   return res.json();
 }

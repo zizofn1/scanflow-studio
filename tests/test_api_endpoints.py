@@ -286,6 +286,7 @@ def test_settings_get_put_and_validation(api_env, monkeypatch):
         "auto_purge_enabled": True,
         "purge_after_days": 14,
         "auto_dataset_drive_offload": True,
+        "vlm_ocr_fallback": False,
     }
     assert api_env["settings_path"].exists()
     assert client.get("/api/settings").json()["settings"]["purge_after_days"] == 14
