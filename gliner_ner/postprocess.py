@@ -54,6 +54,9 @@ _ZH_STOPWORDS = frozenset({
     "家裡", "家里", "冰箱", "世界", "公會", "公会", "實力", "实力", "領地", "领地",
     "傭兵", "佣兵", "野蠻人", "野蛮人", "新屋", "大哥", "媽媽", "妈妈",
     "歐巴", "欧巴", "大小姐", "少爺", "少爷", "公子",
+    "系統", "系统", "任務", "任务", "屬性", "属性", "技能", "道具",
+    "狀態", "状态", "等級", "等级", "商店", "背包", "提示", "警告",
+    "確認", "确认",
 })
 _KR_FEMALE_RE = re.compile(
     r"(?:아가씨|영애|공주|황녀|여왕|황후|공작부인|성녀|누나|언니|아줌마|할머니|어머니|엄마|그녀|여자)"
@@ -216,6 +219,9 @@ _GENERIC_ROLES_AND_NOUNS = frozenset({
     "soft tofu", "rolled omelet", "grilled mackerel", "poison darts", "soju",
     "gimbap", "kimbap", "tteokbokki", "social media", "paparazzi", "youtube",
     "uniqlo", "orc", "orcs", "goblin", "goblins", "orc hunting", "goblin poop",
+    "system window", "status window", "quest window", "main quest", "side quest",
+    "sub quest", "skill window", "inventory", "level up", "attribute", "stat",
+    "stats", "guild hall", "magic stone", "mana stone", "health potion", "mana potion",
 })
 
 _UNIVERSAL_REJECT_RE = re.compile(
@@ -299,8 +305,20 @@ _MALE_PRON_RE = re.compile(r"\b(?:he|him|his|himself)\b", re.IGNORECASE)
 
 _TITLE_PREFIX_STRIP_RE = re.compile(
     r"^(?:lord|lady|count|countess|duke|duchess|baron|baroness|prince|princess|"
-    r"king|queen|emperor|empress|sir|archbishop|master|miss|mister|mr\.?)\s+",
+    r"king|queen|emperor|empress|sir|archbishop|master|miss|mister|mr\.?|"
+    r"president|chairman|director|coach|captain|commander|general|doctor|dr\.?|"
+    r"professor|ms\.?|mrs\.?)\s+",
     re.IGNORECASE,
+)
+
+_EN_TRAILING_HONORIFICS = frozenset({
+    "noona", "nuna", "hyung", "hyungnim", "oppa", "unnie", "unni",
+    "sunbae", "sunbe", "sunbaenim", "hoobae", "senpai", "sensei",
+    "ssi", "nim", "san", "kun", "chan", "sama",
+})
+_KR_TRAILING_HONORIFICS = (
+    "선수", "선배", "후배", "교수", "사장", "회장", "대표", "감독", "코치",
+    "누나", "오빠", "언니", "씨", "님", "군", "양", "형",
 )
 
 _GLUED_PREP_SUFFIXES = ("in", "of", "to", "is", "at", "on", "as", "by")
@@ -480,8 +498,25 @@ def _strip_kr_particle(term: str) -> str:
     return " ".join(parts)
 
 
+def _strip_kr_honorific(term: str) -> str:
+    t = str(term or "").strip()
+    if not t or not _HANGUL_RE.search(t):
+        return t
+    parts = t.split()
+    if len(parts) >= 2 and parts[-1] in _KR_TRAILING_HONORIFICS:
+        root = " ".join(parts[:-1]).strip()
+        if len(_HANGUL_RE.findall(root)) >= 2:
+            return root
+    for suf in _KR_TRAILING_HONORIFICS:
+        if t.endswith(suf):
+            root = t[: -len(suf)].strip()
+            if len(_HANGUL_RE.findall(root)) >= 2:
+                return root
+    return t
+
+
 def normalize_candidate_term(raw_term: str, *, lang: str = "en") -> str:
-    """Algorithm 1: Strip OCR stutters, trailing possessives, KR particles, and stray edge noise."""
+    """Algorithm 1: Strip OCR stutters, trailing possessives, KR particles/honorifics, and stray edge noise."""
     lang_code = normalize_lang_code(lang)
     raw = str(raw_term or "")
     if _CJK_HANGUL_RE.search(raw) or lang_code != "en":
@@ -491,6 +526,7 @@ def normalize_candidate_term(raw_term: str, *, lang: str = "en") -> str:
         if _CJK_HANGUL_RE.search(t):
             if lang_code == "kr":
                 t = _strip_kr_particle(t)
+                t = _strip_kr_honorific(t)
             return clean_term(t, normalize_title_case=False)
     t = re.sub(r"\s+", " ", raw).strip(" .,:;\"'!?()[]{}«»“”‘’")
     if not t:
@@ -498,6 +534,8 @@ def normalize_candidate_term(raw_term: str, *, lang: str = "en") -> str:
     words = t.split()
     if words and _STUTTER_PREFIX_RE.match(words[0]):
         words[0] = _STUTTER_PREFIX_RE.sub("", words[0])
+    while len(words) >= 2 and words[-1].lower().strip(".,!?") in _EN_TRAILING_HONORIFICS:
+        words.pop()
     t = " ".join(words)
     t = _POSSESSIVE_END_RE.sub("", t).strip(" .,:;\"'!?")
     t = _DANGLING_EDGE_RE.sub("", t).strip()
@@ -651,7 +689,9 @@ def passes_confidence_gate(
             cjk_lang = "kr" if _HANGUL_RE.search(term) else "zh"
         # Use real wordfreq Zipf scores for ZH (with opencc t2s) and KO!
         zf = word_zipf(term, cjk_lang)
-        if zf >= 3.6 and not (typ == "character" and len(term) == 2 and cjk_lang == "kr" and score >= 0.72):
+        zh_cutoff = 3.6 if typ == "character" else 3.2
+        eff_cjk_cutoff = zh_cutoff if cjk_lang == "zh" else 3.6
+        if zf >= eff_cjk_cutoff and not (typ == "character" and len(term) == 2 and cjk_lang == "kr" and score >= 0.72):
             return False
         # Chinese compositional subword filter (rejects 公車站, 領地附近, 任務未完成, 大包子, 冰美式)
         if cjk_lang == "zh" and zf < 3.0 and 3 <= len(term) <= 5:
@@ -663,6 +703,8 @@ def passes_confidence_gate(
                 s = term
             if s[-1] not in _ZH_PROPER_SUFFIXES:
                 if s[0] in _ZH_MODIFIER_PREFIXES and word_zipf(s[1:], "zh") >= 3.4:
+                    return False
+                if len(s) == 4 and word_zipf(s[:2], "zh") >= 3.4 and word_zipf(s[2:], "zh") >= 3.4:
                     return False
                 if len(s) >= 4 and word_zipf(s[:2], "zh") >= 4.0 and s[2] in "未已不":
                     return False
@@ -701,8 +743,10 @@ def passes_confidence_gate(
             return False
         if min_z >= 3.3:
             # Allow real common human given names ONLY when GLiNER is confident it's a character
-            if typ == "character" and score >= 0.72 and not term.lower().endswith("s"):
-                return True
+            if typ == "character" and not term.lower().endswith("s"):
+                req_sc = 0.85 if min_z >= 4.2 else 0.72
+                if score >= req_sc:
+                    return True
             return False
         if min_z >= 2.2:
             return score >= (0.55 if typ == "character" else 0.68)
@@ -1456,6 +1500,30 @@ def consolidate_official_entries(
                                 removed.add(gk)
         except Exception:
             pass
+
+        # 7o. KR/ZH space-collapsed dedupe ("한 도현" <-> "한도현")
+        by_compact: Dict[str, List[str]] = {}
+        for k in list(official_entries.keys()):
+            if k in removed:
+                continue
+            t = official_entries[k]["term"]
+            if _CJK_HANGUL_RE.search(t):
+                ck = re.sub(r"\s+", "", t)
+                by_compact.setdefault(ck, []).append(k)
+        for _ck, group in by_compact.items():
+            if len(group) > 1:
+                best_k = max(
+                    group,
+                    key=lambda gk: (1 if gk in protected else 0, int(official_entries[gk].get("hits", 0))),
+                )
+                for gk in group:
+                    if gk != best_k and gk not in protected:
+                        base = official_entries[best_k]
+                        dt = official_entries[gk]["term"]
+                        if dt not in base.setdefault("aliases", []):
+                            base["aliases"].append(dt)
+                        base["hits"] = int(base.get("hits", 0)) + int(official_entries[gk].get("hits", 0))
+                        removed.add(gk)
 
     for k in removed:
         official_entries.pop(k, None)

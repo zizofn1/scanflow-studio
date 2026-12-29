@@ -578,21 +578,29 @@ class GlinerOnnxEngine:
         lines_sent = len(ner_lines)
 
         splitter = WORD_SPLIT_CJK_RE if lang_code in ("zh", "ja") else WORD_SPLIT_RE
-        chunks: List[List[str]] = []
+        _term_punct = {".", "!", "?", "。", "！", "？"}
+        chunks: List[Tuple[List[str], List[int]]] = []
         buf_words: List[str] = []
-        for ln in ner_lines:
+        buf_line_ids: List[int] = []
+        for line_idx, ln in enumerate(ner_lines):
             ws = splitter.findall(ln)
             if not ws:
                 continue
-            if buf_words and len(buf_words) + len(ws) > self.cfg.max_chunk_words:
-                chunks.append(buf_words)
+            extra = 1 if (buf_words and buf_words[-1][-1:] not in _term_punct) else 0
+            if buf_words and len(buf_words) + extra + len(ws) > self.cfg.max_chunk_words:
+                chunks.append((buf_words, buf_line_ids))
                 buf_words = []
+                buf_line_ids = []
+            elif extra:
+                buf_words.append(".")
+                buf_line_ids.append(-1)
             buf_words.extend(ws)
+            buf_line_ids.extend([line_idx] * len(ws))
         if buf_words:
-            chunks.append(buf_words)
+            chunks.append((buf_words, buf_line_ids))
 
         all_spans: List[Dict[str, Any]] = []
-        for words in chunks:
+        for words, line_ids in chunks:
             inputs = self._build_chunk_inputs(words, eff_labels)
             logits = self._run_forward(inputs)
             probs = _sigmoid(logits[0].astype(np.float32, copy=False))
@@ -606,6 +614,9 @@ class GlinerOnnxEngine:
                 e = s + w
                 if e >= num_words:
                     continue
+                span_lids = line_ids[s : e + 1]
+                if any(lid < 0 for lid in span_lids) or len(set(span_lids)) > 1:
+                    continue
                 score = float(probs[s, w, int(lbl_idx)])
                 raw_label = eff_labels[int(lbl_idx)]
                 text = _join_span_words(words[s : e + 1])
@@ -618,7 +629,7 @@ class GlinerOnnxEngine:
                     "label": raw_label,
                     "type": LABEL_TO_TYPE.get(raw_label.lower(), "title"),
                     "score": round(score, 4),
-                    "prev_tok": words[s - 1] if s > 0 else "",
+                    "prev_tok": words[s - 1] if (s > 0 and line_ids[s - 1] == line_ids[s]) else "",
                 })
 
             if eff_flat:

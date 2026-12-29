@@ -248,6 +248,12 @@ def clean_bubbles_for_ner(
     return kept, stats
 
 
+_PRESERVE_TERM_ACRONYMS = frozenset({
+    "CEO", "MVP", "KBO", "UFC", "MMA", "RPG", "NPC", "VIP", "GM",
+    "AI", "IQ", "HP", "MP", "XP", "LV", "UI", "ID", "OK",
+})
+
+
 def clean_term(term: str, *, normalize_title_case: bool = True) -> str:
     raw = str(term or "")
     if _CJK_HANGUL_RE.search(raw):
@@ -259,14 +265,22 @@ def clean_term(term: str, *, normalize_title_case: bool = True) -> str:
     if normalize_title_case and t:
         small = {"of", "the", "and", "in", "on", "at", "for", "to"}
         words = t.split()
-        needs_tc = (t == t.lower()) or (t == t.upper()) or any(
-            i > 0 and w.islower() and w not in small for i, w in enumerate(words)
+        needs_tc = (
+            (t == t.lower())
+            or (t == t.upper())
+            or (words and words[0][:1].islower())
+            or any(i > 0 and w.islower() and w not in small for i, w in enumerate(words))
         )
         if needs_tc:
-            t = " ".join(
-                w.lower() if (i > 0 and w.lower() in small) else w.capitalize()
-                for i, w in enumerate(words)
-            )
+            def _fmt_word(i: int, w: str) -> str:
+                wu = w.upper()
+                if wu in _PRESERVE_TERM_ACRONYMS:
+                    return wu
+                if i > 0 and w.lower() in small:
+                    return w.lower()
+                return w.capitalize()
+
+            t = " ".join(_fmt_word(i, w) for i, w in enumerate(words))
     return t
 
 
@@ -697,12 +711,79 @@ def _is_valid_arabic_term(ar: str, src_term: str) -> bool:
         return False
     if tr.has_foreign_leak(ar, src_term):
         return False
+    if tr.has_prompt_echo(ar):
+        return False
+    if tr.has_runaway_repetition(ar):
+        return False
+    if len(ar.strip()) > max(40, len(str(src_term or "").strip()) * 4):
+        return False
     # Reject transliteration hyphens inside Arabic words (e.g. "أو-جين") and word stutters
     if re.search(r"[\u0600-\u06FF]-[\u0600-\u06FF]", ar):
         return False
     if _AR_STUTTER_RE.search(ar):
         return False
     return True
+
+
+def audit_glossary_entries(entries: Dict[str, Any]) -> Dict[str, Any]:
+    """Audit glossary entries for missing AR, foreign leaks, bad Arabic, junk terms, and duplicates."""
+    issues: List[Dict[str, str]] = []
+    if not isinstance(entries, dict):
+        return {"ok": True, "total": 0, "issue_count": 0, "issues": issues}
+    seen_norm: Dict[str, str] = {}
+    for raw_k, raw_v in entries.items():
+        key = str(raw_k or "").strip()
+        if not key:
+            continue
+        ar_val, _g = tr._extract_glossary_value(raw_v)
+        norm_k = normalize_dedupe_key(key)
+        if norm_k in seen_norm:
+            issues.append({
+                "key": key,
+                "ar": ar_val,
+                "code": "duplicate_key",
+                "message": f"Doublon normalisé avec '{seen_norm[norm_k]}'",
+            })
+        else:
+            seen_norm[norm_k] = key
+
+        if is_junk_term(key):
+            issues.append({
+                "key": key,
+                "ar": ar_val,
+                "code": "junk_term",
+                "message": "Terme générique/bruit détecté",
+            })
+
+        if not ar_val:
+            issues.append({
+                "key": key,
+                "ar": "",
+                "code": "empty_ar",
+                "message": "Traduction arabe manquante",
+            })
+            continue
+
+        if tr.has_foreign_leak(ar_val, key) or EXTRA_FOREIGN_RE.search(ar_val):
+            issues.append({
+                "key": key,
+                "ar": ar_val,
+                "code": "foreign_leak",
+                "message": "Caractères étrangers détectés dans la traduction arabe",
+            })
+        elif not _is_valid_arabic_term(ar_val, key):
+            issues.append({
+                "key": key,
+                "ar": ar_val,
+                "code": "bad_arabic",
+                "message": "Traduction arabe invalide (répétition, écho prompt ou longueur anormale)",
+            })
+    return {
+        "ok": True,
+        "total": len(entries),
+        "issue_count": len(issues),
+        "issues": issues,
+    }
 
 
 _LITERARY_FANTASY_AR: Dict[str, str] = {
@@ -754,6 +835,20 @@ _NOBLE_PREFIX_AR: List[Tuple[str, str]] = [
     ("lady", "السيدة"),
     ("lord", "اللورد"),
     ("sir", "السير"),
+    ("president", "الرئيس"),
+    ("chairman", "رئيس مجلس الإدارة"),
+    ("director", "المدير"),
+    ("coach", "المدرب"),
+    ("captain", "الكابتن"),
+    ("commander", "القائد"),
+    ("general", "الجنرال"),
+    ("doctor", "الدكتور"),
+    ("dr.", "الدكتور"),
+    ("professor", "البروفيسور"),
+    ("mr.", "السيد"),
+    ("ms.", "الآنسة"),
+    ("mrs.", "السيدة"),
+    ("miss", "الآنسة"),
 ]
 
 _COLOR_AR: Dict[str, str] = {
@@ -1047,15 +1142,35 @@ def translate_promoted_terms(
                             "Chargement Hy-MT3-7B pour traduction du glossaire...",
                         )
                     stop_llm()
-                    start_llm(
+                    start_res = start_llm(
                         profile="quality",
                         slots=2,
                         wait_ready=True,
                         timeout=120.0,
                         skip_initial_probe=True,
                     )
-                    swapped_to_7b = True
-                eff_workers = min(eff_workers, 2)
+                    if not (isinstance(start_res, dict) and start_res.get("ok") is False):
+                        swapped_to_7b = True
+                    else:
+                        logger.warning(
+                            "Failed to start Hy-MT3-7B for glossary translation (%s); falling back to default LLM.",
+                            start_res,
+                        )
+                        used_profile = prev_profile or "default"
+                        if prev_was_online:
+                            cfg_fb = load_settings()
+                            fb_prof = prev_profile or str(cfg_fb.get("llm_profile") or "turbo")
+                            fb_slots = prev_slots if prev_slots > 0 else int(cfg_fb.get("llm_slots", 4) or 4)
+                            start_llm(
+                                profile=fb_prof,
+                                slots=fb_slots,
+                                wait_ready=True,
+                                timeout=90.0,
+                                skip_initial_probe=True,
+                            )
+                        else:
+                            ensure_llm_running()
+                eff_workers = min(eff_workers, 2) if swapped_to_7b else eff_workers
             else:
                 ensure_llm_running()
         else:
@@ -1232,13 +1347,16 @@ def translate_promoted_terms(
                 cfg = load_settings()
                 restore_profile = prev_profile or str(cfg.get("llm_profile") or "turbo")
                 restore_slots = prev_slots if prev_slots > 0 else int(cfg.get("llm_slots", 4) or 4)
-                start_llm(
-                    profile=restore_profile,
-                    slots=restore_slots,
-                    wait_ready=True,
-                    timeout=90.0,
-                    skip_initial_probe=True,
-                )
+                try:
+                    start_llm(
+                        profile=restore_profile,
+                        slots=restore_slots,
+                        wait_ready=True,
+                        timeout=90.0,
+                        skip_initial_probe=True,
+                    )
+                except Exception as exc:
+                    logger.warning("Failed to restore LLM profile '%s' after glossary translation: %s", restore_profile, exc)
 
     dt = round(time.perf_counter() - t0, 2)
     return {
