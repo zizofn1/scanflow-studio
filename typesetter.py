@@ -119,6 +119,29 @@ def _is_likely_sfx(bubble: dict) -> bool:
     return False
 
 
+def _clamp_bubble_box(box, img_w: int, img_h: int) -> Tuple[int, int, int, int] | None:
+    """Validate and clamp a [x1, y1, x2, y2] bubble box to image bounds."""
+    if not isinstance(box, (list, tuple)) or len(box) != 4:
+        return None
+    try:
+        x1, y1, x2, y2 = (int(v) for v in box)
+    except (TypeError, ValueError):
+        return None
+    if x2 < x1:
+        x1, x2 = x2, x1
+    if y2 < y1:
+        y1, y2 = y2, y1
+    if x2 <= 0 or y2 <= 0 or x1 >= img_w or y1 >= img_h:
+        return None
+    x1 = max(0, min(img_w - 1, x1))
+    y1 = max(0, min(img_h - 1, y1))
+    x2 = max(0, min(img_w, x2))
+    y2 = max(0, min(img_h, y2))
+    if x2 <= x1 or y2 <= y1:
+        return None
+    return x1, y1, x2, y2
+
+
 def clean_bubble_region(img: np.ndarray, bubble: dict) -> Tuple[Tuple[int, int, int], bool, bool, bool]:
     """
     Kay-mse7 n-nas l-asli men soura (in-place) w kay-raje3:
@@ -127,7 +150,10 @@ def clean_bubble_region(img: np.ndarray, bubble: dict) -> Tuple[Tuple[int, int, 
     - Blends textured/grainy/colored bubbles smoothly instead of flat solid rectangles.
     """
     h, w = img.shape[:2]
-    x1, y1, x2, y2 = bubble["bubble_box"]
+    clamped = _clamp_bubble_box(bubble.get("bubble_box"), w, h)
+    if clamped is None:
+        return (255, 255, 255), False, True, True
+    x1, y1, x2, y2 = clamped
     box_w = max(1, x2 - x1)
     box_h = max(1, y2 - y1)
     pad = 14
@@ -204,13 +230,40 @@ def clean_bubble_region(img: np.ndarray, bubble: dict) -> Tuple[Tuple[int, int, 
     return bg_bgr, is_dark, is_uniform, False
 
 
+def _split_oversized_word(
+    draw: ImageDraw.ImageDraw, word: str, font: ImageFont.FreeTypeFont, max_width: int
+) -> List[str]:
+    """Break a single Arabic word that exceeds max_width into fitting chunks."""
+    if len(word) <= 1 or max_width <= 0:
+        return [word]
+    bb = draw.textbbox((0, 0), shape_arabic(word), font=font)
+    if (bb[2] - bb[0]) <= max_width:
+        return [word]
+    chunks: List[str] = []
+    cur = ""
+    for ch in word:
+        cand = cur + ch
+        cbb = draw.textbbox((0, 0), shape_arabic(cand), font=font)
+        if cur and (cbb[2] - cbb[0]) > max_width:
+            chunks.append(cur)
+            cur = ch
+        else:
+            cur = cand
+    if cur:
+        chunks.append(cur)
+    return chunks or [word]
+
+
 def wrap_arabic_lines(
     draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_width: int
 ) -> List[str]:
     """Kay-9sem n-nas l-3arabi l-stor m-nasbin l-3ard dial bubble (fast word-width estimate + exact check)."""
-    words = text.split()
-    if not words:
+    raw_words = text.split()
+    if not raw_words:
         return []
+    words: List[str] = []
+    for w in raw_words:
+        words.extend(_split_oversized_word(draw, w, font, max_width))
     if len(words) == 1:
         return words
 
@@ -367,8 +420,11 @@ def render_translated_image(page_data: dict, out_path: str, font_path: str) -> f
         ar_text = (b.get("translation") or "").strip()
         if not ar_text:
             continue
+        clamped = _clamp_bubble_box(b.get("bubble_box"), img_w, img_h)
+        if clamped is None:
+            continue
         draw_arabic_in_bubble(
-            draw, ar_text, b["bubble_box"], font_path, is_dark, is_uniform, (img_w, img_h)
+            draw, ar_text, list(clamped), font_path, is_dark, is_uniform, (img_w, img_h)
         )
 
     # 3. Convert PIL RGB -> BGR w sauvegardi

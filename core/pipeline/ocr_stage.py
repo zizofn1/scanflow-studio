@@ -539,6 +539,17 @@ def run_ocr_sync(
     if _cancelled():
         raise RuntimeError("Job cancelled by user")
 
+    try:
+        from core.settings import load_settings
+
+        if load_settings().get("vlm_ocr_fallback", False):
+            from core.vlm_ocr_fallback import is_vlm_ocr_available, refine_suspicious_bubbles_with_vlm
+
+            if is_vlm_ocr_available():
+                refine_suspicious_bubbles_with_vlm(pages, lang=resolved_lang.value)
+    except Exception as exc:
+        logger.warning("VLM OCR fallback skipped for %s: %s", target_dir.name, exc)
+
     with folder_lock(target_dir):
         if not req.overwrite_manual_edits:
             prev_pages = read_capture_json(target_dir / "translated_bubbles.json", None) or read_capture_json(target_dir / "ocr_bubbles.json", None)

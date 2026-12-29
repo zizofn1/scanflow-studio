@@ -1206,6 +1206,12 @@ class WebtoonOCREngine:
                 self._merge_or_append(item, items)
 
         bubbles = self._group_bubbles(items)
+        try:
+            from core.ocr_postprocess import postprocess_ocr_bubbles
+
+            bubbles = postprocess_ocr_bubbles(bubbles)
+        except Exception as exc:
+            logger.debug("OCR postprocess skipped: %s", exc)
         elapsed = time.perf_counter() - t0
 
         if debug_out_path:

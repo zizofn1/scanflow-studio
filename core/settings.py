@@ -82,6 +82,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "auto_purge_enabled": False,
     "purge_after_days": 3,
     "auto_dataset_drive_offload": True,
+    "vlm_ocr_fallback": False,
 }
 
 
@@ -109,6 +110,9 @@ def _sanitize_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
     auto_offload_raw = raw.get("auto_dataset_drive_offload", DEFAULT_SETTINGS["auto_dataset_drive_offload"])
     auto_dataset_drive_offload = bool(auto_offload_raw)
 
+    vlm_fallback_raw = raw.get("vlm_ocr_fallback", DEFAULT_SETTINGS["vlm_ocr_fallback"])
+    vlm_ocr_fallback = bool(vlm_fallback_raw)
+
     raw_ner = str(raw.get("ner_model") or DEFAULT_SETTINGS["ner_model"]).strip()
     gliner_key = parse_gliner_ner_value(raw_ner)
     ner_model = f"{GLINER_NER_PREFIX}{gliner_key}" if gliner_key is not None else "auto"
@@ -120,6 +124,7 @@ def _sanitize_settings(raw: Dict[str, Any]) -> Dict[str, Any]:
         "auto_purge_enabled": auto_purge_enabled,
         "purge_after_days": purge_days,
         "auto_dataset_drive_offload": auto_dataset_drive_offload,
+        "vlm_ocr_fallback": vlm_ocr_fallback,
     }
 
 
