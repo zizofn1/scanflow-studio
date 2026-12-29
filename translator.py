@@ -163,6 +163,61 @@ SFX_MAP: Dict[str, str] = {
     "grab": "إمساك!",
     "step": "خطوة",
     "swoosh": "فووش!",
+    "bam": "بام!",
+    "pow": "باو!",
+    "wham": "وام!",
+    "smack": "طاخ!",
+    "slap": "صفعة!",
+    "punch": "لكمة!",
+    "kick": "ركلة!",
+    "snap": "طقطقة!",
+    "zap": "زاب!",
+    "pop": "بوب!",
+    "bang": "بانغ!",
+    "clink": "كلينك!",
+    "clank": "كلانك!",
+    "clatter": "قعقعة...",
+    "drip": "قطرة...",
+    "splash": "رذاذ!",
+    "pant": "لهاث...",
+    "sniff": "شهيق...",
+    "cough": "سعال...",
+    "yawn": "تثاؤب...",
+    "munch": "قضم...",
+    "crunch": "قرمشة!",
+    "rustle": "حفيف...",
+    "rattle": "خشخشة...",
+    "buzz": "طنين...",
+    "beep": "بيب!",
+    "ding": "دينغ!",
+    "ring": "رنين!",
+    "knock": "طرق!",
+    "tap": "نقر",
+    "pat": "ربت",
+    "thump": "دوي!",
+    "whir": "أزيز...",
+    "whooshing": "فوووش!",
+    "끄덕": "إيماءة",
+    "휘익": "فووش!",
+    "후욱": "فووش!",
+    "타닥": "طقطقة!",
+    "짜악": "طاخ!",
+    "파삭": "قرمشة!",
+    "쩌억": "تشقق!",
+    "쿠웅": "بوووم!",
+    "우르르": "هدير...",
+    "웅성": "همهمة...",
+    "사각": "حفيف...",
+    "툭": "طَق!",
+    "쓱": "مسح...",
+    "咔": "كليك!",
+    "嗡": "طنين...",
+    "哗": "انهمار!",
+    "嚓": "سلاش!",
+    "哐当": "قعقعة!",
+    "咯噔": "دقة...",
+    "呼": "هووو...",
+    "嘶嘶": "هسسس...",
 }
 
 
@@ -873,17 +928,27 @@ def is_context_sensitive_utterance(src_text: str, lang: str) -> bool:
     return False
 
 
-_PRESERVE_ACRONYMS = {"HP", "MP", "SP", "XP", "LV", "NPC", "GM", "UI", "ID", "OK", "VIP", "SS", "SSS", "AI", "IQ", "USA", "UK"}
+_PRESERVE_ACRONYMS = {
+    "HP", "MP", "SP", "XP", "EXP", "LV", "NPC", "GM", "UI", "ID", "OK", "VIP", "SS", "SSS",
+    "AI", "IQ", "USA", "UK", "CEO", "MVP", "DNA", "RPG", "SFX", "MMA", "UFC", "KBO", "KO",
+    "ATK", "DEF", "INT", "STR", "AGI", "VIT", "DEX", "LUK", "DPS", "AOE", "PVP", "PVE",
+    "FPS", "MAX", "MIN", "PRO", "NOOB", "BOSS", "TV", "PC", "VR", "AR", "GPS", "USB", "PDF",
+}
 
 
 def unmask_censored_english(text: str) -> str:
-    """Unmask common asterisk-censored English profanity so MT translates intent instead of literal 'hole'."""
-    t = re.sub(r"(?<!\w)F\*+ING(?!\w)", "fucking", text, flags=re.IGNORECASE)
-    t = re.sub(r"(?<!\w)MOTHER\s*F\*+ER(?!\w)", "motherfucker", t, flags=re.IGNORECASE)
-    t = re.sub(r"(?<!\w)A\*+HOLE(?!\w)", "asshole", t, flags=re.IGNORECASE)
-    t = re.sub(r"(?<!\w)A\*+(?!\w)", "ass", t, flags=re.IGNORECASE)
-    t = re.sub(r"(?<!\w)S\*+(?!\w)", "shit", t, flags=re.IGNORECASE)
-    t = re.sub(r"(?<!\w)F\*+(?!\w)", "fuck", t, flags=re.IGNORECASE)
+    """Unmask common symbol-censored English profanity so MT translates intent instead of literal 'hole'."""
+    t = re.sub(r"(?<!\w)F[*@#$]+ING(?!\w)", "fucking", text, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)MOTHER\s*F[*@#$]+ER(?!\w)", "motherfucker", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)A[*@#$]+HOLE(?!\w)", "asshole", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)BAST[*@#$]+RD(?!\w)", "bastard", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)B[*@#$]+TCH(?!\w)", "bitch", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)D[*@#$]+MN(?!\w)", "damn", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)SH[*@#$]+T(?!\w)", "shit", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)A[*@#$]+(?!\w)", "ass", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)S[*@#$]+(?!\w)", "shit", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)F[*@#$]+K(?!\w)", "fuck", t, flags=re.IGNORECASE)
+    t = re.sub(r"(?<!\w)F[*@#$]+(?!\w)", "fuck", t, flags=re.IGNORECASE)
     return t
 
 
@@ -1341,9 +1406,15 @@ _ARABIC_SANITIZE_RULES = (
     (re.compile(r"آلهة\s+(السيف|الحرب|القتال|الشياطين|الموت|الدم)"), r"أسياد \1"),
     (re.compile(r"يا\s*إلهي[!؟\.\s]*"), "يا للهول! "),
     (re.compile(r"بحق\s+الجحيم"), "بحق السماء"),
+    (re.compile(r"إلى\s+الجحيم"), "إلى الهاوية"),
+    (re.compile(r"للجحيم"), "للهاوية"),
     (re.compile(r"إله\s+(ال[^\s،.!؟?]+)"), r"سيد \1"),
     (re.compile(r"آلهة\s+(ال[^\s،.!؟?]+)"), r"أسياد \1"),
     (re.compile(r"الجحيم"), "الهاوية"),
+    (re.compile(r"(?<![\u0600-\u06ff])الإلهة(?![\u0600-\u06ff])"), "السيدة"),
+    (re.compile(r"(?<![\u0600-\u06ff])إلهة(?![\u0600-\u06ff])"), "سيدة"),
+    (re.compile(r"(?<![\u0600-\u06ff])الآلهة(?![\u0600-\u06ff])"), "الأسياد"),
+    (re.compile(r"(?<![\u0600-\u06ff])الإله(?![\u0600-\u06ff])"), "السيد"),
     (re.compile(r"(?<![\u0600-\u06ff])آلهة(?![\u0600-\u06ff])"), "أسياد"),
     (re.compile(r"(?<![\u0600-\u06ff])إله(?![\u0600-\u06ff])"), "سيد"),
 )
@@ -1357,9 +1428,18 @@ def _sanitize_arabic(text: str) -> str:
     return re.sub(r" {2,}", " ", out).strip()
 
 
+_THINK_TAG_RE = re.compile(r"<think>.*?</think>", flags=re.IGNORECASE | re.DOTALL)
+_SPECIAL_TOKEN_RE = re.compile(r"<\|[^|<>]+\|>")
+_LEADING_TR_LABEL_RE = re.compile(r"^\s*(?:الترجمة|ترجمة)\s*[:：]\s*")
+
+
 def clean_output(text: str) -> str:
-    t = re.split(r"｜|>#", text, maxsplit=1)[0]
+    t = _THINK_TAG_RE.sub("", text or "")
+    t = _SPECIAL_TOKEN_RE.sub("", t)
+    t = re.split(r"｜|>#", t, maxsplit=1)[0]
     t = re.sub(r"\s*\n+\s*", " ", t.strip())
+    t = _LEADING_TR_LABEL_RE.sub("", t).strip()
+    t = re.sub(r"[،,]{2,}", "،", t)
     if len(t) >= 2 and t[0] == t[-1] and t[0] in "\"'«»":
         t = t[1:-1].strip()
     return _sanitize_arabic(t)
@@ -1373,15 +1453,95 @@ def arabic_ratio(text: str) -> float:
     return min(1.0, ar / len(letters))
 
 
-def has_foreign_leak(out_text: str, src_text: str = "") -> bool:
-    if re.search(r"[\uAC00-\uD7AF\u4E00-\u9FFF]", out_text):
+_FOREIGN_SCRIPT_RE = re.compile(
+    r"[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF"  # Hangul & Jamo
+    r"\u3040-\u30FF"                              # Hiragana & Katakana
+    r"\u3400-\u4DBF\u4E00-\u9FFF"                 # CJK Unified + Ext-A
+    r"\u0400-\u04FF"                              # Cyrillic
+    r"\u0E00-\u0E7F]"                             # Thai
+)
+_PROMPT_ECHO_MARKERS = (
+    "术语参考",
+    "目标文本",
+    "上文：",
+    "将以下文本翻译",
+    "参考提供的上文",
+)
+
+
+def has_foreign_leak(
+    out_text: str,
+    src_text: str = "",
+    glossary: Optional[Dict[str, Any]] = None,
+) -> bool:
+    if not out_text:
+        return False
+    if _FOREIGN_SCRIPT_RE.search(out_text):
         return True
     latin_words = re.findall(r"[A-Za-z]{3,}", out_text)
     if latin_words:
         src_lower = (src_text or "").lower()
+        allowed_glossary: set[str] = set()
+        if glossary and src_text:
+            for _k, ar_val, _g in match_glossary(src_text, glossary, max_matches=12):
+                for gw in re.findall(r"[A-Za-z]{3,}", ar_val or ""):
+                    allowed_glossary.add(gw.lower())
         for w in latin_words:
-            if w.lower() not in src_lower:
+            wu = w.upper()
+            wl = w.lower()
+            if wu in _PRESERVE_ACRONYMS:
+                continue
+            if wl in allowed_glossary:
+                continue
+            if wl not in src_lower:
                 return True
+    return False
+
+
+def has_prompt_echo(out_text: str) -> bool:
+    """Return True if the model echoed prompt template instructions back into the output."""
+    if not out_text:
+        return False
+    return any(marker in out_text for marker in _PROMPT_ECHO_MARKERS)
+
+
+def has_word_loop(out_text: str) -> bool:
+    """Return True if the output repeats the same word >=4 times consecutively or a 2-word phrase >=3 times."""
+    if not out_text:
+        return False
+    words = [w for w in normalize_for_overlap(out_text).split() if len(w) >= 2]
+    if len(words) < 4:
+        return False
+    run = 1
+    for i in range(1, len(words)):
+        if words[i] == words[i - 1]:
+            run += 1
+            if run >= 4:
+                return True
+        else:
+            run = 1
+    if len(words) >= 6:
+        bigrams = [(words[i], words[i + 1]) for i in range(len(words) - 1)]
+        for i in range(len(bigrams) - 4):
+            if bigrams[i] == bigrams[i + 2] == bigrams[i + 4]:
+                return True
+    return False
+
+
+def has_severe_length_anomaly(src: str, out: str, lang: str) -> bool:
+    """Return True for severe truncation or hallucinated expansion even without context."""
+    s_clean = (src or "").strip()
+    o_clean = (out or "").strip()
+    if not s_clean or not o_clean:
+        return False
+    s_len = len(s_clean)
+    o_len = len(o_clean)
+    if s_len >= 25 and o_len <= max(3, int(s_len * 0.15)):
+        return True
+    if s_len >= 10:
+        max_mult = 7.5 if lang == "cn" else (6.0 if lang == "kr" else 4.8)
+        if o_len > max(80, int(s_len * max_mult)):
+            return True
     return False
 
 
@@ -1469,7 +1629,7 @@ def translate_one_instrumented(
                 cached_ar = tm_entry_ar(tm_cache.get(cache_k))
         else:
             cached_ar = tm_entry_ar(tm_cache.get(cache_k))
-        if cached_ar:
+        if cached_ar and (not glossary or not check_glossary_compliance(src_text, cached_ar, glossary)):
             return {
                 "id": idx,
                 "src": src_text,
@@ -1485,6 +1645,7 @@ def translate_one_instrumented(
                 "gen_tps": 0.0,
                 "leak_retried": False,
                 "needs_review": False,
+                "review_reason": None,
                 "error": None,
             }
 
@@ -1497,51 +1658,88 @@ def translate_one_instrumented(
         force_unified_prefix=force_unified_prefix,
     )
     tok_mult = 4.5 if lang == "cn" else 3.2
-    max_tok = min(256, max(24, int(len(norm_src) * tok_mult) + 16))
+    max_tok_cap = 512 if len(norm_src) > 120 else 256
+    max_tok = min(max_tok_cap, max(24, int(len(norm_src) * tok_mult) + 16))
 
-    def call(p_text: str, temp: float = 0.2):
+    def call(p_text: str, temp: float = 0.2, repeat_penalty: float = 1.12):
         payload = {
             "messages": [{"role": "user", "content": p_text}],
             "temperature": temp,
             "top_p": 0.6,
             "top_k": 20,
-            "repeat_penalty": 1.12,
+            "repeat_penalty": repeat_penalty,
             "max_tokens": max_tok,
             "cache_prompt": True,
             "stop": ["｜", ">#", "<|extra_0|>", "<|eos|>"],
         }
         return pool.post_json("/v1/chat/completions", payload)
 
+    def _is_bad_output(cand_ar: str, used_ctx: bool) -> Optional[str]:
+        if not cand_ar.strip():
+            return "empty_output"
+        if has_prompt_echo(cand_ar):
+            return "prompt_echo"
+        if has_foreign_leak(cand_ar, norm_src, glossary=glossary):
+            return "foreign_leak"
+        if has_runaway_repetition(cand_ar) or has_word_loop(cand_ar):
+            return "repetition_loop"
+        if looks_like_leak(norm_src, cand_ar, used_ctx, lang):
+            return "context_leak"
+        if has_severe_length_anomaly(norm_src, cand_ar, lang):
+            return "length_anomaly"
+        if len(norm_src.strip()) >= 4 and arabic_ratio(cand_ar) < 0.35:
+            return "low_arabic_ratio"
+        return None
+
     leak_retried = False
     needs_review = False
+    review_reason: Optional[str] = None
     try:
         data = call(prompt, temp=0.05)
         ar = clean_output(data["choices"][0]["message"]["content"])
+        bad_reason = _is_bad_output(ar, ctx_active)
 
-        if (
-            looks_like_leak(norm_src, ar, ctx_active, lang)
-            or has_foreign_leak(ar, norm_src)
-            or has_runaway_repetition(ar)
-        ):
+        if bad_reason is not None:
             leak_retried = True
-            data = call(
-                build_hy_mt_prompt(
-                    norm_src,
-                    [],
-                    max_ctx_chars,
-                    glossary,
-                    chapter_card=chapter_card,
-                    force_unified_prefix=force_unified_prefix,
-                ),
-                temp=0.0,
+            retry_prompt = build_hy_mt_prompt(
+                norm_src,
+                [],
+                max_ctx_chars,
+                glossary,
+                chapter_card=chapter_card,
+                force_unified_prefix=force_unified_prefix,
             )
+            data = call(retry_prompt, temp=0.0, repeat_penalty=1.18)
             ar = clean_output(data["choices"][0]["message"]["content"])
+            bad_reason = _is_bad_output(ar, False)
+
+        # Single targeted auto-retry if glossary compliance failed on otherwise clean output
+        if bad_reason is None and glossary and check_glossary_compliance(src_text, ar, glossary):
+            leak_retried = True
+            retry_prompt = build_hy_mt_prompt(
+                norm_src,
+                [],
+                max_ctx_chars,
+                glossary,
+                chapter_card=chapter_card,
+                force_unified_prefix=force_unified_prefix,
+            )
+            data_g = call(retry_prompt, temp=0.0, repeat_penalty=1.15)
+            ar_g = clean_output(data_g["choices"][0]["message"]["content"])
+            if _is_bad_output(ar_g, False) is None:
+                prev_miss = len(check_glossary_compliance(src_text, ar, glossary))
+                new_miss = len(check_glossary_compliance(src_text, ar_g, glossary))
+                if new_miss < prev_miss:
+                    ar = ar_g
+                    data = data_g
 
         if has_runaway_repetition(ar):
             ar = collapse_repeated_chars(ar, keep=3)
             needs_review = True
-        if has_foreign_leak(ar, norm_src) or not ar.strip():
+            review_reason = review_reason or "repetition_loop"
+        if bad_reason is not None:
             needs_review = True
+            review_reason = bad_reason
 
         if tm_cache is not None and cache_k is not None and ar.strip() and not needs_review:
             entry = make_tm_entry(src_text, ar, lang=lang, model=model)
@@ -1569,6 +1767,7 @@ def translate_one_instrumented(
             "gen_tps": round(float(timings.get("predicted_per_second", 0.0)), 2),
             "leak_retried": leak_retried,
             "needs_review": needs_review,
+            "review_reason": review_reason,
             "error": None,
         }
     except Exception as e:
